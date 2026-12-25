@@ -283,7 +283,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Sqli,
             false,
             "HAVING 1=1",
-            r#"(?i)['")\d]\s{1,10}having\s{1,10}\d{1,9}\s{0,5}=\s{0,5}\d"#,
+            r#"(?i)\bhaving\s{1,10}\(?\s{0,5}(?:['"]?\d{1,9}['"]?\s{0,5}=\s{0,5}['"]?\d|'\w{0,20}'\s{0,5}=\s{0,5}')"#,
         ),
         rule(
             "ldap-xpath",
