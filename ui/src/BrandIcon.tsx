@@ -47,18 +47,17 @@ const WHICH: [RegExp, string][] = [
 ]
 
 /** El logo de `name`; sin uno, el dibujo de `other` (`KindIcon`). */
-export function BrandIcon({ name, other }: { name: string; other: string }) {
-  const size = 'h-[15px] w-[15px]'
+export function BrandIcon({ name, other, className = 'h-[15px] w-[15px] text-ink-2' }: { name: string; other: string; className?: string }) {
   if (/^Edge/.test(name))
     return (
-      <svg viewBox="0 0 24 24" aria-hidden className={`${size} shrink-0 fill-none stroke-current stroke-[3.2] text-ink-2`} strokeLinejoin="round">
+      <svg viewBox="0 0 24 24" aria-hidden className={`${className} shrink-0 fill-none stroke-current stroke-[3.2]`} strokeLinejoin="round">
         <path d="M3.5 12.5h17a8.5 8.5 0 1 0-3 6" />
       </svg>
     )
   const logo = WHICH.find(([shape]) => shape.test(name))?.[1]
-  if (!logo) return <KindIcon kind={other} className={size} />
+  if (!logo) return <KindIcon kind={other} className={className} />
   return (
-    <svg viewBox="0 0 24 24" aria-hidden className={`${size} shrink-0 fill-current text-ink-2`}>
+    <svg viewBox="0 0 24 24" aria-hidden className={`${className} shrink-0 fill-current`}>
       <path d={LOGOS[logo]} />
     </svg>
   )

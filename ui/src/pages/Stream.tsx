@@ -1,8 +1,11 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useState, type ReactNode } from 'react'
 import { api, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
 import { download, isoDate } from '../csv'
 import { deviceName, country, fullDate, millis, number, TAGS, tagName } from '../format'
-import { AgentProps, act, Chip, choices, Download, Field, Flag, flagOf, FromProps, Ip, Mono, PageTitle, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { BROWSER_NAMES, SYSTEMS } from '../agent'
+import { BrandIcon } from '../BrandIcon'
+import { KindIcon } from '../KindIcon'
+import { AgentIcons, AgentProps, byAgent, act, Chip, choices, Download, Field, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
@@ -21,7 +24,14 @@ const FILTERS = [
   ['customer', (v: string) => tr(`Cliente ${v}`, `Customer ${v}`)],
   ['user', (v: string) => tr(`Usuario ${v}`, `User ${v}`)],
   ['route', (v: string) => v],
+  ['cc', country],
+  ['device', deviceName],
+  ['system', (v: string) => v],
+  ['browser', (v: string) => v],
 ] as const
+
+/** Los de `device_of`, con su dibujo. */
+const DEVICES = [['Celular', 'phone'], ['Computador', 'computer'], ['Bots', 'bot'], ['Programas', 'rce'], ['Sin User-Agent', 'scan']] as const
 
 /** Ni normal ni de confianza; una VPN que solo se registra es normal. */
 const isBad = (r: Live) => r.stopped || !['clean', 'trusted', 'origin'].includes(r.tag)
@@ -60,10 +70,9 @@ export function Stream({ app, find, wanted, onWanted }: {
   const shown = list ?? []
   // para escoger: lo más común del día
   const { value: day } = useLoad<TrafficDetail>('traffic', { app, hours: 24 }, false)
-  const filtered = !!(wanted.ip || wanted.cc || wanted.device || wanted.customer || wanted.user || wanted.route)
   const save = async () => {
     // lo que hay en pantalla son las últimas; el archivo trae todo lo que coincide
-    const { requests } = await api<{ requests: Live[] }>('stream', { app, after: 0, find: wanted, all: true })
+    const requests = byAgent((await api<{ requests: Live[] }>('stream', { app, after: 0, find: wanted, all: true })).requests, wanted)
     download(
       tr(`solicitudes-${app}`, `requests-${app}`),
       [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Método', 'Method'), 'URL', tr('Respuesta', 'Response'), tr('Milisegundos', 'Milliseconds'), tr('Etiqueta', 'Tag'), tr('Regla', 'Rule'), tr('Coincidió', 'Matched'), tr('Rechazada', 'Rejected'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User')],
@@ -76,6 +85,8 @@ export function Stream({ app, find, wanted, onWanted }: {
     toast(tr(`${number(requests.length)} en el archivo`, `${number(requests.length)} in the file`))
   }
   const chips = FILTERS.filter(([key]) => wanted[key])
+  const filtered = chips.length > 0
+  const [choosing, setChoosing] = useState(false)
 
   return (
     <>
@@ -100,33 +111,27 @@ export function Stream({ app, find, wanted, onWanted }: {
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        <button
+          type="button"
+          onClick={() => setChoosing(true)}
+          className={`-mx-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors hover:bg-fill/[.07] ${filtered ? 'font-medium text-accent' : 'text-ink-3 hover:text-ink'}`}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden className="h-4 w-4 fill-none stroke-current stroke-[1.6]" strokeLinecap="round">
+            <path d="M3 5.5h14M5.5 10h9M8.3 14.5h3.4" />
+          </svg>
+          {tr('Filtros', 'Filters')}
+          {filtered && ` · ${chips.length}`}
+        </button>
         <Download disabled={!shown.length} onClick={save} />
       </div>
-      {(filtered || !!day?.clients.length) && (
-        <div className="-ml-2 mt-2 flex flex-wrap items-center gap-1.5">
-          {(wanted.cc || !!day?.countries.length) && (
-            <TextMenu
-              label={tr('País', 'Country')}
-              icon={flagOf}
-              always={!wanted.cc}
-              value={wanted.cc ?? ''}
-              options={choices(tr('Todos los países', 'All countries'), names(day?.countries), wanted.cc ?? '', country)}
-              onChange={(cc) => onWanted({ ...wanted, cc })}
-            />
-          )}
-          <TextMenu
-            label={tr('Desde qué', 'From what')}
-            always={!wanted.device}
-            value={wanted.device ?? ''}
-            options={choices(tr('Desde cualquiera', 'From anything'), names(day?.clients), wanted.device ?? '', deviceName)}
-            onChange={(device) => onWanted({ ...wanted, device })}
-          />
+      {filtered && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
           {chips.map(([key, label]) => (
             <Chip key={key} on onClick={() => onWanted({ ...wanted, [key]: '' })}>
               {label(wanted[key] ?? '')} ×
             </Chip>
           ))}
-          {filtered && <span className="pl-1.5 text-[13px] text-ink-3">{tr('En la última media hora o más', 'In the last half hour or more')}</span>}
+          <span className="pl-1.5 text-[13px] text-ink-3">{tr('En la última media hora o más', 'In the last half hour or more')}</span>
         </div>
       )}
       <div className="mt-3 border-t border-fill/[.09]">
@@ -140,8 +145,52 @@ export function Stream({ app, find, wanted, onWanted }: {
       {!shown.length && (
         <Status loading={!list} error={null} empty={q || filtered || show !== 'all' ? tr('Nada coincide', 'No matches') : tr('Esperando solicitudes', 'Waiting for requests')} />
       )}
+      {choosing && <Choose wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
       {open && <RequestSheet r={open} app={app} onWanted={onWanted} find={find} onClose={() => setOpen(null)} />}
     </>
+  )
+}
+
+/** Los filtros se suman; tocar el que ya está lo quita. Lo de atrás cambia de una vez. */
+function Choose({ wanted, countries, onWanted, onClose }: { wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
+  const chip = (key: 'device' | 'system' | 'browser', value: string, icon: ReactNode, label = value) => (
+    <Chip key={value} on={wanted[key] === value} onClick={() => onWanted({ ...wanted, [key]: wanted[key] === value ? '' : value })}>
+      <span className="flex items-center gap-1.5">
+        {icon}
+        {label}
+      </span>
+    </Chip>
+  )
+  const look = 'h-[13px] w-[13px]'
+  return (
+    <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Filtros', 'Filters')}</h2>} onClose={onClose}>
+      <div className="space-y-6">
+        <Part label={tr('Equipo', 'Device')}>
+          <div className="flex flex-wrap gap-1.5">{DEVICES.map(([id, icon]) => chip('device', id, <KindIcon kind={icon} className={look} />, deviceName(id)))}</div>
+        </Part>
+        <Part label={tr('Sistema', 'System')}>
+          <div className="flex flex-wrap gap-1.5">{SYSTEMS.map((name) => chip('system', name, <BrandIcon name={name} other="rce" className={look} />))}</div>
+        </Part>
+        <Part label={tr('Navegador', 'Browser')}>
+          <div className="flex flex-wrap gap-1.5">{BROWSER_NAMES.map((name) => chip('browser', name, <BrandIcon name={name} other="country" className={look} />))}</div>
+        </Part>
+        {(countries.length > 0 || wanted.cc) && (
+          <Part label={tr('País', 'Country')}>
+            <TextMenu
+              filled
+              label={tr('País', 'Country')}
+              icon={flagOf}
+              value={wanted.cc ?? ''}
+              options={choices(tr('Todos los países', 'All countries'), countries, wanted.cc ?? '', country)}
+              onChange={(cc) => onWanted({ ...wanted, cc })}
+            />
+          </Part>
+        )}
+        <div className="-ml-2.5">
+          <TextButton onClick={() => onWanted({ q: wanted.q, show: wanted.show })}>{tr('Quitar filtros', 'Clear filters')}</TextButton>
+        </div>
+      </div>
+    </Sheet>
   )
 }
 
@@ -160,7 +209,7 @@ const Item = memo(function Item(p: {
       <button
         type="button"
         onClick={() => p.onOpen(r)}
-        className="grid w-full grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-x-4 px-2 py-2 text-left text-[13px] hover:bg-fill/[.03] focus-visible:outline-offset-[-2px] sm:grid-cols-[64px_minmax(0,1fr)_40px_60px_210px_116px]"
+        className="grid w-full grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-x-4 px-2 py-2 text-left text-[13px] hover:bg-fill/[.03] focus-visible:outline-offset-[-2px] sm:grid-cols-[64px_minmax(0,1fr)_40px_60px_210px_116px] md:grid-cols-[64px_minmax(0,1fr)_40px_60px_56px_210px_116px]"
       >
         <span className="text-ink-4">{new Date(r.at).toLocaleTimeString(LOCALE, { hour12: false })}</span>
         <span className="truncate" title={r.url}>
@@ -172,6 +221,9 @@ const Item = memo(function Item(p: {
           {status ?? '—'}
         </span>
         <span className="text-right text-ink-3 max-sm:hidden">{millis(r.ms)}</span>
+        <span className="max-md:hidden">
+          <AgentIcons agent={r.agent} />
+        </span>
         <span className="flex min-w-0 items-center gap-1.5 text-ink-2 max-sm:hidden" title={r.place ? country(r.place.cc) : undefined}>
           {r.place && <Flag cc={r.place.cc} />}
           <span className="min-w-0 flex-1">

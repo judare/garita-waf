@@ -280,7 +280,7 @@ function Line({ i, elsewhere, onOpen }: { i: Item; elsewhere: string | null; onO
       className={`${COLUMNS} w-full items-start gap-y-1.5 border-b border-fill/[.07] py-3 text-left transition-colors hover:bg-fill/[.025] focus-visible:outline-offset-[-2px]`}
     >
       <span className="flex min-w-0 items-center gap-3">
-        <KindIcon kind={o.kind} className="h-[19px] w-[19px]" />
+        <KindIcon kind={o.kind} className="h-[19px] w-[19px] text-ink-3" />
         <span className="min-w-0">
           <span className="block truncate text-[14px] font-medium leading-[22px]">{attackName(o)}</span>
           <span className={small} title={e ? e.path : b?.detail}>

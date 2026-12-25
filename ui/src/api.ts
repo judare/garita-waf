@@ -232,7 +232,7 @@ export type Past = {
   requests: (Omit<Live, 'nets' | 'isp' | 'asn' | 'vpn'> & { app: string })[]
 }
 /** Lo que se busca entre las últimas solicitudes (`Find` en `src/stats.rs`). */
-export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string }
+export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string; /** Estos dos los filtra el panel, no el servidor (`agent.ts`) */ system?: string; browser?: string }
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
 export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string }
 export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '' }

@@ -201,3 +201,24 @@ html:has(dialog:modal) {
   overflow: hidden;
   scrollbar-gutter: stable;
 }
+
+/* Qué es un icono, apenas se pasa el cursor: `title` se demora. Sin elementos de más, que en Stream hay mil filas */
+.tip {
+  position: relative;
+}
+.tip:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  z-index: 20;
+  translate: -50% 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--color-panel);
+  box-shadow: 0 0 0 0.5px var(--edge), 0 6px 20px var(--shade);
+  color: var(--color-ink);
+  font: 500 11.5px/18px var(--font-sans, system-ui);
+  white-space: nowrap;
+  pointer-events: none;
+}

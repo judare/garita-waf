@@ -438,7 +438,7 @@ function Line(p: { icon?: string; title: string; detail?: string; warning?: stri
   const last = p.title.lastIndexOf(' ') + 1
   return (
     <div className="flex items-center gap-x-3 border-b border-fill/[.07]">
-      {p.icon && <KindIcon kind={p.icon} className="h-[19px] w-[19px]" />}
+      {p.icon && <KindIcon kind={p.icon} className="h-[19px] w-[19px] text-ink-3" />}
       <div className="relative min-w-0 flex-1 py-3">
         {/* cubre toda la fila; la "i" queda encima */}
         {p.onOpen && <button type="button" aria-label={tr(`Ver las reglas de ${p.title}`, `See the rules of ${p.title}`)} onClick={p.onOpen} className="peer absolute inset-0 rounded-md" />}

@@ -288,7 +288,7 @@ const More = ({ title, onClick }: { title: string; onClick: () => void }) => (
 
 const Recent = ({ e, onOpen }: { e: Attack; onOpen: () => void }) => (
   <button type="button" onClick={onOpen} className="flex w-full items-center gap-4 border-b border-fill/[.07] py-2.5 text-left transition-colors hover:bg-fill/[.025]">
-    <KindIcon kind={e.kind} className="-mr-1 h-[19px] w-[19px]" />
+    <KindIcon kind={e.kind} className="-mr-1 h-[19px] w-[19px] text-ink-3" />
     <span className="min-w-0 flex-1">
       <span className="flex items-center gap-2.5 text-[14px] leading-5">
         {kindName(e.kind)}

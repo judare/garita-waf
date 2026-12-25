@@ -115,8 +115,8 @@ const ICONS: Record<string, ReactNode> = {
 }
 
 /** Lo que no tiene uno propio: un escudo. */
-export const KindIcon = ({ kind, className = '' }: { kind: string; className?: string }) => (
-  <svg viewBox="0 0 20 20" aria-hidden className={`h-[17px] w-[17px] shrink-0 fill-none stroke-current stroke-[1.5] text-ink-3 ${className}`} strokeLinecap="round" strokeLinejoin="round">
+export const KindIcon = ({ kind, className = 'h-[17px] w-[17px] text-ink-3' }: { kind: string; className?: string }) => (
+  <svg viewBox="0 0 20 20" aria-hidden className={`shrink-0 fill-none stroke-current stroke-[1.5] ${className}`} strokeLinecap="round" strokeLinejoin="round">
     {ICONS[kind] ?? <path d="M10 2.5 16.2 5v4.8c0 3.7-2.5 6.3-6.2 7.7-3.7-1.4-6.2-4-6.2-7.7V5z" />}
   </svg>
 )

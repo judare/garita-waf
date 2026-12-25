@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react'
 import { api, busy, counted, lookingAt, type Find, type Live, type Mode, type Origin, type Project, type Who } from './api'
-import { automated, readAgent } from './agent'
+import { automated, browserName, machineOf, readAgent, systemName } from './agent'
 import { BrandIcon } from './BrandIcon'
 import { KindIcon } from './KindIcon'
 import { remember, remembered } from './cache'
@@ -136,6 +136,10 @@ export function useLoad<T>(action: string, data: object, live = true) {
   return { value: result?.value ?? null, stale: result?.key !== key, error, reload }
 }
 
+/** El sistema y el navegador: el servidor no los separa. */
+export const byAgent = (list: Live[], { system, browser }: Find) =>
+  system || browser ? list.filter((r) => (!system || systemName(r.agent) === system) && (!browser || browserName(r.agent) === browser)) : list
+
 /** Lo que va entrando a un proyecto, cada segundo. `onNew` recibe solo lo nuevo; la primera vez, lo último que hubo. */
 export function useStream(app: string, playing: boolean, onNew: (list: Live[], first: boolean) => void, find?: Find) {
   const wanted = JSON.stringify(find ?? {})
@@ -159,12 +163,15 @@ export function useStream(app: string, playing: boolean, onNew: (list: Live[], f
       if (!document.hidden) {
         try {
           const first = after.current === 0
-          const asking = api<{ requests: Live[] }>('stream', { app, after: after.current, find: JSON.parse(wanted) })
+          const find: Find = JSON.parse(wanted)
+          // lo que filtra el panel se busca entre todas: si no, de lo poco común no saldría casi nada
+          const asking = api<{ requests: Live[] }>('stream', { app, after: after.current, find, all: first && !!(find.system || find.browser) })
           // la primera se nota; las de cada segundo no
-          const { requests } = await (first ? counted(asking) : asking)
+          const all = (await (first ? counted(asking) : asking)).requests
+          const requests = byAgent(all, find)
           if (!alive) return
           if (first) void remember(kept, requests.slice(-200))
-          after.current = requests.at(-1)?.id ?? Math.max(after.current, 1)
+          after.current = all.at(-1)?.id ?? Math.max(after.current, 1)
           setError(null)
           if (requests.length || first) handler.current(requests, first)
         } catch (e) {
@@ -870,10 +877,31 @@ function RobotMark({ agent }: { agent: string }) {
   const kind = automated(agent)
   return (
     kind && (
-      <span role="img" aria-label={kind} title={kind} className="grid h-[18px] w-[22px] shrink-0 place-items-center rounded-[5px] bg-robot/15">
-        <KindIcon kind="bot" className="h-[13px] w-[13px] !text-robot" />
+      <span role="img" aria-label={kind} data-tip={kind} className="tip grid h-[18px] w-[22px] shrink-0 place-items-center rounded-[5px] bg-robot/15">
+        <KindIcon kind="bot" className="h-[13px] w-[13px] text-robot" />
       </span>
     )
+  )
+}
+
+const MACHINES = { phone: tr('Celular', 'Phone'), tablet: tr('Tableta', 'Tablet'), computer: tr('Computador', 'Computer') }
+
+/** En una lista: equipo, sistema y navegador, cada uno en su lugar. Apenas se ven; al pasar el cursor dicen cuál. */
+export function AgentIcons({ agent }: { agent: string }) {
+  const read = readAgent(agent)
+  // un bot ya lleva su marca junto a la IP
+  if (!read || read.label === 'Bot') return null
+  const machine = machineOf(read)
+  const look = 'h-[13px] w-[13px]'
+  // el margen y el relleno agrandan dónde se pone el cursor
+  const slot = (name: string | undefined, icon: ReactNode) =>
+    name ? <span role="img" aria-label={name} data-tip={name} className="tip -m-1 p-1 text-ink-4 transition-colors hover:text-ink">{icon}</span> : <span />
+  return (
+    <span className="grid grid-cols-[13px_13px_13px] gap-x-2">
+      {slot(machine ? (read.device ?? MACHINES[machine]) : undefined, machine && <KindIcon kind={machine} className={look} />)}
+      {slot(read.system, <BrandIcon name={read.system ?? ''} other="rce" className={look} />)}
+      {slot(read.name, <BrandIcon name={read.name} other={agent.startsWith('Mozilla/') ? 'country' : 'rce'} className={look} />)}
+    </span>
   )
 }
 
@@ -910,7 +938,7 @@ export function AgentProps({ agent }: { agent: string }) {
       {read.device && (
         <Prop label={tr('Equipo', 'Device')}>
           <span className="flex items-center gap-2">
-            <KindIcon kind={/^iPad/.test(read.device) ? 'tablet' : /^iP(hone|od)/.test(read.device) || /^Android/.test(read.system ?? '') ? 'phone' : 'computer'} className="h-[15px] w-[15px]" />
+            <KindIcon kind={machineOf(read) ?? 'computer'} className="h-[15px] w-[15px] text-ink-3" />
             {read.device}
           </span>
         </Prop>

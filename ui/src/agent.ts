@@ -54,8 +54,19 @@ function systemOf(ua: string): Pick<Agent, 'system' | 'device'> {
   return {}
 }
 
-/** `null` si no se entiende: ahí se muestra tal cual. */
+const known = new Map<string, Agent | null>()
+
+/** `null` si no se entiende: ahí se muestra tal cual. En una lista se repiten mucho: cada uno se lee una vez. */
 export function readAgent(ua: string): Agent | null {
+  let agent = known.get(ua)
+  if (agent === undefined) {
+    if (known.size > 5000) known.clear()
+    known.set(ua, (agent = read(ua)))
+  }
+  return agent
+}
+
+function read(ua: string): Agent | null {
   // `CUBOT` es una marca de celulares
   const bot = /((?!cubot\b)\b[\w-]*(?:bot|crawler|spider)\b[\w-]*)(?:\/([\d.]+))?/i.exec(ua)
   if (bot) return { label: 'Bot', name: named(bot[1]!, bot[2]) }
@@ -79,4 +90,22 @@ const DRIVEN = /\b(HeadlessChrome|PhantomJS|Puppeteer|Playwright|Selenium)\b/i
 export function automated(ua: string): string | null {
   if (readAgent(ua)?.label === 'Bot') return 'Bot'
   return TOOLS.test(ua) || DRIVEN.test(ua) ? tr('Automatización', 'Automation') : null
+}
+
+export type Machine = 'phone' | 'tablet' | 'computer'
+export function machineOf({ system = '', device = '' }: Agent): Machine | null {
+  if (/^iPad/.test(device)) return 'tablet'
+  if (/^(iOS|Android)/.test(system)) return 'phone'
+  return /^(Windows|macOS|ChromeOS|Linux)/.test(system) ? 'computer' : null
+}
+
+const INSIDE = tr('Dentro de una app', 'Inside an app')
+/** Para filtrar: la familia, sin la versión. */
+export const SYSTEMS = ['Android', 'iOS', 'Windows', 'macOS', 'Linux', 'ChromeOS']
+export const BROWSER_NAMES = ['Chrome', 'Safari', 'Edge', 'Firefox', 'Opera', 'Samsung Internet', INSIDE]
+export const systemName = (ua: string) => readAgent(ua)?.system?.replace('iPadOS', 'iOS').split(' ')[0] ?? ''
+export function browserName(ua: string) {
+  const agent = readAgent(ua)
+  if (agent?.label !== tr('Navegador', 'Browser')) return ''
+  return agent.name.startsWith(INSIDE) ? INSIDE : agent.name.replace(/ [\d.]+$/, '')
 }
