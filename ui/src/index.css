@@ -138,7 +138,7 @@
   }
   @keyframes fresh {
     from {
-      background-color: color-mix(in srgb, var(--fill) 13%, transparent);
+      opacity: 1;
     }
   }
   @keyframes page {

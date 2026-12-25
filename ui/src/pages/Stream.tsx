@@ -11,8 +11,9 @@ import { Networks } from './Networks'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
 
-/** Las que se ven; el archivo las trae todas. */
+/** Las que se guardan aquí, y las que se dibujan: con más, el navegador se atrasa. El archivo las trae todas. */
 const KEEP = 1000
+const DRAWN = 100
 const SHOW = [
   ['all', tr('Todo', 'All')],
   ['bad', tr('Ataques', 'Attacks')],
@@ -60,7 +61,8 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
 }) {
   const [playing, setPlaying] = useState(true)
   const [list, setList] = useState<Live[] | null>(null)
-  const [fresh, setFresh] = useState(0)
+  /** Las que acaban de entrar: cuántas, y desde cuál */
+  const [fresh, setFresh] = useState({ count: 0, id: 0 })
   const [q, setQ] = useState(wanted.q ?? '')
   const show = (wanted.show ?? 'all') as Show
   // busca al dejar de escribir
@@ -74,12 +76,14 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
   const [times, setTimes] = useState<number[]>([])
 
   const error = useStream(app, playing, (news, first) => {
-    setFresh(first ? Infinity : (news[0]?.id ?? Infinity))
+    setFresh({ count: first ? 0 : news.length, id: news[0]?.id ?? 0 })
     setList((old) => [...news.toReversed(), ...(first ? [] : (old ?? []))].slice(0, KEEP))
     const since = Date.now() - 60_000
     setTimes((old) => [...(first ? [] : old), ...news.map((r) => r.at)].filter((t) => t > since))
   }, wanted)
   const shown = list ?? []
+  const [drawn, setDrawn] = useState(DRAWN)
+  useEffect(() => setDrawn(DRAWN), [wanted])
   // para escoger: lo más común del día
   const { value: day } = useLoad<TrafficDetail>('traffic', { app, hours: 24 }, false)
   const save = async () => {
@@ -100,6 +104,7 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
   const filtered = chips.length > 0
   const [choosing, setChoosing] = useState(false)
   const columns = accounts ? COLUMNS : NO_ACCOUNTS
+  const width = columns.reduce((sum, c) => sum + c.width, IP_WIDTH)
 
   return (
     <>
@@ -139,10 +144,11 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
       )}
       {shown.length > 0 && (
         <SideScroll className="mt-2">
+          <div className="relative" style={{ width }}>
           {/* con anchos fijos: lo que va entrando no mueve las columnas */}
-          <table className="table-fixed border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]" style={{ width: columns.reduce((sum, c) => sum + c.width, IP_WIDTH) }}>
+          <table className="w-full table-fixed border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
             <thead className="text-[12.5px] text-ink-3">
-              <tr>
+              <tr style={{ height: ROW }}>
                 <th scope="col" style={{ width: IP_WIDTH }} className={`${FIXED} border-b border-fill/[.09] px-2 py-2 font-normal`}>IP</th>
                 {columns.map((c) => (
                   <th key={c.id} scope="col" style={{ width: c.width }} className={`border-b border-fill/[.09] px-3 py-2 font-normal ${c.right ? 'text-right' : ''}`}>{c.label}</th>
@@ -150,14 +156,22 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => (
-                <Item key={r.id} r={r} columns={columns} fresh={r.id >= fresh} onOpen={setOpen} />
+              {shown.slice(0, drawn).map((r) => (
+                <Item key={r.id} r={r} columns={columns} onOpen={setOpen} />
               ))}
             </tbody>
           </table>
+          {/* un solo velo, y solo su opacidad: animar el fondo de cada fila ocupaba el navegador entero */}
+          {fresh.count > 0 && <i key={fresh.id} aria-hidden className="pointer-events-none absolute inset-x-0 z-10 animate-fresh bg-fill/[.13] opacity-0" style={{ top: ROW, height: ROW * Math.min(fresh.count, drawn, shown.length) }} />}
+          </div>
         </SideScroll>
       )}
-      {shown.length === KEEP && (
+      {shown.length > drawn && (
+        <div className="mt-4 text-center">
+          <TextButton tone="accent" onClick={() => setDrawn(drawn + 2 * DRAWN)}>{tr('Ver más', 'See more')}</TextButton>
+        </div>
+      )}
+      {shown.length === KEEP && drawn >= KEEP && (
         <p className="py-5 text-center text-[13px] text-ink-3">{tr(`Las últimas ${number(KEEP)}. El archivo trae todas.`, `The last ${number(KEEP)}. The file has them all.`)}</p>
       )}
       {!shown.length && (
@@ -263,11 +277,15 @@ function PickUser({ app, value, onPick }: { app: string; value: string; onPick: 
 
 type Column = { id: string; label: string; width: number; right?: boolean; cell: (r: Live) => ReactNode; title?: (r: Live) => string | null | undefined }
 const IP_WIDTH = 208
+/** El alto de una fila, con su línea */
+const ROW = 37
+// armarlo en cada fila cuesta más que la fila
+const CLOCK = new Intl.DateTimeFormat(LOCALE, { hour: 'numeric', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 const NONE = <span className="text-ink-4">—</span>
 
 /** Un dato por columna. Lo primero cabe sin desplazarse: qué pidió y cómo le fue. */
 const COLUMNS: Column[] = [
-  { id: 'at', label: tr('Hora', 'Time'), width: 84, cell: (r) => <span className="text-ink-3">{new Date(r.at).toLocaleTimeString(LOCALE, { hour12: false })}</span>, title: (r) => fullDate(r.at) },
+  { id: 'at', label: tr('Hora', 'Time'), width: 84, cell: (r) => <span className="text-ink-3">{CLOCK.format(r.at)}</span>, title: (r) => fullDate(r.at) },
   { id: 'route', label: tr('Solicitud', 'Request'), width: 310, cell: (r) => <RouteName route={`${r.method} ${r.url}`} />, title: (r) => `${r.method} ${r.url}` },
   {
     id: 'status',
@@ -320,10 +338,10 @@ const COLUMNS: Column[] = [
 ]
 const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes(c.id))
 
-const Item = memo(function Item({ r, columns, fresh, onOpen }: { r: Live; columns: Column[]; fresh: boolean; onOpen: (r: Live) => void }) {
+const Item = memo(function Item({ r, columns, onOpen }: { r: Live; columns: Column[]; onOpen: (r: Live) => void }) {
   const bad = isBad(r)
   // la celda fija tapa el fondo del renglón: lleva encima el mismo
-  const look = `${fresh ? 'animate-fresh' : ''} ${bad ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'}`
+  const look = bad ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
   return (
     <tr onClick={() => onOpen(r)} className={`group cursor-pointer ${look}`}>
       <td className={`${FIXED} border-b border-fill/[.06]`}>

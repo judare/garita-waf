@@ -98,8 +98,8 @@ export const plural = (n: number, one: string, many: string) =>
 export const percent = (part: number, all: number) =>
   `${((all ? part / all : 0) * 100).toLocaleString(LOCALE, { maximumFractionDigits: 2 })}${tr(' %', '%')}`
 
-export const fullDate = (at: number) =>
-  new Date(at).toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' })
+const FULL = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' })
+export const fullDate = (at: number) => FULL.format(at)
 
 function span(ms: number) {
   const m = Math.max(1, Math.round(ms / 60_000))
