@@ -1,8 +1,9 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { canEdit } from '../api'
 import type { Access, Group, Mode, Project, Route, RouteSettings, Trusted } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, KINDS, kindName, millis, number, plural } from '../format'
-import { act, Chip, Download, Field, Heading, Mono, NumberField, PageTitle, Part, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad } from '../kit'
+import { act, Chip, Download, Field, Heading, Locked, Mono, NumberField, PageTitle, Part, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad } from '../kit'
 import { GroupSheet } from './TrustedIps'
 import { findFolder, isGroup, methodOf, pathOf, routesIn, tree, type Folder } from '../routeTree'
 import { tr } from '../lang'
@@ -104,7 +105,7 @@ export function Routes({ project }: { project: Project }) {
             )
           }
         />
-        <TextButton tone="accent" onClick={() => setAdding(true)}>
+        <TextButton edits tone="accent" onClick={() => setAdding(true)}>
           {tr('Agregar', 'Add')}
         </TextButton>
       </div>
@@ -481,7 +482,7 @@ function Editor(p: {
       }
       onClose={p.onClose}
     >
-      <div className="space-y-6">
+      <Locked><div className="space-y-6">
         <div className="border-t border-fill/[.09]">
           <Row label={tr(`${folder ? 'Carpeta' : 'Ruta'} ${s.off ? 'apagada' : 'encendida'}`, `${folder ? 'Folder' : 'Route'} ${s.off ? 'off' : 'on'}`)} hint={s.off ? tr('Responde 503 a todos', 'Answers 503 to everyone') : offAbove && tr(`Pero ${nameOf(offAbove)} está apagada: nadie entra`, `But ${nameOf(offAbove)} is off: no one gets in`)}>
             <Switch
@@ -508,7 +509,7 @@ function Editor(p: {
                       </Chip>
                     ))}
                     <span className={choices.length ? '' : '-ml-2.5'}>
-                      <TextButton tone="accent" onClick={() => setCreating(true)}>
+                      <TextButton edits tone="accent" onClick={() => setCreating(true)}>
                         {tr('Crear grupo', 'New group')}
                       </TextButton>
                     </span>
@@ -564,7 +565,7 @@ function Editor(p: {
                   </svg>
                 </button>
               </Row>
-              {listing && (
+              {(listing || !canEdit()) && (
                 <Under>
                   <p className="pb-2.5 text-[13px] text-ink-3">{tr('Lo que marques no se revisa aquí', 'Whatever you mark is not checked here')}</p>
                   <div className="flex flex-wrap gap-1.5">
@@ -591,12 +592,12 @@ function Editor(p: {
         </div>
         {r.settings && (
           <div className="-ml-2.5">
-            <TextButton tone="bad" onClick={() => p.onSave(NORMAL)}>
+            <TextButton edits tone="bad" onClick={() => p.onSave(NORMAL)}>
               {tr('Quitar los ajustes', 'Remove the settings')}
             </TextButton>
           </div>
         )}
-      </div>
+      </div></Locked>
       {creating && (
         <GroupSheet app={p.project.id} group={null} you={p.you} onDone={p.onPeople} onClose={() => setCreating(false)} />
       )}

@@ -137,6 +137,17 @@ pub fn already(from: &str, to: &str, panel: &str) -> Value {
     })
 }
 
+/// La invitación a un proyecto. `link` sirve una vez, y solo para `to`.
+pub fn invite(from: &str, to: &str, by: &str, project: &str, may: &str, link: &str) -> Value {
+    json!({
+        "from": from,
+        "to": [to],
+        "subject": format!("{by} te invitó a {project} en Garita"),
+        "html": format!("<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d1d1f;max-width:560px\"><p><b>{}</b> te invitó a <b>{}</b> en Garita, el firewall que cuida sus aplicaciones.</p><p>Vas a poder {may}.</p><p style=\"margin:24px 0\"><a href=\"{}\" style=\"background:#1d1d1f;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:12px\">Ver la invitación</a></p><p style=\"font-size:13px;color:#6e6e73\">Vence en 7 días y solo sirve con este correo. Si no conoces a quien te invita, no hagas nada.</p></div>", safe(by), safe(project), safe(link)),
+        "text": format!("{by} te invitó a {project} en Garita, el firewall que cuida sus aplicaciones.\nVas a poder {may}.\n\nVer la invitación: {link}\n\nVence en 7 días y solo sirve con este correo. Si no conoces a quien te invita, no hagas nada."),
+    })
+}
+
 /// El correo de prueba del panel.
 pub fn trial(from: &str, to: &str) -> Value {
     json!({

@@ -949,14 +949,14 @@ impl Server {
         if tool.name == "rule_guide" {
             return Ok(GUIDE.into());
         }
-        let mine = users.agents(&user.id);
+        let mine = users.reach(&user.id);
         if tool.name == "list_servers" {
             let mut said = self.agents(user).await.map_err(|e| e.1.to_string())?;
             return Ok(json!({ "servers": said["agents"].take() }));
         }
         let servers: Vec<_> = mine
             .iter()
-            .map(|a| json!({ "id": a.id, "name": a.name }))
+            .map(|(a, _)| json!({ "id": a.id, "name": a.name }))
             .collect();
         let server = choose(&servers, args.text("server"), "server")?;
         let mut call = Call {

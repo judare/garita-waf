@@ -1,7 +1,11 @@
 //! Las cuentas del cloud, sus agentes y sus sesiones, en `users.json`. De las contraseñas queda el hash; de las llaves,
 //! los códigos y las sesiones, su sha256.
 
-use super::{mfa::Mfa, server::BAD};
+use super::{
+    mfa::Mfa,
+    server::BAD,
+    team::{Invite, Member, Mine, Role},
+};
 use crate::{
     store::{DAY, HOUR, MINUTE, now, replace},
     wire::sha256,
@@ -27,6 +31,10 @@ const CODE: u64 = 15 * MINUTE;
 const TRIES: u8 = 5;
 /// Llaves de MCP por cuenta.
 const KEYS: usize = 10;
+/// Lo que sirve una invitación.
+const INVITED: u64 = 7 * DAY;
+/// Personas por proyecto, con las que aún no aceptan.
+const PEOPLE: usize = 50;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct User {
@@ -111,6 +119,8 @@ struct Data {
     users: Vec<User>,
     agents: Vec<Agent>,
     keys: Vec<Key>,
+    members: Vec<Member>,
+    invites: Vec<Invite>,
     /// sha256 del token → de quién es
     sessions: HashMap<String, Session>,
 }
@@ -160,6 +170,13 @@ const WRONG_SECOND: (StatusCode, &str) = (
     StatusCode::BAD_REQUEST,
     "Ese código de tu app no sirve o ya se usó",
 );
+const GONE: (StatusCode, &str) = (
+    StatusCode::BAD_REQUEST,
+    "Esa invitación ya venció o la cancelaron. Pide otra",
+);
+const VIEWER_TEAM: (StatusCode, &str) = (StatusCode::FORBIDDEN, "No administras ese equipo");
+const NOT_INVITED: (StatusCode, &str) =
+    (StatusCode::CONFLICT, "Esa invitación es para otro correo");
 const WRONG_CODE: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Ese código no sirve o ya venció");
 
 impl Users {
@@ -244,6 +261,46 @@ impl Users {
                 }),
             }
             Ok(Some(code))
+        })
+    }
+
+    /// La cuenta de quien fue invitado. El enlace le llegó a su correo: eso ya lo confirma.
+    pub fn signup_invited(
+        &self,
+        email: &str,
+        password: &str,
+        key: &str,
+        from: From,
+    ) -> Said<String> {
+        let hash = hash(password).map_err(|_| BAD)?;
+        self.change(|d| {
+            if d.invited(key)?.email != email {
+                return Err(NOT_INVITED);
+            }
+            let id = match d.users.iter_mut().find(|u| u.email == email) {
+                Some(u) if u.verified => {
+                    return Err((StatusCode::CONFLICT, "Ya tienes una cuenta: entra con ella"));
+                }
+                Some(u) => {
+                    (u.hash, u.code, u.verified) = (hash, None, true);
+                    u.id.clone()
+                }
+                None => {
+                    let id = crate::random::<8>();
+                    d.users.push(User {
+                        id: id.clone(),
+                        email: email.into(),
+                        hash,
+                        verified: true,
+                        at: now(),
+                        code: None,
+                        mfa: None,
+                        mfa_new: None,
+                    });
+                    id
+                }
+            };
+            Ok(d.session(&id, from))
         })
     }
 
@@ -419,6 +476,10 @@ impl Users {
                 .into_iter()
                 .partition(|a| a.user == id);
             d.agents = left;
+            let email = d.user(id)?.email.clone();
+            d.members.retain(|m| m.user != id);
+            d.invites.retain(|i| i.email != email && i.by != email);
+            d.orphans();
             d.users.retain(|u| u.id != id);
             d.sessions.retain(|_, s| s.user != id);
             d.keys.retain(|k| k.user != id);
@@ -455,6 +516,160 @@ impl Users {
         let data = self.data();
         let mine = data.agents.iter().filter(|a| a.user == user);
         mine.cloned().collect()
+    }
+
+    /// Los que ve: los suyos (`None`), y los de otros con los proyectos a los que lo invitaron.
+    pub fn reach(&self, user: &str) -> Vec<(Agent, Option<Mine>)> {
+        let data = self.data();
+        let own = data.agents.iter().filter(|a| a.user == user);
+        let mut list: Vec<_> = own.map(|a| (a.clone(), None)).collect();
+        for a in data.agents.iter().filter(|a| a.user != user) {
+            let mine = data.members.iter();
+            let mine = mine.filter(|m| m.user == user && m.agent == a.id);
+            let mine: Mine = mine.map(|m| (m.app.clone(), m.role)).collect();
+            if !mine.is_empty() {
+                list.push((a.clone(), Some(mine)));
+            }
+        }
+        list
+    }
+
+    /// Lo que puede alguien en un proyecto; `None` = es el dueño.
+    pub fn role(&self, user: &str, agent: &str, app: &str) -> Said<Option<Role>> {
+        self.data().role(user, agent, app)
+    }
+
+    /// Los invitados de un proyecto, con su correo, y las invitaciones sin aceptar.
+    pub fn team(&self, agent: &str, app: &str) -> (Vec<(Member, String)>, Vec<Invite>) {
+        let data = self.data();
+        let email = |id: &str| data.users.iter().find(|u| u.id == id).map(|u| &u.email);
+        let mine = data.members.iter();
+        let people = mine
+            .filter(|m| m.agent == agent && m.app == app)
+            .filter_map(|m| Some((m.clone(), email(&m.user)?.clone())))
+            .collect();
+        let invites = data.invites.iter();
+        let invites = invites
+            .filter(|i| i.agent == agent && i.app == app && i.until > now())
+            .cloned()
+            .collect();
+        (people, invites)
+    }
+
+    /// Invita a un correo, o cambia la que ya tenía. Entrega lo que va en su enlace, que no se vuelve a mostrar.
+    pub fn invite(
+        &self,
+        by: &User,
+        agent: &str,
+        app: &str,
+        email: &str,
+        role: Role,
+    ) -> Said<(String, String)> {
+        self.change(|d| {
+            d.manages(&by.id, agent, app)?;
+            let known = d.users.iter().find(|u| u.email == email);
+            let owner = d.agents.iter().find(|a| a.id == agent).ok_or(BAD)?;
+            let here = |m: &Member| m.agent == agent && m.app == app;
+            if known.is_some_and(|u| {
+                u.id == owner.user || d.members.iter().any(|m| here(m) && m.user == u.id)
+            }) {
+                return Err((StatusCode::CONFLICT, "Ya está en el equipo"));
+            }
+            d.invites
+                .retain(|i| i.agent != agent || i.app != app || i.email != email);
+            let waiting = d
+                .invites
+                .iter()
+                .filter(|i| i.agent == agent && i.app == app);
+            if d.members.iter().filter(|m| here(m)).count() + waiting.count() >= PEOPLE {
+                return Err((StatusCode::CONFLICT, "Ese equipo ya está lleno"));
+            }
+            let (id, key) = (crate::random::<6>(), crate::random::<24>());
+            d.invites.push(Invite {
+                id: id.clone(),
+                agent: agent.into(),
+                app: app.into(),
+                email: email.into(),
+                role,
+                by: by.email.clone(),
+                at: now(),
+                until: now() + INVITED,
+                key: sha256(&key),
+            });
+            Ok((id, key))
+        })
+    }
+
+    /// La invitación de un enlace, y si su correo ya tiene cuenta.
+    pub fn invited(&self, key: &str) -> Said<(Invite, bool)> {
+        let data = self.data();
+        let invite = data.invited(key)?.clone();
+        let mut users = data.users.iter();
+        let known = users.any(|u| u.email == invite.email && u.verified);
+        Ok((invite, known))
+    }
+
+    /// Entra al equipo. La invitación debe ser para su correo: si la reenvían, no le sirve a otro.
+    pub fn join(&self, user: &User, key: &str) -> Said<Invite> {
+        self.change(|d| {
+            let invite = d.invited(key)?.clone();
+            if invite.email != user.email {
+                return Err(NOT_INVITED);
+            }
+            let owner = d.agents.iter().find(|a| a.id == invite.agent).ok_or(GONE)?;
+            if owner.user != user.id {
+                d.members.retain(|m| {
+                    m.user != user.id || m.agent != invite.agent || m.app != invite.app
+                });
+                d.members.push(Member {
+                    agent: invite.agent.clone(),
+                    app: invite.app.clone(),
+                    user: user.id.clone(),
+                    role: invite.role,
+                    by: invite.by.clone(),
+                    at: now(),
+                });
+            }
+            d.invites.retain(|i| i.id != invite.id);
+            Ok(invite)
+        })
+    }
+
+    pub fn cancel_invite(&self, by: &str, agent: &str, app: &str, id: &str) -> Said<()> {
+        self.change(|d| {
+            d.manages(by, agent, app)?;
+            d.invites
+                .retain(|i| i.agent != agent || i.app != app || i.id != id);
+            Ok(())
+        })
+    }
+
+    pub fn set_role(&self, by: &str, agent: &str, app: &str, user: &str, role: Role) -> Said<()> {
+        self.change(|d| {
+            d.manages(by, agent, app)?;
+            let mut all = d.members.iter_mut();
+            let found = all.find(|m| m.agent == agent && m.app == app && m.user == user);
+            found.ok_or(BAD)?.role = role;
+            d.unsent(agent, app);
+            Ok(())
+        })
+    }
+
+    /// Saca a alguien; cada quien puede salirse.
+    pub fn remove_member(&self, by: &str, agent: &str, app: &str, user: &str) -> Said<()> {
+        self.change(|d| {
+            if by != user {
+                d.manages(by, agent, app)?;
+            }
+            let before = d.members.len();
+            d.members
+                .retain(|m| m.agent != agent || m.app != app || m.user != user);
+            if d.members.len() == before {
+                return Err(BAD);
+            }
+            d.unsent(agent, app);
+            Ok(())
+        })
     }
 
     pub fn all_agents(&self) -> Vec<Agent> {
@@ -534,6 +749,7 @@ impl Users {
         self.change(|d| {
             d.agent(user, id)?;
             d.agents.retain(|a| a.id != id);
+            d.orphans();
             Ok(())
         })
     }
@@ -604,10 +820,12 @@ impl Users {
             let now = now();
             d.sessions.values().any(|s| s.until <= now)
                 || d.users.iter().any(|u| !u.verified && now - u.at > DAY)
+                || d.invites.iter().any(|i| i.until <= now)
         };
         if old(&self.data()) {
             let _ = self.change(|d| {
                 d.sessions.retain(|_, s| s.until > now());
+                d.invites.retain(|i| i.until > now());
                 d.users.retain(|u| u.verified || now() - u.at <= DAY);
                 Ok(())
             });
@@ -637,6 +855,53 @@ impl Data {
 
     fn user(&mut self, id: &str) -> Said<&mut User> {
         self.users.iter_mut().find(|u| u.id == id).ok_or(BAD)
+    }
+
+    fn invited(&self, key: &str) -> Said<&Invite> {
+        self.invites.iter().find(|i| i.opens(key)).ok_or(GONE)
+    }
+
+    fn role(&self, user: &str, agent: &str, app: &str) -> Said<Option<Role>> {
+        if self.agents.iter().any(|a| a.id == agent && a.user == user) {
+            return Ok(None);
+        }
+        let mut mine = self.members.iter();
+        let mine = mine.find(|m| m.user == user && m.agent == agent && m.app == app);
+        mine.map(|m| Some(m.role)).ok_or(BAD)
+    }
+
+    /// El dueño, o quien administra el equipo.
+    fn manages(&self, user: &str, agent: &str, app: &str) -> Said<()> {
+        match self.role(user, agent, app)? {
+            None | Some(Role::Admin) => Ok(()),
+            Some(_) => Err(VIEWER_TEAM),
+        }
+    }
+
+    /// Las que mandó quien ya no administra: no puede volver a entrar por una.
+    fn unsent(&mut self, agent: &str, app: &str) {
+        let ids: HashMap<_, _> = self.users.iter().map(|u| (&u.email, &u.id)).collect();
+        let stays: Vec<bool> = self
+            .invites
+            .iter()
+            .map(|i| {
+                i.agent != agent
+                    || i.app != app
+                    || ids
+                        .get(&i.by)
+                        .is_some_and(|id| self.manages(id, agent, app).is_ok())
+            })
+            .collect();
+        let mut stays = stays.into_iter();
+        self.invites.retain(|_| stays.next().unwrap_or(false));
+    }
+
+    /// Lo de servidores que ya no están.
+    fn orphans(&mut self) {
+        let agents = &self.agents;
+        let here = |id: &str| agents.iter().any(|a| a.id == id);
+        self.members.retain(|m| here(&m.agent));
+        self.invites.retain(|i| here(&i.agent));
     }
 
     /// Solo los suyos.
@@ -848,6 +1113,76 @@ mod tests {
         assert!(u.add_agent("ana", "Uno más", 2).is_err());
         u.remove_agent("ana", &id).unwrap();
         assert!(u.agent_of(&other).is_none());
+    }
+
+    #[test]
+    fn equipo_de_un_proyecto() {
+        let u = users("equipo");
+        let from = From::default;
+        let new = |email: &str| {
+            let code = u.signup(email, "clave-larga-1").unwrap().unwrap();
+            let token = u.verify(email, "clave-larga-1", &code, from()).unwrap();
+            u.who(&token).unwrap()
+        };
+        let (ana, beto, caro) = (new("ana@x.co"), new("beto@x.co"), new("caro@x.co"));
+        let (agent, _) = u.add_agent(&ana.id, "Uno", 5).unwrap();
+        let invite = |by: &User, to: &str, role| u.invite(by, &agent, "tienda", to, role);
+        assert!(invite(&beto, "beto@x.co", Role::Admin).is_err());
+        assert!(invite(&ana, "ana@x.co", Role::View).is_err());
+
+        let (_, old) = invite(&ana, "beto@x.co", Role::View).unwrap();
+        let (_, key) = invite(&ana, "beto@x.co", Role::Edit).unwrap();
+        assert!(!fs::read_to_string(&u.path).unwrap().contains(&key));
+        assert!(u.join(&beto, &old).is_err() && u.join(&caro, &key).is_err());
+        assert!(u.reach(&beto.id).is_empty());
+        u.join(&beto, &key).unwrap();
+        assert!(u.join(&beto, &key).is_err());
+        let seen = u.reach(&beto.id);
+        assert_eq!(seen[0].1, Some(vec![("tienda".into(), Role::Edit)]));
+        assert!(u.role(&beto.id, &agent, "otro").is_err());
+        // puede cambiar el proyecto, no su equipo ni el servidor
+        assert!(invite(&beto, "caro@x.co", Role::View).is_err() && u.agents(&beto.id).is_empty());
+        assert!(
+            u.set_role(&beto.id, &agent, "tienda", &beto.id, Role::Admin)
+                .is_err()
+        );
+        assert!(u.new_key(&beto.id, &agent).is_err());
+
+        // lo que mandó quien deja de administrar no sirve
+        u.set_role(&ana.id, &agent, "tienda", &beto.id, Role::Admin)
+            .unwrap();
+        let (_, key) = invite(&beto, "caro@x.co", Role::Admin).unwrap();
+        u.set_role(&ana.id, &agent, "tienda", &beto.id, Role::View)
+            .unwrap();
+        assert!(u.join(&caro, &key).is_err());
+        assert!(
+            u.remove_member(&beto.id, &agent, "tienda", &ana.id)
+                .is_err()
+        );
+        u.remove_member(&beto.id, &agent, "tienda", &beto.id)
+            .unwrap();
+        assert!(u.reach(&beto.id).is_empty());
+
+        // sin cuenta: el enlace confirma su correo, y solo el suyo
+        let (_, key) = invite(&ana, "dani@x.co", Role::View).unwrap();
+        assert!(
+            u.signup_invited("otro@x.co", "clave-larga-1", &key, from())
+                .is_err()
+        );
+        let token = u
+            .signup_invited("dani@x.co", "clave-larga-1", &key, from())
+            .unwrap();
+        let dani = u.who(&token).unwrap();
+        u.join(&dani, &key).unwrap();
+        assert!(
+            u.signup_invited("dani@x.co", "clave-larga-2", &key, from())
+                .is_err()
+        );
+        let (id, key) = invite(&ana, "eva@x.co", Role::View).unwrap();
+        u.cancel_invite(&ana.id, &agent, "tienda", &id).unwrap();
+        assert!(u.invited(&key).is_err());
+        u.remove_agent(&ana.id, &agent).unwrap();
+        assert!(u.reach(&dani.id).is_empty() && u.data().members.is_empty());
     }
 
     #[test]

@@ -47,11 +47,11 @@ export function TrustedIps({ app, accounts }: { app: string; /** La app dice de 
               }
             />
             {accounts && (
-              <TextButton tone="accent" onClick={() => setAdding(true)}>
+              <TextButton edits tone="accent" onClick={() => setAdding(true)}>
                 {tr('Agregar cliente', 'Add customer')}
               </TextButton>
             )}
-            <TextButton tone="accent" onClick={() => setEditing('new')}>
+            <TextButton edits tone="accent" onClick={() => setEditing('new')}>
               {accounts ? tr('Agregar IP', 'Add IP') : tr('Agregar', 'Add')}
             </TextButton>
           </span>
@@ -89,7 +89,7 @@ export function TrustedIps({ app, accounts }: { app: string; /** La app dice de 
           {!known && (
             <>
               {tr('Tu IP es ', 'Your IP is ')}<Mono>{value.you}</Mono>
-              <TextButton tone="accent" onClick={() => setEditing('me')}>
+              <TextButton edits tone="accent" onClick={() => setEditing('me')}>
                 {tr('Agregarla', 'Add it')}
               </TextButton>
             </>
@@ -110,7 +110,7 @@ export function TrustedIps({ app, accounts }: { app: string; /** La app dice de 
             <Prop label={tr('Desde', 'Since')}>{fullDate(open.at)}</Prop>
           </dl>
           <div className="-ml-2.5 mt-4">
-            <TextButton tone="bad" onClick={() => void remove(open.ip)}>
+            <TextButton edits tone="bad" onClick={() => void remove(open.ip)}>
               {tr('Quitar la confianza', 'Stop trusting it')}
             </TextButton>
           </div>
@@ -288,7 +288,7 @@ export function GroupSheet(p: {
           />
           {mine && (
             <div className="-ml-2.5 pt-1">
-              <TextButton tone="accent" onClick={() => setText(tr(`${text.trimEnd()}${text.trim() ? '\n' : ''}${mine} Yo`, `${text.trimEnd()}${text.trim() ? '\n' : ''}${mine} Me`))}>
+              <TextButton edits tone="accent" onClick={() => setText(tr(`${text.trimEnd()}${text.trim() ? '\n' : ''}${mine} Yo`, `${text.trimEnd()}${text.trim() ? '\n' : ''}${mine} Me`))}>
                 {tr('Agregar la mía', 'Add mine')}
               </TextButton>
             </div>
@@ -326,11 +326,12 @@ export function GroupSheet(p: {
           </Part>
         )}
         <div className="-ml-2.5 flex flex-wrap items-center gap-1">
-          <TextButton submit tone="accent">
+          <TextButton edits submit tone="accent">
             {tr('Guardar', 'Save')}
           </TextButton>
           {group && (
             <TextButton
+              edits
               tone="bad"
               onClick={() => void act('remove-group', { app: p.app, id: group.id }, tr(`${group.name} eliminado`, `${group.name} deleted`)).then(finish)}
             >

@@ -5,7 +5,7 @@ import { AddProject, Plus } from './pages/AddProject'
 import { tr } from './lang'
 
 /** El proyecto que se administra: su favicon y su nombre abren la lista de los demás. */
-export function ProjectMenu(p: { projects: Project[]; current: Project; onPick: (id: string) => void }) {
+export function ProjectMenu(p: { /** El servidor es suyo */ own: boolean; projects: Project[]; current: Project; onPick: (id: string) => void }) {
   const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -81,6 +81,7 @@ export function ProjectMenu(p: { projects: Project[]; current: Project; onPick: 
               )}
             </button>
           ))}
+          {p.own && <>
           <div className="mx-2.5 my-1.5 border-t border-fill/[.09]" />
           <button
             type="button"
@@ -94,6 +95,7 @@ export function ProjectMenu(p: { projects: Project[]; current: Project; onPick: 
             <Plus className="h-8 w-8 rounded-[9px]" />
             {tr('Agregar proyecto', 'Add project')}
           </button>
+          </>}
         </div>
       )}
     </div>

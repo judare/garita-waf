@@ -5,7 +5,9 @@ use super::{
     Cloud,
     files::{FILES, FLAGS, HTML},
     hub::{Failed, Line},
-    mail, mfa, users,
+    mail, mfa,
+    team::{self, Role},
+    users,
 };
 use crate::{
     alerts::Alert,
@@ -46,6 +48,8 @@ struct Entry {
     code: String,
     /// El de su MFA, o uno de respaldo
     second: String,
+    /// Lo del enlace de una invitación
+    invite: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -65,6 +69,19 @@ struct About {
     id: String,
     name: String,
     watch: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Team {
+    agent: String,
+    app: String,
+    /// De la persona o de la invitación
+    id: String,
+    email: String,
+    role: Role,
+    /// Lo del enlace
+    invite: String,
 }
 
 pub(super) fn bearer(headers: &HeaderMap) -> &str {
@@ -293,6 +310,12 @@ impl Server {
                 let entry = read(&body)?;
                 return Ok(answer(self.enter(action, entry, client, from).await));
             }
+            "invited" => {
+                let input: Team = read(&body)?;
+                let ip = crate::ip::client_net(client).to_string();
+                users.gate("invitación", &ip, 60, HOUR)?;
+                return Ok(answer(self.invited(&input.invite).await));
+            }
             "start" => return Ok(answer(Ok(json!({ "signup": self.cloud.config.signup })))),
             _ => {}
         }
@@ -335,14 +358,45 @@ impl Server {
             via: via.into(),
             ip: client,
         };
-        let mut mine = self.cloud.users.agents(&user.id).into_iter();
-        let agent = mine.find(|a| a.id == agent).ok_or(BAD)?;
+        let mut mine = self.cloud.users.reach(&user.id).into_iter();
+        let (agent, guest) = mine.find(|(a, _)| a.id == agent).ok_or(BAD)?;
         let safe = |b: u8| b.is_ascii_lowercase() || b == b'-';
         if !action.bytes().all(safe) || action.is_empty() {
             return Err(BAD);
         }
+        let Some(guest) = guest else {
+            return self.pass(&agent.id, action, body, author).await;
+        };
+        let (body, app) = team::allowed(action, &body, &guest)?;
+        if let Some(what) = team::first(action) {
+            let about = json!({ "app": app }).to_string();
+            let (status, said) = self.pass(&agent.id, what, about, Author::default()).await?;
+            if status != 200 {
+                return Ok((status, said));
+            }
+            let said = serde_json::from_str(&said).map_err(|_| BAD)?;
+            team::only_here(action, &body, &app, &said)?;
+        }
+        let asked = self.pass(&agent.id, action, body.to_string(), author);
+        let (status, said) = asked.await?;
+        if status != 200 || !team::TRIMMED.contains(&action) {
+            return Ok((status, said));
+        }
+        let mut said = serde_json::from_str(&said).map_err(|_| BAD)?;
+        team::shown(action, &app, &guest, &mut said);
+        Ok((status, said.to_string()))
+    }
+
+    /// Sin revisar de quién es.
+    async fn pass(
+        &self,
+        agent: &str,
+        action: &str,
+        body: String,
+        author: Author,
+    ) -> Result<(u16, String), (StatusCode, &'static str)> {
         let limit = Duration::from_secs(30);
-        let asked = self.cloud.hub.ask(&agent.id, action, body, author, limit);
+        let asked = self.cloud.hub.ask(agent, action, body, author, limit);
         asked.await.map_err(|failed| match failed {
             Failed::Offline => (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -354,6 +408,116 @@ impl Server {
             ),
             Failed::Late => (StatusCode::GATEWAY_TIMEOUT, "El servidor no contestó"),
         })
+    }
+
+    /// Cómo se llama un proyecto: aquí no se guarda. `None` si el servidor no tiene ese.
+    async fn project(
+        &self,
+        agent: &str,
+        app: &str,
+    ) -> Result<Option<String>, (StatusCode, &'static str)> {
+        let (status, said) = self
+            .pass(agent, "apps", "{}".into(), Author::default())
+            .await?;
+        if status != 200 {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "El servidor no contestó"));
+        }
+        let said: Value = serde_json::from_str(&said).map_err(|_| BAD)?;
+        let mut apps = said["apps"].as_array().into_iter().flatten();
+        let name = apps.find(|a| a["id"] == app).map(|a| &a["name"]);
+        Ok(name
+            .and_then(Value::as_str)
+            .map(|n| crate::stats::clip(n, 60)))
+    }
+
+    /// Lo que ve quien abre el enlace, antes de entrar.
+    async fn invited(&self, key: &str) -> Reply {
+        let (invite, known) = self.cloud.users.invited(key)?;
+        let name = self.project(&invite.agent, &invite.app).await;
+        // sin conexión también se puede aceptar
+        let name = name.ok().flatten().unwrap_or_else(|| invite.app.clone());
+        Ok(
+            json!({ "email": invite.email, "by": invite.by, "role": invite.role, "project": name, "known": known }),
+        )
+    }
+
+    /// El equipo de un proyecto.
+    async fn team(&self, action: &str, input: Team, user: &users::User) -> Reply {
+        let users = &self.cloud.users;
+        let Team {
+            agent,
+            app,
+            id,
+            role,
+            ..
+        } = &input;
+        let done = |()| json!({});
+        let said = match action {
+            "team" => {
+                let role = users.role(&user.id, agent, app)?;
+                let all = users.all_agents().into_iter();
+                let owner = all
+                    .filter(|a| a.id == *agent)
+                    .find_map(|a| users.by_id(&a.user));
+                let (people, invites) = users.team(agent, app);
+                let people = people
+                    .into_iter()
+                    .map(|(m, email)| json!({ "id": m.user, "email": email, "role": m.role, "by": m.by, "at": m.at, "you": m.user == user.id }))
+                    .collect();
+                return team::list(&owner.ok_or(BAD)?.email, role, people, invites);
+            }
+            "join" => {
+                let invite = users.join(user, &input.invite)?;
+                Ok(json!({ "agent": invite.agent, "app": invite.app }))
+            }
+            "team-role" => users.set_role(&user.id, agent, app, id, *role).map(done),
+            "team-remove" => users.remove_member(&user.id, agent, app, id).map(done),
+            "team-cancel" => users.cancel_invite(&user.id, agent, app, id).map(done),
+            _ => self.send_invite(&input, user).await,
+        };
+        let line = json!({ "level": "info", "msg": "cambio de equipo", "action": action, "user": user.id, "agent": agent, "app": app, "ok": said.is_ok() });
+        println!("{line}");
+        said
+    }
+
+    async fn send_invite(&self, input: &Team, user: &users::User) -> Reply {
+        let users = &self.cloud.users;
+        let Team {
+            agent, app, role, ..
+        } = input;
+        let email = users::clean(&input.email)?;
+        // antes de preguntarle al servidor: que sea quien lo administra
+        if users
+            .role(&user.id, agent, app)?
+            .is_some_and(|r| r < Role::Admin)
+        {
+            return Err((StatusCode::FORBIDDEN, "No administras ese equipo"));
+        }
+        let name = self.project(agent, app).await?.ok_or(BAD)?;
+        // cada una manda un correo
+        users.gate("invitar", &user.id, 20, HOUR)?;
+        users.gate("invitado", &email, 5, HOUR)?;
+        users.gate("correos", "", 200, HOUR)?;
+        let (id, key) = users.invite(user, agent, app, &email, *role)?;
+        let link = format!("{}/#invitacion/{key}", self.cloud.config.url);
+        let Some(mailer) = self.cloud.mailer.clone() else {
+            // aquí nadie confirma su correo: el enlace lo entrega quien invita
+            return Ok(json!({ "link": link }));
+        };
+        let may = match role {
+            Role::View => "ver el tráfico, los ataques y las reglas, sin cambiar nada",
+            Role::Edit => "ver el tráfico y los ataques, bloquear y cambiar las reglas",
+            Role::Admin => "ver y cambiar todo lo del proyecto, y manejar su equipo",
+        };
+        let mail = mail::invite(&mailer.from, &email, &user.email, &name, may, &link);
+        let sent = aside(move || mailer.send(&mail, &crate::random::<12>())).await?;
+        if let Err(e) = sent {
+            told(format!("correo: {e}"));
+            // una que no llegó no se queda esperando
+            users.cancel_invite(&user.id, agent, app, &id)?;
+            return Err((StatusCode::BAD_GATEWAY, "No se pudo mandar el correo"));
+        }
+        Ok(json!({}))
     }
 
     /// Lo de la cuenta. `None` = no es de aquí, sino del agente.
@@ -377,6 +541,15 @@ impl Server {
         ) {
             return Some(match read(body) {
                 Ok(input) => self.account(action, input, user.clone(), token).await,
+                Err(e) => Err(e),
+            });
+        }
+        if matches!(
+            action,
+            "team" | "team-invite" | "team-role" | "team-remove" | "team-cancel" | "join"
+        ) {
+            return Some(match read(body) {
+                Ok(input) => self.team(action, input, user).await,
                 Err(e) => Err(e),
             });
         }
@@ -441,10 +614,10 @@ impl Server {
         Some(work.await)
     }
 
-    /// Sus agentes, con los proyectos de cada uno.
+    /// Sus agentes y los de quienes lo invitaron, con los proyectos que ve de cada uno.
     pub(super) async fn agents(&self, user: &users::User) -> Reply {
         let mut asking = tokio::task::JoinSet::new();
-        for (i, a) in self.cloud.users.agents(&user.id).into_iter().enumerate() {
+        for (i, (a, guest)) in self.cloud.users.reach(&user.id).into_iter().enumerate() {
             let cloud = self.cloud.clone();
             asking.spawn(async move {
                 let line = cloud.hub.line(&a.id);
@@ -453,10 +626,21 @@ impl Server {
                     .hub
                     .ask(&a.id, "apps", "{}".into(), Author::default(), limit);
                 let said = said.await.ok().filter(|r| r.0 == 200);
-                let said: Value = said
+                let mut said: Value = said
                     .and_then(|(_, body)| serde_json::from_str(&body).ok())
                     .unwrap_or_default();
+                if let Some(mine) = &guest {
+                    team::shown("apps", "", mine, &mut said);
+                }
+                for app in said["apps"].as_array_mut().into_iter().flatten() {
+                    let id = app["id"].as_str().unwrap_or_default();
+                    // con el dueño
+                    app["people"] = json!(1 + cloud.users.team(&a.id, id).0.len());
+                }
+                let owner = guest.and_then(|_| cloud.users.by_id(&a.user));
                 let agent = json!({
+                    // de quién es, si no es suyo
+                    "owner": owner.map(|u| u.email),
                     "id": a.id,
                     "name": a.name,
                     "at": a.at,
@@ -490,7 +674,8 @@ impl Server {
         if input.password.len() > 1000 {
             return Err(BAD);
         }
-        let sends = matches!(action, "signup" | "forgot");
+        let guest = action == "signup" && !input.invite.is_empty();
+        let sends = matches!(action, "signup" | "forgot") && !guest;
         if sends {
             if action == "signup" && !self.cloud.config.signup {
                 return Err((StatusCode::FORBIDDEN, "Aquí no se pueden crear cuentas"));
@@ -519,6 +704,10 @@ impl Server {
             let users = &cloud.users;
             let sender = mailer.as_ref().map_or("", |m| &m.from);
             Ok::<_, (StatusCode, &'static str)>(match doing.as_str() {
+                "signup" if guest => {
+                    let token = users.signup_invited(&email, &input.password, &input.invite, from)?;
+                    (Some(token), None)
+                }
                 "signup" => match users.signup(&email, &input.password)? {
                     Some(code) if mailer.is_none() => {
                         (Some(users.verify(&email, &input.password, &code, from)?), None)

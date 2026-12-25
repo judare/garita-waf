@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef, useState } from 'react'
-import { api, type Custom, type Fault, type Mode, type Trial } from '../api'
+import { canEdit, api, type Custom, type Fault, type Mode, type Trial } from '../api'
 import { ago, deviceName, number, plural } from '../format'
 import { act, Chip, Countries, Field, Ip, Mono, Part, Segmented, Sheet, TextButton, TextMenu, toast } from '../kit'
 import {
@@ -118,20 +118,20 @@ export function RuleEditor(p: { app: string; fields: string[] | null; rule: Cust
       }
       footer={
         <>
-          <button
+          {canEdit() && <button
             type="button"
             disabled={busy || !name.trim() || !ready}
             onClick={() => void save()}
             className="h-9 rounded-full bg-accent px-5 text-[14px] font-semibold text-white transition-opacity disabled:opacity-35"
           >
             {tr('Guardar', 'Save')}
-          </button>
-          <TextButton disabled={busy || !ready} onClick={() => void send<Trial>('try-custom', {}, setTrial)}>
+          </button>}
+          <TextButton edits disabled={busy || !ready} onClick={() => void send<Trial>('try-custom', {}, setTrial)}>
             {tr('Probar', 'Test')}
           </TextButton>
           <span className="flex-1" />
           {rule && (
-            <TextButton tone="bad" onClick={() => void remove()}>
+            <TextButton edits tone="bad" onClick={() => void remove()}>
               {tr('Eliminar', 'Delete')}
             </TextButton>
           )}

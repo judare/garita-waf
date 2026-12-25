@@ -147,6 +147,47 @@ try {
   ok("cada quien con lo suyo", r.events.length === 1 && r.events[0].ip === "7.2.2.2" && (await api("events", { app: "tienda" }, mine)).events.every((e) => e.ip !== "7.2.2.2"));
   ok("llave inventada", (await call(`${URL_}/agent/connect`, { headers: { authorization: "Bearer gk_x", "x-instance": "a", "sec-websocket-key": "a" } })).status === 401);
 
+  // equipo de un proyecto
+  await uno.visit("/?q=%3Cscript%3Ealert(1)%3C/script%3E", "7.1.1.9");
+  const team = { agent: id, app: "tienda" }, inviteTo = async (email, role, who = me) => { const n = letters.length, r = await api("team-invite", { ...team, email, role }, who); return { ...r, letter: letters.slice(n).find((l) => l.to[0] === email) }; };
+  const keyIn = (l) => l.text.match(/#invitacion\/(\w+)/)[1];
+  ok("nadie invita a lo de otro", (await inviteTo("caro@x.co", "admin", other)).status === 400 && (await api("team", team, other)).status === 400);
+  ok("ni a un proyecto o un permiso que no hay", (await api("team-invite", { ...team, app: "otra", email: "caro@x.co" }, me)).status === 400 && (await inviteTo("caro@x.co", "dueño")).status === 400);
+  r = await inviteTo(beto.email, "view");
+  ok("la invitación llega por correo, y el panel no da el enlace", r.status === 200 && !r.link && r.letter.subject.includes("Tienda uno") && r.letter.text.includes(ana.email), r);
+  let invite = keyIn(r.letter);
+  ok("el enlace dice de qué es", await api("invited", { invite }).then((i) => i.known && i.project === "Tienda uno" && i.email === beto.email && i.role === "view"));
+  ok("sin aceptar no ve nada", (await api("events", { app: "tienda" }, { ...other, agent: id })).status === 400);
+  ok("no le sirve a otra cuenta", (await api("join", { invite }, me)).status === 409);
+  const guest = { ...other, agent: id };
+  ok("al aceptar entra, una vez", (await api("join", { invite }, other)).app === "tienda" && (await api("join", { invite }, other)).status === 400);
+  r = (await list(other)).find((a) => a.id === id);
+  ok("ve ese proyecto y de quién es", r.owner === ana.email && r.apps.length === 1 && r.apps[0].role === "view" && r.apps[0].people === 2, r);
+  ok("ve los ataques", (await api("events", { app: "tienda" }, guest)).events?.length > 0);
+  const edits = [["block", { app: "tienda", ip: "7.8.8.8", minutes: 5 }], ["set-app", { id: "tienda", mode: "off" }], ["set-rule", { app: "tienda", id: "vpn", mode: "off" }], ["try-custom", { app: "tienda", code: "return true" }], ["set-alerts", { app: "tienda", on: false, all: false, off: [] }], ["alerts", {}]];
+  ok("solo ver no cambia nada", (await Promise.all(edits.map(([a, d]) => api(a, d, guest)))).every((x) => x.status === 403));
+  ok("ni toca el servidor", (await Promise.all([["remove-agent", { id }], ["new-key", { id }], ["rename-agent", { id, name: "x" }]].map(([a, d]) => api(a, d, guest)))).every((x) => x.status === 400));
+  const person = (await api("team", team, me)).people[0];
+  ok("ni se sube el permiso", (await api("team-role", { ...team, id: person.id, role: "admin" }, guest)).status === 403);
+  await api("team-role", { ...team, id: person.id, role: "edit" }, me);
+  ok("con permiso de cambiar, bloquea aquí y no en todos", (await api(...edits[0], guest)).status === 200 && (await api("block", { app: "tienda", ip: "7.8.8.9", minutes: 5, all: true }, guest)).status === 403 && (await inviteTo("caro@x.co", "view", other)).status === 403);
+  r = await api("audit", { app: "tienda" }, mine);
+  ok("la auditoría dice que fue el invitado", r.entries[0].by === beto.email && r.entries[0].target === "7.8.8.8", r.entries[0]);
+  await api("block", { app: "tienda", ip: "7.8.8.7", minutes: 5, all: true }, mine);
+  ok("lo que puso el dueño en todos no lo quita", (await api("unblock", { app: "tienda", ip: "7.8.8.7" }, guest)).status === 403 && (await api("unblock", { app: "tienda", ip: "7.8.8.8" }, guest)).status === 200);
+  const caro = { email: "caro@x.co", password: "clave-de-caro-1" };
+  await api("team-role", { ...team, id: person.id, role: "admin" }, me);
+  r = await inviteTo(caro.email, "edit", other);
+  invite = keyIn(r.letter);
+  ok("quien administra invita; sin cuenta, el enlace la crea con ese correo", !(await api("invited", { invite })).known && (await api("signup", { ...caro, email: "otra@x.co", invite })).status === 409 && (await api("signup", { ...caro, invite: "x" })).status === 400);
+  const third = { token: (await api("signup", { ...caro, invite })).token };
+  ok("y entra", (await api("join", { invite }, third)).agent === id && (await list(third)).length === 1);
+  await api("team-remove", { ...team, id: person.id }, me);
+  ok("al sacarlo deja de ver ya", (await api("events", { app: "tienda" }, guest)).status === 400 && (await list(other)).every((a) => a.id !== id));
+  r = await api("team", team, third);
+  await api("team-remove", { ...team, id: r.people.find((p) => p.you).id }, third);
+  ok("cada quien se puede salir", (await list(third)).length === 0 && (await api("team", team, me)).people.length === 0);
+
   // por https: lo de aquí va sin cifrar, y un TLS mal armado solo se ve al usarlo
   const safe = join(dir, "tls.toml");
   writeFileSync(safe, `proxy_listen=""\ncheck_listen=""\ndata_dir="${dir}/tls"\n[cloud]\nurl="https://127.0.0.1:5811"\nkey="${dir}/resend.key"\n`);

@@ -13,8 +13,8 @@ export const older = (a: string, b: string) => {
   return i >= 0 && (x![i] ?? 0) < y![i]!
 }
 
-/** La versión que le falta a un servidor; `null` si está al día o no se sabe. */
-export const pending = (agent: Agent, { latest }: Home) => (latest && agent.version && older(agent.version, latest) ? latest : null)
+/** La versión que le falta a un servidor; `null` si está al día, no se sabe o es de otro. */
+export const pending = (agent: Agent, { latest }: Home) => (latest && !agent.owner && agent.version && older(agent.version, latest) ? latest : null)
 
 /** Cómo se actualiza: lo corre quien administra el servidor. El panel no puede instalar nada allá. */
 export function UpdateSheet({ agent, home, reload, onClose }: { agent: Agent; home: Home; reload: () => Promise<void>; onClose: () => void }) {

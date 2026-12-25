@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ANYTHING, api, counted, expired, hasSession, logout, lookAt, type Find, type Home, type Search } from './api'
+import { ANYTHING, api, canEdit, counted, expired, hasSession, logout, lookAt, type Find, type Home, type Search } from './api'
 import { prune, remember, remembered } from './cache'
 import { ago } from './format'
 import { Account, Busy, DropMenu, Logo, MENU_ROW, Solo, Status, Toaster, TextButton } from './kit'
@@ -9,6 +9,7 @@ import { AlertsSheet } from './pages/Alerts'
 import { older, pending, UpdateSheet } from './pages/UpdateSheet'
 import { Attacks } from './pages/Attacks'
 import { AuditPage } from './pages/AuditPage'
+import { InvitePage } from './pages/InvitePage'
 import { Login } from './pages/Login'
 import { LiveMap } from './pages/LiveMap'
 import { Overview } from './pages/Overview'
@@ -16,6 +17,7 @@ import { Pick } from './pages/Pick'
 import { Routes } from './pages/Routes'
 import { Rules } from './pages/Rules'
 import { Stream } from './pages/Stream'
+import { TeamSheet } from './pages/Team'
 import { TrafficPage } from './pages/TrafficPage'
 import { TrustedIps } from './pages/TrustedIps'
 import { tr } from './lang'
@@ -33,11 +35,13 @@ const TABS = [
 const MORE = [['auditoria', tr('Auditoría', 'Audit log')]] as const
 export type Tab = (typeof TABS)[number][0] | (typeof MORE)[number][0]
 
-/** `#<servidor>/tienda/stream`. Sin proyecto se muestra la lista para escoger; `#cuenta` es la de uno. */
+/** `#<servidor>/tienda/stream`. Sin proyecto se muestra la lista para escoger; `#cuenta` es la de uno, y `#invitacion/<llave>`, el enlace de un correo. */
 function fromHash(): { agent: string; app: string; tab: Tab } {
   const [agent = '', app = '', tab] = location.hash.slice(1).split('/')
   return { agent, app, tab: [...TABS, ...MORE].find(([id]) => id === tab)?.[0] ?? 'resumen' }
 }
+
+const invitation = () => /^#invitacion\/(\w+)$/.exec(location.hash)?.[1] ?? null
 
 /** Lo nuevo, con los proyectos que ya se conocían de un servidor que ahora no contesta. */
 const merged = (old: Home | null, now: Home): Home => ({
@@ -47,14 +51,17 @@ const merged = (old: Home | null, now: Home): Home => ({
 
 export function App() {
   const [inside, setInside] = useState(hasSession)
+  const [invite, setInvite] = useState(invitation)
   useEffect(() => {
     const out = () => setInside(false)
     expired.addEventListener('expired', out)
-    return () => expired.removeEventListener('expired', out)
+    const moved = () => setInvite(invitation())
+    addEventListener('hashchange', moved)
+    return () => (expired.removeEventListener('expired', out), removeEventListener('hashchange', moved))
   }, [])
   return (
     <>
-      {inside ? <Panel onExit={() => setInside(false)} /> : <Login onEnter={() => setInside(true)} />}
+      {invite ? <InvitePage key={invite} token={invite} inside={inside} onIn={setInside} /> : inside ? <Panel onExit={() => setInside(false)} /> : <Login onEnter={() => setInside(true)} />}
       <Toaster />
     </>
   )
@@ -68,13 +75,15 @@ function Panel({ onExit }: { onExit: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [alerts, setAlerts] = useState(false)
   const [updating, setUpdating] = useState(false)
+  const [team, setTeam] = useState(false)
   const nav = useRef<HTMLElement>(null)
   const agent = home?.agents.find((a) => a.id === at.agent)
   const projects = agent?.apps ?? []
   const project = projects.find((p) => p.id === at.app)
-  const solo = projects.length === 1
+  // lo que vale en todos los proyectos es del dueño del servidor
+  const solo = projects.length === 1 || !!agent?.owner
   // lo que pidan las páginas va a este servidor
-  lookAt(agent?.id ?? '')
+  lookAt(agent?.id ?? '', project?.role)
 
   const load = useCallback(async () => {
     try {
@@ -110,7 +119,7 @@ function Panel({ onExit }: { onExit: () => void }) {
   }
   const exit = () => void logout().then(onExit)
 
-  if (at.agent === 'cuenta') return <AccountPage onGone={() => ((location.hash = ''), expired.dispatchEvent(new Event('expired')))} />
+  if (at.agent === 'cuenta') return <AccountPage home={home} reload={load} onGone={() => ((location.hash = ''), expired.dispatchEvent(new Event('expired')))} />
   if (!home) return <Status loading error={error} empty={null} />
   if (!agent || !project) return <Pick home={home} reload={load} onPick={(agent, app) => open(agent, app, 'resumen')} onExit={exit} />
 
@@ -133,7 +142,8 @@ function Panel({ onExit }: { onExit: () => void }) {
           <Logo className="h-[21px] w-[21px]" />
         </button>
         <span aria-hidden className="h-5 w-px rotate-[18deg] bg-fill/20" />
-        <ProjectMenu projects={projects} current={project} onPick={(app) => (setWanted({}), setSearch(ANYTHING), go(app, at.tab))} />
+        <ProjectMenu own={!agent.owner} projects={projects} current={project} onPick={(app) => (setWanted({}), setSearch(ANYTHING), go(app, at.tab))} />
+        {!canEdit() && <span className="rounded-[6px] bg-fill/[.09] px-2 text-[12px] font-medium leading-[22px] text-ink-2">{tr('Solo ves', 'View only')}</span>}
         <span className="flex-1" />
         <Busy />
         {pending(agent, home) && (
@@ -144,7 +154,7 @@ function Panel({ onExit }: { onExit: () => void }) {
             </TextButton>
           </span>
         )}
-        <Account email={home.email} onExit={exit} onAlerts={() => setAlerts(true)} />
+        <Account email={home.email} onExit={exit} onAlerts={agent.owner ? undefined : () => setAlerts(true)} onTeam={() => setTeam(true)} />
       </header>
       {(!agent.online || error) && (
         <p role="alert" className="mb-2 flex items-center gap-2.5 rounded-[12px] bg-bad/[.1] px-4 py-2.5 text-[13.5px] leading-5">
@@ -212,6 +222,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} />}
       </main>
       {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}
+      {team && <TeamSheet agent={agent} project={project} home={home} reload={load} onLeave={() => open(agent.id, '', 'resumen')} onClose={() => setTeam(false)} />}
       {alerts && <AlertsSheet home={home} projects={projects} onClose={() => setAlerts(false)} />}
     </div>
     </Solo>

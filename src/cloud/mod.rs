@@ -7,6 +7,7 @@ pub mod mail;
 pub mod mcp;
 pub mod mfa;
 pub mod server;
+pub mod team;
 pub mod users;
 
 use crate::store::{HOUR, MINUTE, now};

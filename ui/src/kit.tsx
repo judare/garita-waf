@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { api, busy, counted, type By, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
+import { canEdit, api, busy, counted, type By, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
 import { automated, browserName, machineOf, readAgent, systemName, signature } from './agent'
 import { BrandIcon } from './BrandIcon'
 import { KindIcon } from './KindIcon'
@@ -470,6 +470,8 @@ export const Field = ({ className = '', ...p }: InputHTMLAttributes<HTMLInputEle
 /** El texto, no su fondo, llega al borde de la página cuando es el último del renglón. */
 export function TextButton(p: {
   children: ReactNode
+  /** Cambia algo del proyecto: quien solo ve no lo tiene */
+  edits?: boolean
   onClick?: () => void
   tone?: 'accent' | 'bad' | 'quiet'
   submit?: boolean
@@ -480,6 +482,7 @@ export function TextButton(p: {
     bad: 'text-bad hover:bg-bad/[.12]',
     quiet: 'text-ink-3 hover:bg-fill/[.07] hover:text-ink',
   }[p.tone ?? 'quiet']
+  if (p.edits && !canEdit()) return null
   return (
     <button
       type={p.submit ? 'submit' : 'button'}
@@ -551,7 +554,7 @@ export function DropMenu({ label, width, button: look, children }: { label: stri
 }
 
 /** Arriba a la derecha: la cuenta, el tema, el idioma y cerrar sesión. */
-export function Account({ email, onExit, onAlerts }: { email: string; onExit: () => void; /** Los avisos del servidor que se mira */ onAlerts?: () => void }) {
+export function Account({ email, onExit, onAlerts, onTeam }: { email: string; onExit: () => void; /** Los avisos del servidor que se mira */ onAlerts?: () => void; /** El equipo del proyecto que se mira */ onTeam?: () => void }) {
   const dark = !useLight()
   return (
     <DropMenu label={tr('Cuenta', 'Account')} width={232} button="-mr-2 h-8 rounded-md px-2 text-[13px] font-medium text-ink-3 hover:bg-fill/[.07] hover:text-ink aria-expanded:bg-fill/[.1] aria-expanded:text-ink">
@@ -565,6 +568,11 @@ export function Account({ email, onExit, onAlerts }: { email: string; onExit: ()
             <span className="flex-1">{tr('Idioma', 'Language')}</span>
             <Segmented small label={tr('Idioma', 'Language')} options={LANGS} value={LANG} onChange={setLang} />
           </div>
+          {onTeam && (
+            <button type="button" onClick={() => (close(), onTeam())} className={MENU_ROW}>
+              {tr('Equipo del proyecto', 'Project team')}
+            </button>
+          )}
           {onAlerts && (
             <button type="button" onClick={() => (close(), onAlerts())} className={MENU_ROW}>
               {tr('Avisos por correo', 'Email alerts')}
@@ -942,6 +950,7 @@ const Branded = ({ name, other }: { name: string; other: string }) => (
 /** Un botón de un solo dibujo al lado de un dato; dice qué hace al pasar el cursor. */
 export const IconButton = ({ label, icon, on, tone = 'ink', disabled, onClick }: { label: string; icon: 'block' | 'trust' | 'find'; /** Ya está así: tocarlo lo quita */ on?: boolean; tone?: 'bad' | 'good' | 'ink'; disabled?: boolean; onClick: () => void }) => {
   const tones = { bad: ['text-bad bg-bad/15', 'hover:text-bad hover:bg-bad/[.12]'], good: ['text-good bg-good/15', 'hover:text-good hover:bg-good/[.12]'], ink: ['text-ink bg-fill/[.1]', 'hover:text-ink hover:bg-fill/[.08]'] }[tone]
+  if (icon !== 'find' && !canEdit()) return null
   return (
     <button type="button" aria-label={label} aria-pressed={on} data-tip={label} disabled={disabled} onClick={onClick} className={`tip tip-end -my-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-40 ${on ? tones[0] : `text-ink-3 ${tones[1]}`}`}>
       <svg viewBox="0 0 20 20" aria-hidden className="h-[17px] w-[17px] fill-none stroke-current stroke-[1.6]" strokeLinecap="round" strokeLinejoin="round">
@@ -1182,6 +1191,7 @@ export function NumberField(p: {
   return (
     <Field
       inputMode="numeric"
+      disabled={!canEdit()}
       aria-label={p.label}
       placeholder={p.placeholder}
       className={`w-28 rounded-md px-2 text-right hover:bg-fill/[.07] focus:bg-fill/[.1] ${p.className ?? ''}`}
@@ -1198,6 +1208,13 @@ export function NumberField(p: {
     />
   )
 }
+
+/** Ajustes que quien solo ve mira sin poder tocarlos. */
+export const Locked = ({ children }: { children: ReactNode }) => (
+  <fieldset disabled={!canEdit()} className="contents">
+    {children}
+  </fieldset>
+)
 
 export const Setting = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1 text-[14px]">

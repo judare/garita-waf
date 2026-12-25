@@ -17,7 +17,7 @@ En los demás, la misma dirección y el mismo encabezado. Los conectores de clau
 ## Las llaves
 
 - **Solo ve** (lo normal) o **también cambia**. Una de solo lectura ni siquiera ve las herramientas que cambian algo.
-- Sirve para todos los servidores de la cuenta. Son máximo 10.
+- Sirve para todos los servidores de la cuenta, y para los proyectos a los que te invitaron, con el permiso que tengas ahí. Son máximo 10.
 - Se guarda solo su sha256. Deja de servir al quitarla, al recuperar la contraseña por correo y al borrar la cuenta.
 - 120 llamadas por minuto cada una.
 

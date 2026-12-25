@@ -118,6 +118,10 @@ export type Trusted = {
   fixed: string[]
   you: string
 }
+/** Qué puede un invitado en un proyecto (`src/cloud/team.rs`). */
+export type Role = 'view' | 'edit' | 'admin'
+/** Lo que dice el enlace de una invitación */
+export type Invited = { email: string; by: string; role: Role; project: string; /** Ese correo ya tiene cuenta */ known: boolean }
 /** Un servidor con Garita. */
 export type Agent = {
   id: string
@@ -129,6 +133,8 @@ export type Agent = {
   version: string | null
   /** Avisar por correo si se apaga */
   watch: boolean
+  /** El correo de su dueño; `null` si es de uno */
+  owner: string | null
   /** `null` si no contestó */
   apps: Project[] | null
 }
@@ -152,6 +158,10 @@ export type Me = {
 export type Project = {
   id: string
   name: string
+  /** Solo en los de otros */
+  role?: Role
+  /** Cuántos lo ven, con el dueño */
+  people?: number
   icon: string | null
   hosts: string[]
   proxied: boolean
@@ -318,7 +328,10 @@ export const hasSession = () => localStorage.getItem(KEY) !== null
 
 /** El agente que se está mirando: a él le llega lo que se pide. */
 let current = ''
-export const lookAt = (agent: string) => (current = agent)
+export const lookAt = (agent: string, role?: Role) => ((current = agent), (viewer = role === 'view'))
+/** ¿Puede cambiar lo que está mirando? Al que no, no se le muestran esos botones; quien lo impide es el cloud. */
+let viewer = false
+export const canEdit = () => !viewer
 export const lookingAt = () => current
 
 /** Cuántas consultas van en camino: arriba se ve que se está actualizando (`Busy`). */
@@ -340,7 +353,7 @@ export async function counted<T>(work: Promise<T>): Promise<T> {
 }
 
 /** Sin sesión no se cierra ninguna. */
-const OUTSIDE = new Set(['login', 'signup', 'verify', 'forgot', 'reset', 'start'])
+const OUTSIDE = new Set(['login', 'signup', 'verify', 'forgot', 'reset', 'start', 'invited'])
 
 export async function api<T = unknown>(action: string, data: object = {}): Promise<T> {
   let res: Response
@@ -371,7 +384,7 @@ function leave() {
   void forget()
 }
 
-export type Entry = { email: string; password?: string; /** El que llega al correo */ code?: string; /** El de la app */ second?: string }
+export type Entry = { email: string; password?: string; /** El que llega al correo */ code?: string; /** El de la app */ second?: string; /** Lo del enlace con que lo invitaron */ invite?: string }
 /** Entrar, en cualquiera de sus formas. Sin `token` falta algo: el código del correo o, con `mfa`, el de la app. */
 export async function enter(action: 'login' | 'signup' | 'verify' | 'forgot' | 'reset', entry: Entry) {
   const said = await api<{ token: string | null; mfa: boolean }>(action, entry)

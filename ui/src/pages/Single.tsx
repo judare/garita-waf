@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Mode, Route } from '../api'
 import { number } from '../format'
-import { act, Field, MODES, Mono, Part, Segmented, Sheet, useLoad } from '../kit'
+import { act, Field, Locked, MODES, Mono, Part, Segmented, Sheet, useLoad } from '../kit'
 import { NORMAL } from './Routes'
 import { tr } from '../lang'
 
@@ -28,7 +28,7 @@ export function Single({ app, mode, onMode, onChange, onClose }: { app: string; 
   )
   return (
     <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Solicitudes a la vez', 'Simultaneous requests')}</h2>} onClose={onClose}>
-      <div className="space-y-6">
+      <Locked><div className="space-y-6">
         <p className="text-[13px] leading-5 text-ink-3">
           {tr('Un usuario no puede mandar otra a la misma ruta hasta que la app responda la anterior, use la IP que use. Sirve donde repetir hace daño: pagos, retiros, cupones. No la pongas donde tu página pide varias a la vez.', 'A user cannot send another one to the same route until the app answers the previous one, whatever IP it uses. Meant for places where repeating does harm: payments, withdrawals, coupons. Do not use it where your page sends several at once.')}
         </p>
@@ -42,7 +42,7 @@ export function Single({ app, mode, onMode, onChange, onClose }: { app: string; 
           {value && !found.length && <p className="py-3 text-[14px] text-ink-4">{tr('Nada coincide', 'No matches')}</p>}
           <p className="pt-2 text-[12.5px] leading-5 text-ink-3">{tr('Una carpeta entera se elige en Rutas.', 'A whole folder is chosen in Routes.')}</p>
         </Part>
-      </div>
+      </div></Locked>
     </Sheet>
   )
 }

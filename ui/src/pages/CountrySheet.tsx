@@ -62,7 +62,7 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
       footer={
         v && !asleep ? (
           <span className="-ml-2.5">
-            <TextButton tone={v.out ? 'accent' : 'bad'} onClick={() => void set(!v.out)}>
+            <TextButton edits tone={v.out ? 'accent' : 'bad'} onClick={() => void set(!v.out)}>
               {v.out ? tr(`Dejar entrar a ${name}`, `Allow ${name}`) : tr(`Bloquear ${name}`, `Block ${name}`)}
             </TextButton>
           </span>
@@ -141,7 +141,7 @@ function Providers({ app, v, onChange }: { app: string; v: Data; onChange: () =>
                 <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
                 <span className="text-[13px] text-ink-3">{number(count)}</span>
                 <span className="-mr-2.5">
-                  <TextButton tone={out ? 'accent' : 'bad'} onClick={() => (out ? void set(name, false) : setAsking(asking === name ? null : name))}>
+                  <TextButton edits tone={out ? 'accent' : 'bad'} onClick={() => (out ? void set(name, false) : setAsking(asking === name ? null : name))}>
                     {out ? tr('Dejar entrar', 'Allow') : tr('Bloquear', 'Block')}
                   </TextButton>
                 </span>
@@ -199,7 +199,7 @@ function Ips({ app, cc, onChange }: { app: string; cc: string; onChange: () => v
                   {r.trusted ? (
                     <span className="px-2.5 text-[13px] text-ink-3">{tr('Confianza', 'Trusted')}</span>
                   ) : (
-                    <TextButton tone={r.blocked ? 'accent' : 'bad'} onClick={() => void change(r)}>
+                    <TextButton edits tone={r.blocked ? 'accent' : 'bad'} onClick={() => void change(r)}>
                       {r.blocked ? tr('Dejar entrar', 'Allow') : tr('Bloquear', 'Block')}
                     </TextButton>
                   )}

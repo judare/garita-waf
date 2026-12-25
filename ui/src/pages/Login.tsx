@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type InputHTMLAttributes } from 'react'
-import { api, enter, type Entry } from '../api'
+import { api, enter, type Entry, type Invited } from '../api'
 import { Logo, ThemeButton } from '../kit'
 import { tr } from '../lang'
+import { InviteText } from './InvitePage'
 
 const Input = (p: InputHTMLAttributes<HTMLInputElement>) => (
   <input
@@ -25,11 +26,11 @@ const TEXT: Record<Step, [about: string, button: string]> = {
   second: [tr('Escribe el código de tu app, o uno de respaldo', 'Enter the code from your app, or a backup one'), tr('Entrar', 'Sign in')],
 }
 
-export function Login({ onEnter }: { onEnter: () => void }) {
-  const [step, setStep] = useState<Step>('login')
+export function Login({ invite, onEnter }: { /** Llegó por una invitación: es para ese correo */ invite?: Invited & { token: string }; onEnter: () => void }) {
+  const [step, setStep] = useState<Step>(invite && !invite.known ? 'signup' : 'login')
   /** De dónde se llegó a pedir el código de la app */
   const [from, setFrom] = useState<'login' | 'reset'>('login')
-  const [entry, setEntry] = useState<Required<Entry>>({ email: '', password: '', code: '', second: '' })
+  const [entry, setEntry] = useState<Required<Entry>>({ email: invite?.email ?? '', password: '', code: '', second: '', invite: invite?.token ?? '' })
   const [error, setError] = useState<string | null>(null)
   const [wrong, setWrong] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -89,6 +90,7 @@ export function Login({ onEnter }: { onEnter: () => void }) {
   const code = { inputMode: 'numeric', autoComplete: 'one-time-code' } as const
   const link = 'rounded-md px-2 py-1 text-[13.5px] text-ink-3 transition-colors hover:text-ink'
   const [about, button] = TEXT[step]
+  const first = invite && (step === 'login' || step === 'signup')
   return (
     <main className="grid min-h-dvh place-items-center px-6 pb-[10vh]">
       <div className="absolute right-5 top-[18px]">
@@ -96,18 +98,27 @@ export function Login({ onEnter }: { onEnter: () => void }) {
       </div>
       <form onSubmit={submit} className="w-full max-w-[340px] animate-page text-center">
         <Logo className="mx-auto h-14 w-14" />
-        <h1 className="mt-5 text-[32px] font-bold leading-10 tracking-[-0.035em]">Garita</h1>
-        <p className="text-[14px] text-ink-3">{about}</p>
+        {first ? (
+          <>
+            <InviteText invite={invite} />
+            <p className="pt-3 text-[13.5px] text-ink-2">{step === 'signup' ? tr('Ponle una contraseña a tu cuenta', 'Choose a password for your account') : tr('Entra con tu cuenta', 'Sign in to your account')}</p>
+          </>
+        ) : (
+          <>
+            <h1 className="mt-5 text-[32px] font-bold leading-10 tracking-[-0.035em]">Garita</h1>
+            <p className="text-[14px] text-ink-3">{about}</p>
+          </>
+        )}
         {(step === 'verify' || step === 'reset') && <p className="truncate pt-0.5 text-[14px] font-medium">{entry.email}</p>}
         <div key={`${step}${wrong}`} className={`mt-7 divide-y divide-fill/[.09] overflow-hidden rounded-[16px] bg-card text-left ${wrong ? 'animate-shake' : ''}`}>
           {(step === 'login' || step === 'signup' || step === 'forgot') && (
-            <Input autoFocus={!wrong} name="email" type="email" autoComplete="username" placeholder={tr('Correo', 'Email')} value={entry.email} onChange={set('email')} />
+            <Input autoFocus={!wrong && !invite} readOnly={!!invite} name="email" type="email" autoComplete="username" placeholder={tr('Correo', 'Email')} value={entry.email} onChange={set('email')} />
           )}
           {(step === 'verify' || step === 'reset') && <Input autoFocus {...code} name="code" placeholder={tr('Código de 6 números', '6-digit code')} value={entry.code} onChange={set('code')} />}
           {step === 'second' && <Input autoFocus name="second" autoComplete="one-time-code" placeholder={tr('Código', 'Code')} value={entry.second} onChange={set('second')} />}
           {(step === 'login' || step === 'signup' || step === 'reset') && (
             <Input
-              autoFocus={wrong > 0}
+              autoFocus={wrong > 0 || !!first}
               name="password"
               type="password"
               minLength={step === 'login' ? undefined : 10}
@@ -123,12 +134,12 @@ export function Login({ onEnter }: { onEnter: () => void }) {
           {error}
         </p>
         <button disabled={!ready} className="h-[52px] w-full rounded-[16px] bg-ink text-[16px] font-semibold text-page transition active:scale-[.985] disabled:bg-fill/[.14] disabled:text-fill/40">
-          {busy ? tr('Un momento…', 'One moment…') : button}
+          {busy ? tr('Un momento…', 'One moment…') : first ? tr(step === 'signup' ? 'Crear cuenta y aceptar' : 'Entrar y aceptar', step === 'signup' ? 'Create account and accept' : 'Sign in and accept') : button}
         </button>
         <div className="mt-4 flex justify-center gap-2">
-          {step === 'login' ? (
+          {first && step === 'signup' ? null : step === 'login' ? (
             <>
-              {signup && (
+              {signup && !invite && (
                 <button type="button" className={link} onClick={() => go('signup')}>
                   {tr('Crear cuenta', 'Create account')}
                 </button>

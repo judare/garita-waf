@@ -113,12 +113,12 @@ function Tips({ project: p, rules, reload, find, onRules, onClose }: Props & { o
                 </div>
                 <span className="-mr-2.5 -mt-1.5 shrink-0">
                   {c.how !== 'traps' ? (
-                    <TextButton tone="accent" disabled={busy} onClick={() => void fix(c)}>
+                    <TextButton edits tone="accent" disabled={busy} onClick={() => void fix(c)}>
                       {tr('Bloquear', 'Block')}
                     </TextButton>
                   ) : (
                     onRules && (
-                      <TextButton tone="accent" onClick={() => (onClose(), onRules())}>
+                      <TextButton edits tone="accent" onClick={() => (onClose(), onRules())}>
                         {tr('Agregar', 'Add')}
                       </TextButton>
                     )

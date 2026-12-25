@@ -76,11 +76,11 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
         v ? (
           <span className="-ml-2.5 flex flex-wrap gap-1">
             {own ? (
-              <TextButton tone="accent" onClick={() => void unblock()}>{tr('Dejar entrar', 'Allow')}</TextButton>
+              <TextButton edits tone="accent" onClick={() => void unblock()}>{tr('Dejar entrar', 'Allow')}</TextButton>
             ) : (
-              <TextButton tone="bad" onClick={() => setBlocking(true)}>{now.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}</TextButton>
+              <TextButton edits tone="bad" onClick={() => setBlocking(true)}>{now.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}</TextButton>
             )}
-            <TextButton onClick={() => void setTrust(!trust)}>{trust ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}</TextButton>
+            <TextButton edits onClick={() => void setTrust(!trust)}>{trust ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}</TextButton>
             {onStream && (
               <TextButton onClick={() => (onStream(now.by === 'user' ? { user: now.id } : { customer: now.id }), onClose())}>{tr('Ver sus solicitudes', 'See its requests')}</TextButton>
             )}

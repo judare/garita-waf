@@ -5,6 +5,18 @@ const EN: Record<string, string> = {
   // errores
   'Datos inválidos': 'Invalid data',
   'Inicia sesión': 'Sign in',
+  // equipo
+  'No tienes acceso a ese proyecto': 'You do not have access to that project',
+  'Eso solo lo puede el dueño del servidor': 'Only the server owner can do that',
+  'Vale en todos los proyectos: solo lo cambia el dueño del servidor': 'It applies to every project: only the server owner can change it',
+  'Solo puedes ver este proyecto': 'You can only view this project',
+  'No administras ese equipo': 'You do not manage that team',
+  'Ya está en el equipo': 'Already on the team',
+  'Ese equipo ya está lleno': 'That team is already full',
+  'Esa invitación ya venció o la cancelaron. Pide otra': 'That invitation expired or was cancelled. Ask for another one',
+  'Esa invitación es para otro correo': 'That invitation is for another email',
+  'Ya tienes una cuenta: entra con ella': 'You already have an account: sign in with it',
+  'No se pudo mandar el correo': 'The email could not be sent',
   'No existe': 'Not found',
   'Escribe una IP o un rango': 'Enter an IP or a range',
   'Ese rango es demasiado grande': 'That range is too large',

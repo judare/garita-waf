@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { api, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
+import { canEdit, api, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Networks } from './Networks'
 import { Score } from './Score'
 import { Single } from './Single'
 import { RuleEditor } from './RuleEditor'
 import { country, kindName, number, plural } from '../format'
-import { act, Countries, Heading, Hint, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
+import { act, Countries, Heading, Hint, Locked, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { EXAMPLES } from '../examples'
 import { suggestTraps } from '../traps'
@@ -106,7 +106,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
     <>
       <PageTitle
         right={
-          <TextButton tone="accent" onClick={() => setEditing('new')}>
+          <TextButton edits tone="accent" onClick={() => setEditing('new')}>
             {tr('Crear regla', 'New rule')}
           </TextButton>
         }
@@ -282,7 +282,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
       )}
       {choosing && (
         <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Países', 'Countries')}</h2>} onClose={() => setChoosing(false)}>
-          <div className="space-y-6">
+          <Locked><div className="space-y-6">
             <Part label={tr('Los que elijas', 'The ones you choose')}>
               <Segmented
                 small
@@ -309,7 +309,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                 ? tr('Google y otros buscadores llegan desde Estados Unidos: quedarían por fuera.', 'Google and other search engines come from the United States: they would be kept out.')
                 : tr('Una IP sin país conocido siempre pasa. La gente de confianza también.', 'An IP with no known country always gets in. So do trusted people.')}
             </p>
-          </div>
+          </div></Locked>
         </Sheet>
       )}
       {single && (
@@ -348,7 +348,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
           {strict.length > 0 && (
             <div className="mt-7">
               <Part label={tr('Nivel exigente', 'Strict level')}>
-                <Segmented small label={tr('Nivel exigente', 'Strict level')} options={shared(strict) ? MODES : [['', tr('Varios', 'Mixed')], ...MODES]} value={shared(strict) ?? ''} onChange={(m) => m && void setRules(strict, m as Mode)} />
+                <Locked><Segmented small label={tr('Nivel exigente', 'Strict level')} options={shared(strict) ? MODES : [['', tr('Varios', 'Mixed')], ...MODES]} value={shared(strict) ?? ''} onChange={(m) => m && void setRules(strict, m as Mode)} /></Locked>
                 <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
                   {tr('Rutas que casi siempre son un escaneo, pero que alguna app sí usa. Empieza en "Solo registrar" y míralas en Ataques antes de bloquear.', 'Paths that are almost always a scan, but that some apps do use. Start with "Log only" and check them in Attacks before blocking.')}
                 </p>
@@ -405,6 +405,7 @@ function Traps({ app, start, rule, onSave, onCount }: { app: string; start: stri
         <textarea
           aria-label={tr('Tus rutas trampa', 'Your trap routes')}
           rows={4}
+          readOnly={!canEdit()}
           spellCheck={false}
           autoCapitalize="off"
           placeholder={tr('/api/v1/admin/export\n/viejo/*', '/api/v1/admin/export\n/old/*')}
@@ -422,8 +423,8 @@ function Traps({ app, start, rule, onSave, onCount }: { app: string; start: stri
         )}
       </Part>
       <div className="-ml-2.5 flex items-center pt-1">
-        <TextButton submit tone="accent" disabled={text === start.join('\n')}>{tr('Guardar', 'Save')}</TextButton>
-        <TextButton disabled={!ideas.length} onClick={suggest}>{tr('Sugeridas', 'Suggestions')}</TextButton>
+        <TextButton edits submit tone="accent" disabled={text === start.join('\n')}>{tr('Guardar', 'Save')}</TextButton>
+        <TextButton edits disabled={!ideas.length} onClick={suggest}>{tr('Sugeridas', 'Suggestions')}</TextButton>
         {!!rule?.count && <TextButton onClick={onCount}>{tr(`Ver quién cayó (${number(rule.count)})`, `See who fell for it (${number(rule.count)})`)}</TextButton>}
       </div>
     </form>
@@ -448,12 +449,12 @@ const TONES: Record<Mode, string> = { block: 'bg-good', monitor: 'bg-warn', off:
 const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode) => void; options?: readonly (readonly [Mode, string])[] }) => (
   <span className="flex w-[126px] items-center max-sm:w-auto">
     <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.value ? TONES[p.value] : 'bg-accent'}`} />
-    <TextMenu
+    {!canEdit() ? <span className="px-2 text-[13px] font-medium">{p.value ? MODES.find(([m]) => m === p.value)![1] : tr('Varios', 'Mixed')}</span> : <TextMenu
       label={p.label}
       options={p.options ?? (p.value ? MODES : [['', tr('Varios', 'Mixed')], ...MODES])}
       value={p.value ?? ''}
       onChange={(m) => m && p.onChange(m as Mode)}
-    />
+    />}
   </span>
 )
 

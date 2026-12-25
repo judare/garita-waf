@@ -17,13 +17,14 @@ const said = [
   ...all(rust('rules'), String.raw`(?:about|detail): TEXT`),
   ...all(rust('bots'), String.raw`bot\(\s*"[^"]+",\s*TEXT,\s*TEXT`),
   ...all(rust('identity'), String.raw`(?:String::from\(|Err\()TEXT`),
+  ...['server', 'team', 'users'].flatMap((f) => all(rust(`cloud/${f}`), String.raw`StatusCode::[A-Z_]+,\s*TEXT`)),
   ...all(rust('scripts'), String.raw`(?:plain\(|unwrap_or_else\(\|\| )TEXT`),
 ]
 // iguales en los dos idiomas
 const SAME = new Set([
   'WordPress, Joomla, Drupal, Magento', 'UNION SELECT', "' OR '1'='1", 'OR 1=1', 'SLEEP, BENCHMARK, WAITFOR', 'EXTRACTVALUE, LOAD_FILE, INTO OUTFILE',
   'Log4Shell: ${jndi:…}', 'Shellshock: () { :; };', 'php://, gopher://, file:///etc', '<script>, <iframe>', 'javascript:', 'onerror=, onload=',
-  'sqlmap, nuclei, ffuf, nikto, Artex…', 'Puppeteer, Playwright, Selenium, PhantomJS', 'HAVING 1=1', 'Text4Shell: ${script:…}, ${dns:…}', 'Error', 'Not found\\n', 'text/plain',
+  'sqlmap, nuclei, ffuf, nikto, Artex…', 'Puppeteer, Playwright, Selenium, PhantomJS', 'HAVING 1=1', 'Text4Shell: ${script:…}, ${dns:…}', 'Error', 'Not found\\n', 'text/plain', 'text/html; charset=utf-8', 'image/svg+xml',
 ])
 const known = read('ui/src/server.ts')
 const missing = [...new Set(said)].filter((text) => !SAME.has(text) && !known.includes(`${text}': '`) && !known.includes(`${text}": "`) && !known.includes(`  ${text}: '`))

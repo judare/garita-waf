@@ -1,16 +1,17 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { api, type Me } from '../api'
+import { api, type Home, type Me } from '../api'
 import { readAgent } from '../agent'
 import { ago } from '../format'
 import { act, Field, List, Logo, Part, Row, Sheet, Status, TextButton, toast, useLoad } from '../kit'
 import { LOCALE, tr } from '../lang'
 import { Snippet } from './AddProject'
 import { McpKeys } from './McpKeys'
+import { Teams } from './Team'
 
 type Open = 'password' | 'mfa-on' | 'mfa-off' | 'remove' | null
 
 /** La cuenta: la contraseña, la verificación en dos pasos, dónde está abierta, y borrarla. */
-export function AccountPage({ onGone }: { onGone: () => void }) {
+export function AccountPage({ home, reload: reloadHome, onGone }: { /** `null` mientras llega */ home: Home | null; reload: () => Promise<void>; onGone: () => void }) {
   const { value: me, error, reload } = useLoad<Me>('me', {}, false)
   const [open, setOpen] = useState<Open>(null)
   const close = () => (setOpen(null), void reload())
@@ -44,6 +45,7 @@ export function AccountPage({ onGone }: { onGone: () => void }) {
           >
             {me.mfa === null ? <TextButton tone="accent" onClick={() => setOpen('mfa-on')}>{tr('Activar', 'Turn on')}</TextButton> : <TextButton onClick={() => setOpen('mfa-off')}>{tr('Quitar', 'Turn off')}</TextButton>}
           </Block>
+          {home && <Teams home={home} reload={reloadHome} />}
           <section className="mt-10">
             <div className="flex items-center gap-3 pb-1">
               <h2 className="flex-1 text-[17px] font-semibold tracking-[-0.02em]">{tr('Sesiones abiertas', 'Open sessions')}</h2>
@@ -65,7 +67,7 @@ export function AccountPage({ onGone }: { onGone: () => void }) {
             </List>
           </section>
           <McpKeys />
-          <Block title={tr('Borrar la cuenta', 'Delete account')} about={tr('Se borran tu cuenta y las llaves de tus servidores. Garita sigue protegiéndolos con los ajustes que tienen, sin panel.', 'Your account and your server keys are deleted. Garita keeps protecting your servers with their current settings, without a panel.')}>
+          <Block title={tr('Borrar la cuenta', 'Delete account')} about={tr('Se borran tu cuenta y las llaves de tus servidores, y tus invitados dejan de verlos. Garita sigue protegiéndolos con los ajustes que tienen, sin panel.', 'Your account and your server keys are deleted, and the people you invited lose access. Garita keeps protecting your servers with their current settings, without a panel.')}>
             <TextButton tone="bad" onClick={() => setOpen('remove')}>{tr('Borrar', 'Delete')}</TextButton>
           </Block>
         </>

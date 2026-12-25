@@ -39,11 +39,12 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
             <h2 className="min-w-0 truncate text-[14px] font-semibold">{a.name}</h2>
             <span className={`shrink-0 text-[12.5px] ${!a.online && a.seen ? 'text-bad' : 'text-ink-3'}`}>
               {stateOf(a)}
-              {a.version && ` · ${a.version}`}
+              {a.version && !a.owner && ` · ${a.version}`}
             </span>
+            {a.owner && <span className="min-w-0 truncate text-[12.5px] text-ink-3">· {tr(`de ${a.owner}`, `owned by ${a.owner}`)}</span>}
             <span className="flex-1" />
             {pending(a, p.home) && <TextButton tone="accent" onClick={() => setUpdating(a.id)}>{tr('Actualizar', 'Update')}</TextButton>}
-            <TextButton onClick={() => setOpen(a.id)}>{tr('Administrar', 'Manage')}</TextButton>
+            {!a.owner && <TextButton onClick={() => setOpen(a.id)}>{tr('Administrar', 'Manage')}</TextButton>}
           </div>
           <Projects agent={a} onPick={(app) => p.onPick(a.id, app)} onAdd={() => setAdding('project')} />
         </section>
@@ -84,7 +85,7 @@ function Projects({ agent, onPick, onAdd }: { agent: Agent; onPick: (app: string
         </li>
       ))}
       {agent.online && !agent.apps && <li className="py-4 text-[13.5px] text-ink-3">{tr('El WAF de este servidor no contesta.', "This server's WAF is not answering.")}</li>}
-      {agent.online && (
+      {agent.online && !agent.owner && (
         <li>
           <button type="button" onClick={onAdd} className="flex w-full items-center gap-4 py-3 text-left text-[14px] text-ink-2 transition-colors hover:text-ink focus-visible:outline-offset-[-2px]">
             <Plus className="ml-1.5 mr-1.5 h-8 w-8 rounded-[9px]" />

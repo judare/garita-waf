@@ -174,7 +174,7 @@ export function Attacks(p: {
     <>
       <PageTitle
         right={
-          <TextButton tone="accent" onClick={() => setAdding(true)}>
+          <TextButton edits tone="accent" onClick={() => setAdding(true)}>
             {tr('Bloquear IP', 'Block IP')}
           </TextButton>
         }
@@ -513,7 +513,7 @@ function Detail(p: { i: Item; app: string; nameOf: (app: string) => string; onSa
         <>
           <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">
             {b && (
-              <TextButton tone="accent" onClick={() => void change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`))}>
+              <TextButton edits tone="accent" onClick={() => void change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`))}>
                 {tr('Dejar entrar', 'Allow')}
               </TextButton>
             )}
@@ -521,10 +521,10 @@ function Detail(p: { i: Item; app: string; nameOf: (app: string) => string; onSa
               {tr('Todos sus ataques', 'All its attacks')}
             </TextButton>
             {e && (
-              <TextButton onClick={() => void change('trust', { note: tr(`Falso positivo de ${e.rule}`, `False positive of ${e.rule}`) }, tr(`${o.ip} es de confianza`, `${o.ip} is trusted`))}>{tr('Es de confianza', 'Trust it')}</TextButton>
+              <TextButton edits onClick={() => void change('trust', { note: tr(`Falso positivo de ${e.rule}`, `False positive of ${e.rule}`) }, tr(`${o.ip} es de confianza`, `${o.ip} is trusted`))}>{tr('Es de confianza', 'Trust it')}</TextButton>
             )}
             {!b && (
-              <TextButton tone="bad" onClick={() => void change('block', { note: tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`), minutes: 10_080 }, tr(`${o.ip} bloqueada 7 días`, `${o.ip} blocked for 7 days`))}>
+              <TextButton edits tone="bad" onClick={() => void change('block', { note: tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`), minutes: 10_080 }, tr(`${o.ip} bloqueada 7 días`, `${o.ip} blocked for 7 days`))}>
                 {tr('Bloquear 7 días', 'Block 7 days')}
               </TextButton>
             )}
@@ -534,7 +534,7 @@ function Detail(p: { i: Item; app: string; nameOf: (app: string) => string; onSa
               </TextButton>
             )}
             {(o.isp || o.vpn) && (
-              <TextButton tone="bad" onClick={() => setNetwork(true)}>
+              <TextButton edits tone="bad" onClick={() => setNetwork(true)}>
                 {o.vpn ? tr('Bloquear VPN o proveedor', 'Block VPN or provider') : tr('Bloquear proveedor', 'Block provider')}
               </TextButton>
             )}
