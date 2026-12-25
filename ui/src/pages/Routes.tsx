@@ -7,12 +7,15 @@ import { act, Chip, Download, Field, Heading, Locked, Mono, NumberField, PageTit
 import { GroupSheet } from './TrustedIps'
 import { findFolder, isGroup, methodOf, pathOf, routesIn, tree, type Folder } from '../routeTree'
 import { tr } from '../lang'
+import { WHOLE } from '../access'
+import { AccessSheet } from './AccessSheet'
 
 export const NORMAL: RouteSettings = { limit: null, access: 'all', off: false, groups: [], mode: null, body: null, skip: [], single: false }
 const ACCESS = [
   ['all', tr('Todos', 'Everyone')],
   ['trusted', tr('Solo grupos', 'Groups only')],
 ] as const satisfies readonly (readonly [Access, string])[]
+const OPEN = ['open', tr('Todo internet', 'Everyone')] as const
 const MODES = [
   ['', 'Normal'],
   ['block', tr('Bloquear', 'Block')],
@@ -27,6 +30,7 @@ const SHOWN = 100
 const special = (s: RouteSettings, groups: Group[]) =>
   [
     s.off && tr('Apagada', 'Off'),
+    s.access === 'open' && tr('Abierta a todo internet', 'Open to the whole internet'),
     s.access === 'trusted' && tr(`Solo entra ${groups.filter((g) => s.groups.includes(g.id)).map((g) => g.name).join(', ') || 'confianza total'}`, `Only ${groups.filter((g) => s.groups.includes(g.id)).map((g) => g.name).join(', ') || 'fully trusted'}`),
     s.single && tr('Una a la vez por usuario', 'One at a time per user'),
     s.limit && tr(`${number(s.limit)} por minuto`, `${number(s.limit)} per minute`),
@@ -42,7 +46,7 @@ const unused = (route: string): Route => ({ route, count: 0, errors: 0, ms: null
 
 /** Carpetas a la izquierda, sus rutas a la derecha y los ajustes en un panel aparte: cada cosa en su sitio. */
 export function Routes({ project }: { project: Project }) {
-  const { value, error, reload } = useLoad<{ routes: Route[] }>('routes', { app: project.id })
+  const { value, error, reload } = useLoad<{ routes: Route[]; /** El agente sabe abrir una ruta dentro de lo cerrado */ open?: boolean }>('routes', { app: project.id })
   const trust = useLoad<Trusted>('trusted', { app: project.id })
   const people = trust.value?.groups ?? []
   const [view, setView] = useState<'all' | 'special'>('all')
@@ -50,11 +54,14 @@ export function Routes({ project }: { project: Project }) {
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [choosing, setChoosing] = useState(false)
 
   const all = value?.routes ?? []
   const root = useMemo(() => tree(value?.routes ?? []), [value])
   const folder = findFolder(root, path) ?? root
   const marked = all.filter((r) => r.settings)
+  const whole = all.find((r) => r.route === WHOLE)?.settings
+  const opened = marked.filter((r) => r.settings!.access === 'open').length
   const word = q.trim().toLowerCase()
   const has = (r: Route) => r.route.toLowerCase().includes(word)
 
@@ -90,6 +97,18 @@ export function Routes({ project }: { project: Project }) {
           {plural(root.total, tr('ruta conocida', 'known route'), tr('rutas conocidas', 'known routes'))}
           {marked.length > 0 && tr(` · ${number(marked.length)} con ajustes`, ` · ${number(marked.length)} with settings`)}
         </Summary>
+      )}
+      {value && (
+        <div className="mt-5 flex items-center justify-between gap-4 rounded-[14px] py-2.5 pl-4 pr-2 shadow-[inset_0_0_0_1px_var(--edge)]">
+          <p className="min-w-0 text-[14px]">
+            {tr('Quién entra', 'Who gets in')}
+            <span className="block text-[13px] text-ink-3">
+              {whole?.access === 'trusted' ? special({ ...NORMAL, access: 'trusted', groups: whole.groups }, people) + (opened ? tr(` · ${plural(opened, 'abierta', 'abiertas')} a todo internet`, ` · ${number(opened)} open to the whole internet`) : '') : tr('Todo internet', 'Everyone')}
+              {!value.open && tr(' · Para cerrar todo menos unas rutas, actualiza Garita en el servidor', ' · To close everything except some routes, update Garita on the server')}
+            </span>
+          </p>
+          {value.open && <TextButton edits tone="accent" onClick={() => setChoosing(true)}>{tr('Cambiar', 'Change')}</TextButton>}
+        </div>
       )}
       <div className="mt-5 flex items-center border-b border-fill/[.09] pb-1">
         <Field type="search" className="flex-1" placeholder={tr('Buscar', 'Search')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -135,6 +154,7 @@ export function Routes({ project }: { project: Project }) {
         </div>
       )}
 
+      {choosing && <AccessSheet project={project} routes={all} people={people} you={trust.value?.you} onPeople={() => void trust.reload()} onDone={reload} onClose={() => setChoosing(false)} />}
       {adding && <Add onAdd={add} onClose={() => setAdding(false)} />}
       {editing && (
         <Editor
@@ -143,6 +163,7 @@ export function Routes({ project }: { project: Project }) {
           project={project}
           people={people}
           you={trust.value?.you}
+          canOpen={!!value?.open}
           onPeople={() => void trust.reload()}
           onSave={(s) => void save(editing, s)}
           onClose={() => setEditing(null)}
@@ -437,6 +458,7 @@ function Editor(p: {
   project: Project
   people: Group[]
   you?: string
+  canOpen: boolean
   onPeople: () => void
   onSave: (s: RouteSettings) => void
   onClose: () => void
@@ -457,14 +479,18 @@ function Editor(p: {
         ['*', methodOf(r.route)].includes(methodOf(g.route)) &&
         path.startsWith(pathOf(g.route).slice(0, -1).toLowerCase()),
     )
-    .sort((a, b) => b.route.length - a.route.length)
+    .sort((a, b) => pathOf(b.route).length - pathOf(a.route).length || Number(methodOf(a.route) === '*') - Number(methodOf(b.route) === '*'))
   /** La carpeta que decide lo que esta ruta no dice. */
   const from = (says: (s: RouteSettings) => unknown) => above.find((g) => says(g.settings!))
   const nameOf = (g: Route) => pathOf(g.route).slice(0, -2) || tr('todas', 'all')
-  const [sizeAbove, offAbove, singleAbove, accessAbove, limitAbove] = [from((s) => s.max_mb), from((s) => s.off), from((s) => s.single), from((s) => s.access === 'trusted'), from((s) => s.limit)]
+  const [sizeAbove, offAbove, singleAbove, accessAbove, limitAbove] = [from((s) => s.max_mb), from((s) => s.off), from((s) => s.single), from((s) => s.access !== 'all'), from((s) => s.limit)]
   const access = accessAbove
-    ? ([['all', tr(`Como ${nameOf(accessAbove)}: solo grupos`, `Like ${nameOf(accessAbove)}: groups only`)], ACCESS[1]] as const)
-    : ACCESS
+    ? accessAbove.settings!.access === 'open'
+      ? ([['all', tr(`Como ${nameOf(accessAbove)}: todo internet`, `Like ${nameOf(accessAbove)}: everyone`)], ACCESS[1]] as const)
+      : ([['all', tr(`Como ${nameOf(accessAbove)}: solo grupos`, `Like ${nameOf(accessAbove)}: groups only`)], ...(p.canOpen ? [OPEN] : []), ACCESS[1]] as const)
+    : s.access === 'open'
+      ? [OPEN, ACCESS[1]]
+      : ACCESS
   const modes = (key: 'mode' | 'body') => {
     const g = from((s) => s[key])
     const says = g && MODES.find(([m]) => m === g.settings![key])?.[1]

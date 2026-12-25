@@ -208,8 +208,11 @@ pub struct Custom {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
+    /// Como la carpeta de arriba; si ninguna dice nada, todos
     #[default]
     All,
+    /// Todos, aunque la carpeta de arriba sea solo de unos grupos
+    Open,
     /// Solo los grupos de `RouteSettings::groups` y quien tenga confianza total
     Trusted,
 }

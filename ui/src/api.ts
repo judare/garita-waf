@@ -215,7 +215,8 @@ export type Live = Origin & {
 }
 export type Spot = Place & { n: number; bad: number }
 export type MapData = { server: [number, number]; spots: Spot[] }
-export type Access = 'all' | 'trusted'
+/** `all` = como la carpeta de arriba; `open` = todos aunque ella sea solo de unos grupos */
+export type Access = 'all' | 'open' | 'trusted'
 export type RouteSettings = {
   limit: number | null
   access: Access

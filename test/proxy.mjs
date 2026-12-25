@@ -346,6 +346,14 @@ try {
     await api("set-route", { route: "/admin/*", settings: only }, token);
     ok("solo entra el grupo", (await call("/admin/x", { ip: "44.1.2.3" })).status === 200 && (await call("/admin/x", { ip: "45.1.2.3" })).status === 403);
     ok("uso del grupo", (await api("trusted", {}, token)).json().groups[0].routes === 1);
+    const whole = (settings) => api("set-route", { route: "/*", settings }, token), pub = (settings) => api("set-route", { route: "/publica/*", settings }, token);
+    await pub({ ...only, access: "open", groups: [] });
+    await whole(only);
+    const enter = (path, ip) => call(path, { ip }).then((x) => x.status);
+    ok("todo cerrado menos una carpeta", (await enter("/publica/x", "45.1.2.3")) === 200 && (await enter("/otra", "45.1.2.3")) === 403 && (await enter("/otra", "44.1.2.3")) === 200);
+    ok("la abierta no deja llegar a las cerradas", (await enter("/publica/%2e%2e/otra", "45.1.2.4")) === 403 && (await enter("/publica//otra", "45.1.2.5")) === 403);
+    await whole(null);
+    await pub(null);
     await api("remove-group", { id: group }, token);
     ok("sin grupo, sigue cerrada", (await call("/admin/x", { ip: "44.1.2.3" })).status === 403);
     const mine = (code, extra = {}) => api("set-custom", { name: "Mía", code, conditions: null, mode: "block", ...extra }, token).then((x) => x.json());

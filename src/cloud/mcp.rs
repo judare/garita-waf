@@ -390,7 +390,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "limit": number("Requests per minute per IP. 0 = no own limit"),
                 "max_mb": number("Largest request body, in MB. 0 = like the project"),
                 "off": flag("Answers 503 to everyone"),
-                "access": one_of(&["all", "trusted"], "trusted = only `groups` and full-trust IPs"),
+                "access": one_of(&["all", "open", "trusted"], "trusted = only `groups` and full-trust IPs; all = like the folder above it, or everyone; open = everyone, even inside a folder that is only for groups. To close a project except some routes: `open` on those first, then `trusted` on `/*`"),
                 "groups": texts("Group ids that may enter"),
                 "mode": one_of(&["block", "monitor", "off", "project"], "project = like the project"),
                 "body": one_of(&["block", "monitor", "off", "project"], "The same, for request bodies"),

@@ -231,12 +231,17 @@ fn special(own: &AppSettings, r: &Request) -> Special {
             }
     };
     let mut found: Vec<_> = own.routes.iter().filter(|(p, _)| matches(p)).collect();
-    found.sort_by_key(|(p, _)| (!p.ends_with("/*"), p.len()));
+    // por la dirección, y a igual dirección manda la que dice el método
+    found.sort_by_key(|(p, _)| {
+        let (method, path) = p.split_once(' ').unwrap_or(("*", p));
+        (!path.ends_with("/*"), path.len(), method != "*")
+    });
+    let plain = is_plain(r.uri);
     for (pattern, s) in found {
         if let Some(limit) = s.limit {
             all.limit = Some((pattern.clone(), limit));
         }
-        if s.access != Access::All {
+        if s.access == Access::Trusted || s.access == Access::Open && plain {
             all.access = s.access;
             all.groups = s.groups.clone();
         }
@@ -248,6 +253,23 @@ fn special(own: &AppSettings, r: &Request) -> Special {
         all.skip.extend(s.skip.iter().cloned());
     }
     all
+}
+
+/// ¿La app va a leer esta dirección tal como está escrita? `/login/../admin` empieza por `/login`, pero puede terminar en
+/// `/admin`: una así no aprovecha que `/login` esté abierta.
+fn is_plain(uri: &str) -> bool {
+    let mut path = uri.split('?').next().unwrap_or("").to_string();
+    for _ in 0..3 {
+        path = percent_encoding::percent_decode_str(&path)
+            .decode_utf8_lossy()
+            .into_owned();
+    }
+    !path.contains(['\\', ';', '#', '%', '\u{fffd}'])
+        && !path.contains("//")
+        && !path.contains(char::is_control)
+        && !path
+            .split('/')
+            .any(|part| part.starts_with("..") || part == ".")
 }
 
 /// Encabezados que pone nginx para hablar con el WAF: no los mandó quien visita.
@@ -1715,6 +1737,10 @@ pub mod tests {
     #[test]
     fn limite_y_acceso_por_ruta() {
         let e = engine("");
+        // cuenta por minuto: que no cambie a la mitad
+        while now() % MINUTE > MINUTE - 2_000 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let limit = RouteSettings {
             limit: Some(2),
             ..Default::default()
@@ -1741,6 +1767,54 @@ pub mod tests {
         assert_eq!(go(&e, "9.9.9.9", "/interno"), Verdict::Pass);
         assert_eq!(go(&e, "9.9.9.9", "/viejo"), Verdict::Off);
         assert!(e.store().state.blocks.is_empty());
+    }
+
+    #[test]
+    fn abierta_dentro_de_lo_cerrado() {
+        let e = engine("");
+        let access = |access| RouteSettings {
+            access,
+            ..Default::default()
+        };
+        route(&e, "* /*", access(Access::Trusted));
+        for path in ["* /", "* /login", "* /web/*", "GET /muy/larga/*"] {
+            route(&e, path, access(Access::Open));
+        }
+        route(&e, "* /web/admin/*", access(Access::Trusted));
+        // más corta que la de arriba, pero con método: manda la dirección más larga
+        route(&e, "* /muy/larga/x/*", access(Access::Trusted));
+        for uri in [
+            "/",
+            "/?a=1",
+            "/login",
+            "/Login/",
+            "/web/a/b.css",
+            "/web",
+            "/muy/larga/a",
+        ] {
+            assert_eq!(go(&e, "1.1.1.1", uri), Verdict::Pass, "{uri}");
+        }
+        for uri in [
+            "/admin",
+            "/login/x",
+            "/loginx",
+            "/webs",
+            "/web/admin/x",
+            "/muy/larga/x/y",
+            "/web/../admin",
+            "/web/%2e%2e/admin",
+            "/web/%252e%252e/admin",
+            "/web/%25252e%25252e/admin",
+            "/web/..;/admin",
+            "/web/..%2fadmin",
+            "/web/..%5cadmin",
+            "/web//admin",
+            "/web/./admin/x",
+        ] {
+            assert_eq!(go(&e, "1.1.1.1", uri), Verdict::Deny, "{uri}");
+        }
+        // los de confianza siguen entrando a todo, y no se bloqueó a nadie por esto
+        assert_eq!(go(&e, "9.9.9.9", "/admin"), Verdict::Pass);
     }
 
     #[test]

@@ -55,7 +55,7 @@ function show(field: string, v: unknown): string {
   if (Array.isArray(v)) return v.length ? v.map((x) => (field === 'countries' ? country(String(x)) : field === 'skip' ? kindName(String(x)) : String(x))).join(', ') : tr('Ninguno', 'None')
   if (field === 'until') return v === 'forever' ? tr('Para siempre', 'Forever') : fullDate(Number(v))
   if (field === 'mode' || field === 'body') return MODES.find(([m]) => m === (v as Mode))?.[1] ?? String(v)
-  if (field === 'access') return v === 'all' ? tr('Todos', 'Everyone') : tr('Solo de confianza', 'Trusted only')
+  if (field === 'access') return v === 'open' ? tr('Todo internet', 'The whole internet') : v === 'all' ? tr('Todos', 'Everyone') : tr('Solo de confianza', 'Trusted only')
   if (field === 'rule') return ruleName(String(v))
   if (typeof v === 'number') return number(v)
   return String(v)

@@ -1238,7 +1238,8 @@ impl Admin {
             .collect();
         list.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
         let never = special.into_iter().map(|(route, settings)| json!({ "route": route, "count": 0, "errors": 0, "ms": null, "last": null, "settings": settings }));
-        json!({ "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
+        // `open`: esta versión sabe de `Access::Open`
+        json!({ "open": true, "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
     }
 
     /// Las rutas que la app sí respondió bien en 30 días. De un sitio estático no se sabe: el WAF no ve la respuesta.
