@@ -10,13 +10,15 @@ import { tr } from '../lang'
 const Globe = lazy(() => import('./Globe'))
 const PANEL = 320
 const VIEWS = [
+  ['all', tr('Todo', 'All')],
   ['good', tr('Tráfico', 'Traffic')],
   ['bad', tr('Ataques', 'Attacks')],
 ] as const
+type View = (typeof VIEWS)[number][0]
 
-/** Solo lo que se está mirando: lo legítimo o lo detenido. */
-const only = (spots: Spot[], view: 'good' | 'bad') =>
-  spots.map((s) => (view === 'bad' ? { ...s, n: s.bad } : { ...s, n: s.n - s.bad, bad: 0 })).filter((s) => s.n > 0)
+/** Solo lo que se está mirando. Con todo, cada lugar lleva dos puntos: así sus ataques no se pierden entre lo normal. */
+const only = (spots: Spot[], view: View): Spot[] =>
+  view === 'all' ? [...only(spots, 'good'), ...only(spots, 'bad')] : spots.map((s) => (view === 'bad' ? { ...s, n: s.bad } : { ...s, n: s.n - s.bad, bad: 0 })).filter((s) => s.n > 0)
 
 export function LiveMap({ project, onStream, find: findAttacks }: { project: Project; onStream: (f: Find) => void; find: (s: Partial<Search>) => void }) {
   const { value } = useLoad<MapData>('map', { app: project.id })
@@ -30,7 +32,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
   const globe = useRef<GlobeApi>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
-  const [view, setView] = useState<'good' | 'bad'>('good')
+  const [view, setView] = useState<View>('all')
   const find = useMemo(() => ({ show: view }), [view])
   const [recent, setRecent] = useState<Live[]>([])
   // quieta con el cursor encima: si no, la fila se corre justo al hacer clic
