@@ -256,14 +256,12 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
           detail={tr('En una hora, los dudosos: cada uno se rechaza igual. Lo inconfundible bloquea a la primera', 'Within an hour, the doubtful ones: each is rejected anyway. The unmistakable blocks the first time')}
           end={<>{amount({ id: 'strikes', about: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'), amount: value.strikes })}<span className="w-[126px] max-sm:hidden" /></>}
         />
-        {value.strikes_body && (
-          <Line
-            icon="body"
-            title={tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP')}
-            detail={tr('En una hora, en formularios, JSON y archivos. Si tu app recibe código o texto libre, como un chat, un número bajo puede bloquear a alguien que solo lo pegó', 'Within an hour, in forms, JSON and files. If your app takes code or free text, like a chat, a low number can block someone who only pasted it')}
-            end={<>{amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body })}<span className="w-[126px] max-sm:hidden" /></>}
-          />
-        )}
+        <Line
+          icon="body"
+          title={tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP')}
+          detail={tr('En una hora, en formularios, JSON y archivos. Si tu app recibe código o texto libre, como un chat, un número bajo puede bloquear a alguien que solo lo pegó', 'Within an hour, in forms, JSON and files. If your app takes code or free text, like a chat, a low number can block someone who only pasted it')}
+          end={<>{amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body ?? null })}{value.strikes_body ? <span className="w-[126px] max-sm:hidden" /> : <span className="text-right text-[13px] text-ink-3">{tr('10 · Para cambiarlo, actualiza Garita en el servidor', '10 · To change it, update Garita on the server')}</span>}</>}
+        />
         {kinds.map((kind) => {
           // el nivel exigente se prende adentro: aquí se quedaría encendido sin querer
           const own = rules.filter((r) => r.kind === kind && !r.strict)

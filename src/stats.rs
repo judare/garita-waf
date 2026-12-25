@@ -601,6 +601,10 @@ pub fn route_of(method: &str, uri: &str) -> String {
 
 /// ¿Este trozo de la ruta es un identificador y no un nombre?
 fn is_id(s: &str) -> bool {
+    // `{token:24+}`, de una ruta con ajustes
+    if s.starts_with('{') {
+        return false;
+    }
     let digits = s.bytes().filter(u8::is_ascii_digit).count();
     let hyphens = s.bytes().filter(|b| *b == b'-').count();
     let hex = s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');

@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ANYTHING, api, type Attack, type Block, type Count, type Search } from '../api'
+import { ANYTHING, api, canEdit, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentIcons, AgentProps, RobotMark, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Switch, TextButton, TextMenu, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
+import { act, AgentIcons, AgentProps, RobotMark, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, Mono, PageTitle, Part, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, TextMenu, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
@@ -12,7 +12,7 @@ import { LOCALE, tr } from '../lang'
 
 /** Los filtros que dicen cuántos hay de cada opción. */
 type Facet = 'kind' | 'action' | 'cc' | 'isp' | 'net'
-type Page = { events: Attack[]; more: boolean; counts: Record<Facet, Count[]> }
+type Page = { events: Attack[]; more: boolean; /** El agente guarda notas y casos */ cases?: boolean; counts: Record<Facet, Count[]> }
 /** Un renglón: un ataque, un bloqueo, o el ataque que causó un bloqueo que sigue en pie. */
 type Item = { key: string; at: number; e?: Attack; b?: Block }
 
@@ -77,10 +77,12 @@ export function Attacks(p: {
   const [q, setQ] = useState(search.q)
   const [older, setOlder] = useState<Page | null>(null)
   const [open, setOpen] = useState<Item | null>(null)
+  const [menu, setMenu] = useState<{ i: Item; x: number; y: number } | null>(null)
+  const [noting, setNoting] = useState<Attack | null>(null)
   const view = search.action === NOW ? 'blocked' : 'all'
   const query = { ...search, app, action: view === 'blocked' ? null : search.action || null, hours: Number(search.hours) || null, stopped: !search.logged }
   // con más páginas o un detalle abierto no se refresca: la lista se movería bajo el dedo
-  const { value, stale, error } = useLoad<Page>('events', query, !older && open === null)
+  const { value, stale, error, reload: reloadEvents } = useLoad<Page>('events', query, !older && open === null && !menu && !noting)
   const { value: held, reload } = useLoad<{ blocks: Block[] }>('blocks', { app }, open === null)
   const key = JSON.stringify(query)
 
@@ -128,6 +130,44 @@ export function Attacks(p: {
       .map((b) => ({ key: `b${b.ip}/${b.at}`, at: b.at, b, e: events.find((e) => caused(e, b)) }))
   const items = view === 'blocked' ? onlyBlocks() : value ? merge(events, more) : []
 
+  /** Con más páginas cargadas no se vuelve a la primera: se cambia aquí lo mismo que en el servidor. */
+  const setCase = async (e: Attack, change: { closed?: boolean; note?: string; same?: boolean }, said: string) => {
+    if (!(await act('set-case', { app, id: e.id, ...change }, said))) return false
+    if (older)
+      setOlder({
+        ...older,
+        events: older.events.map((x) =>
+          x.id === e.id || (change.same && e.ip && x.ip === e.ip) ? { ...x, case: { by: '', ...x.case, at: Date.now(), closed: change.closed ?? x.case?.closed ?? false, note: (x.id === e.id ? change.note : undefined) ?? x.case?.note ?? '' } } : x,
+        ),
+      })
+    await reloadEvents()
+    return true
+  }
+  const caseActions = value?.cases && canEdit() ? { set: setCase, note: setNoting } : null
+  const menuOf = ({ e, b }: Item): MenuItem[] => {
+    const o = (e ?? b)!
+    const change = async (action: string, data: object, said: string) => (await act(action, { app, ip: o.ip, ...data }, said)) && void reload()
+    const held = b ?? blocks.find((x) => x.ip === o.ip)
+    const closed = !!e?.case?.closed
+    const others = e?.ip ? events.filter((x) => x.ip === e.ip && !!x.case?.closed === closed).length : 0
+    const about: MenuItem[] = !o.ip
+      ? []
+      : held
+        ? [{ label: tr('Desbloquear IP', 'Unblock IP'), onPick: () => void change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`)) }]
+        : [{ label: tr('Bloquear IP 7 días', 'Block IP for 7 days'), tone: 'bad', onPick: () => void change('block', { note: tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`), minutes: 10_080 }, tr(`${o.ip} bloqueada 7 días`, `${o.ip} blocked for 7 days`)) }]
+    if (!e || !caseActions) return about
+    const [said, one, all] = closed
+      ? [tr('Caso abierto otra vez', 'Case reopened'), tr('Abrir otra vez', 'Reopen'), tr('Abrir todos los de esta IP', 'Reopen all from this IP')]
+      : [tr('Caso resuelto', 'Case resolved'), tr('Cerrar caso', 'Close case'), tr('Cerrar todos los de esta IP', 'Close all from this IP')]
+    return [
+      ...about,
+      { label: e.case?.note ? tr('Editar nota', 'Edit note') : tr('Dejar nota', 'Leave a note'), onPick: () => setNoting(e) },
+      ...(about.length ? (['line'] as const) : []),
+      { label: one, tone: 'accent', onPick: () => void setCase(e, { closed: !closed }, said) },
+      ...(others > 1 ? [{ label: all, onPick: () => void setCase(e, { closed: !closed, same: true }, said) }] : []),
+    ]
+  }
+
   const loadMore = async () => {
     const next = await api<Page>('events', { ...query, before: events.at(-1)?.id }).catch(() => null)
     if (next) setOlder({ ...next, events: [...(older?.events ?? []), ...next.events] })
@@ -137,14 +177,14 @@ export function Attacks(p: {
     const list = page ? merge(page.events, page.more) : items
     download(
       tr(`${view === 'all' ? 'ataques' : 'bloqueadas'}-${app}`, `${view === 'all' ? 'attacks' : 'blocked'}-${app}`),
-      [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Tipo', 'Type'), tr('Resultado', 'Result'), tr('Bloqueada hasta', 'Blocked until'), tr('Intentos desde el bloqueo', 'Attempts since the block'), tr('Método', 'Method'), tr('Ruta o motivo', 'Path or reason'), tr('Regla', 'Rule'), tr('Dónde', 'Where'), tr('Coincidió', 'Matched'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User')],
+      [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Tipo', 'Type'), tr('Resultado', 'Result'), tr('Bloqueada hasta', 'Blocked until'), tr('Intentos desde el bloqueo', 'Attempts since the block'), tr('Método', 'Method'), tr('Ruta o motivo', 'Path or reason'), tr('Regla', 'Rule'), tr('Dónde', 'Where'), tr('Coincidió', 'Matched'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User'), tr('Resuelto', 'Resolved'), tr('Nota', 'Note')],
       list.map(({ at, e, b }) => {
         const o = (e ?? b)!
         return [
           isoDate(at), o.ip, o.place && country(o.place.cc), o.place?.city, o.isp, o.asn && `AS${o.asn}`, o.vpn ?? o.nets.join(' '), kindName(o.kind),
           ACTIONS[e?.action ?? 'blocked'].label, b && (b.until ? isoDate(b.until) : tr('Siempre', 'Forever')), b?.hits,
           e?.method, e?.path ?? b?.detail, o.rule, e && (WHERE[e.where] ?? e.where), e?.sample, e?.agent,
-          e?.who && (e.who.customerName ?? e.who.customerId), e?.who && (e.who.userName ?? e.who.userId),
+          e?.who && (e.who.customerName ?? e.who.customerId), e?.who && (e.who.userName ?? e.who.userId), e?.case?.closed ? tr('Sí', 'Yes') : '', e?.case?.note,
         ]
       }),
     )
@@ -208,7 +248,7 @@ export function Attacks(p: {
         </div>
       )}
       <div className={`transition-opacity ${stale && value && view === 'all' ? 'opacity-50' : ''}`}>
-        {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} />}
+        {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} onMenu={canEdit() ? (i, x, y) => setMenu({ i, x, y }) : undefined} />}
         {more && view === 'all' && (
           <div className="mt-4 text-center">
             <TextButton tone="accent" onClick={() => void loadMore()}>
@@ -227,9 +267,12 @@ export function Attacks(p: {
           nameOf={nameOf}
           onSameIp={(ip) => setSearch({ ...ANYTHING, logged: '1', q: ip })}
           onChange={() => void reload()}
+          cases={caseActions}
           onClose={() => setOpen(null)}
         />
       )}
+      {menu && menuOf(menu.i).length > 0 && <PointMenu at={menu} label={one(menu.i).ip || attackName(one(menu.i))} items={menuOf(menu.i)} onClose={() => setMenu(null)} />}
+      {noting && <Note e={noting} onSave={(note) => setCase(noting, { note }, note ? tr('Nota guardada', 'Note saved') : tr('Nota borrada', 'Note deleted'))} onClose={() => setNoting(null)} />}
       {choosing && (
         <Choose
           search={search}
@@ -285,8 +328,66 @@ function Choose({ search, counts, onPick, onClear, onClose }: { search: Search; 
   )
 }
 
+type CaseActions = { set: (e: Attack, change: { closed: boolean }, said: string) => Promise<boolean>; note: (e: Attack) => void }
+
+/** Lo que se averiguó o se hizo con un ataque. La ve todo el equipo. */
+function Note({ e, onSave, onClose }: { e: Attack; onSave: (note: string) => Promise<boolean>; onClose: () => void }) {
+  const [text, setText] = useState(e.case?.note ?? '')
+  return (
+    <Sheet
+      title={
+        <>
+          <h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Nota', 'Note')}</h2>
+          <p className="pt-0.5 text-[13px] text-ink-3">{attackName(e)}{e.ip && ` · ${e.ip}`}</p>
+        </>
+      }
+      onClose={onClose}
+    >
+      <form
+        onSubmit={async (ev) => {
+          ev.preventDefault()
+          if (await onSave(text.trim())) onClose()
+        }}
+      >
+        <textarea
+          autoFocus
+          aria-label={tr('Nota', 'Note')}
+          rows={6}
+          maxLength={1000}
+          placeholder={tr('Qué se averiguó o qué se hizo', 'What was found or done')}
+          value={text}
+          onChange={(ev) => setText(ev.target.value)}
+          className="block w-full resize-y rounded-[12px] bg-fill/[.06] px-3.5 py-3 text-[14px] leading-6 outline-none placeholder:text-ink-4 focus:bg-fill/[.09]"
+        />
+        <p className="pt-2 text-[12.5px] text-ink-3">{tr('La ve todo el equipo del proyecto.', 'Everyone on the project team sees it.')}</p>
+        <div className="-ml-2.5 pt-2">
+          <TextButton edits submit tone="accent" disabled={text.trim() === (e.case?.note ?? '')}>{tr('Guardar', 'Save')}</TextButton>
+        </div>
+      </form>
+    </Sheet>
+  )
+}
+
+/** Resuelto va en azul, en vez de lo que pasó; si la IP sigue bloqueada, se dicen los dos. */
+function Result({ i }: { i: Item }) {
+  const c = i.e?.case
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {c?.closed && <span title={tr('Caso cerrado', 'Case closed')} className="inline-block rounded-[5px] bg-accent/15 px-1.5 text-[11px] font-semibold leading-[18px] text-accent">{tr('Resuelto', 'Resolved')}</span>}
+      {(!c?.closed || i.b) && <Happened i={i} />}
+      {c?.note && (
+        <span title={c.note} aria-label={tr(`Nota: ${c.note}`, `Note: ${c.note}`)} role="img" className="text-ink-3">
+          <svg viewBox="0 0 16 16" aria-hidden className="h-[13px] w-[13px] fill-none stroke-current stroke-[1.4]" strokeLinejoin="round" strokeLinecap="round">
+            <path d="M3 2.8h10v7.4H8.2L5 13v-2.8H3zM5.4 5.4h5.2M5.4 7.6h3.4" />
+          </svg>
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** Lo que sigue bloqueado lleva etiqueta roja; lo que solo se registró, apenas se ve. */
-function Result({ i: { e, b } }: { i: Item }) {
+function Happened({ i: { e, b } }: { i: Item }) {
   const chip = 'inline-block rounded-[5px] px-1.5 align-middle text-[11px] font-semibold leading-[18px]'
   const plain = 'text-[12.5px]'
   if (b) return <span className={`${chip} bg-bad/15 text-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
@@ -319,7 +420,7 @@ const one = ({ e, b }: Item) => (e ?? b)!
 const NONE = <span className="text-ink-4">—</span>
 
 /** Un dato por columna y una línea por ataque. Se desplaza de lado; quién y qué fue quedan fijos. */
-function Table({ items, more, elsewhere, onOpen }: { items: Item[]; /** Faltan por cargar */ more: boolean; elsewhere: (b?: Block) => string | null; onOpen: (i: Item) => void }) {
+function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** Faltan por cargar */ more: boolean; elsewhere: (b?: Block) => string | null; onOpen: (i: Item) => void; /** Clic derecho, o la tecla de menú */ onMenu?: (i: Item, x: number, y: number) => void }) {
   const known = items.some((i) => i.e?.who)
   const nets = items.some((i) => one(i).nets.length > 0)
   const all: (Column | false)[] = [
@@ -430,7 +531,18 @@ function Table({ items, more, elsewhere, onOpen }: { items: Item[]; /** Faltan p
               </th>
             </tr>
             {list.map((i) => (
-              <tr key={i.key} onClick={() => onOpen(i)} className="group cursor-pointer">
+              <tr
+                key={i.key}
+                onClick={() => onOpen(i)}
+                onContextMenu={(ev) => {
+                  if (!onMenu) return
+                  ev.preventDefault()
+                  // desde el teclado no hay puntero: sale bajo la fila
+                  const box = ev.currentTarget.getBoundingClientRect()
+                  const key = ev.button !== 2 && !ev.clientX
+                  onMenu(i, key ? box.left + 40 : ev.clientX, key ? box.bottom : ev.clientY)
+                }}
+                className="group cursor-pointer">
                 <td className={`${fixed} border-b border-fill/[.07] group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>
                   {/* con el teclado se entra por aquí */}
                   <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(i))} title={one(i).ip} aria-label={`${attackName(one(i))}, ${one(i).ip}`} className="flex h-10 w-[142px] items-center gap-2.5 sm:w-[172px]">
@@ -452,7 +564,7 @@ function Table({ items, more, elsewhere, onOpen }: { items: Item[]; /** Faltan p
   )
 }
 
-function Detail(p: { i: Item; app: string; nameOf: (app: string) => string; onSameIp: (ip: string) => void; onChange: () => void; onClose: () => void }) {
+function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: CaseActions | null; i: Item; app: string; nameOf: (app: string) => string; onSameIp: (ip: string) => void; onChange: () => void; onClose: () => void }) {
   const { i, app, onClose } = p
   const solo = useSolo()
   const [network, setNetwork] = useState(false)
@@ -508,7 +620,27 @@ function Detail(p: { i: Item; app: string; nameOf: (app: string) => string; onSa
             <Prop label={tr('Intentos', 'Attempts')}>{plural(b.hits, tr('vez desde entonces', 'time since then'), tr('veces desde entonces', 'times since then'))}</Prop>
           </>
         )}
+        {e?.case?.note && (
+          <Prop label={tr('Nota', 'Note')}>
+            <span className="whitespace-pre-wrap">{e.case.note}</span>
+          </Prop>
+        )}
+        {e?.case && <Prop label={tr('Caso', 'Case')}>{`${e.case.closed ? tr('Resuelto', 'Resolved') : tr('Abierto', 'Open')} · ${[e.case.by, ago(e.case.at)].filter(Boolean).join(', ')}`}</Prop>}
       </dl>
+      {e && p.cases && (
+        <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">
+          <TextButton
+            tone="accent"
+            onClick={async () => {
+              const closed = !e.case?.closed
+              if (await p.cases!.set(e, { closed }, closed ? tr('Caso resuelto', 'Case resolved') : tr('Caso abierto otra vez', 'Case reopened'))) onClose()
+            }}
+          >
+            {e.case?.closed ? tr('Abrir otra vez', 'Reopen') : tr('Cerrar caso', 'Close case')}
+          </TextButton>
+          <TextButton onClick={() => (onClose(), p.cases!.note(e))}>{e.case?.note ? tr('Editar nota', 'Edit note') : tr('Dejar nota', 'Leave a note')}</TextButton>
+        </div>
+      )}
       {o.ip && (
         <>
           <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">

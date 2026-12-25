@@ -60,6 +60,8 @@ setup() {
   if [ ! -f /opt/waf/lists/tor.txt ] || [ ! -f /opt/waf/lists/vpn-icloud.txt ]; then systemctl start waf-lists || echo "Falta alguna lista de Tor o VPN: esa regla no hace nada (journalctl -u waf-lists)" >&2; fi
   if [ ! -f /opt/waf/city.mmdb ] || [ ! -f /opt/waf/asn.mmdb ]; then systemctl start waf-geo || echo "Sin bases de ubicación: faltan el mapa, los países o los proveedores" >&2; fi
   systemctl enable --quiet waf
+  # deja de recibir y espera a que termine lo abierto; mientras, nginx va directo a cada app
+  if systemctl is-active --quiet waf; then /opt/waf/waf drain || true; fi
   systemctl restart waf || true
   if ! healthy; then
     echo "El nuevo no arranca" >&2

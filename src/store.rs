@@ -14,7 +14,7 @@ use crate::{
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -65,6 +65,17 @@ pub struct Event {
     /// De quién era la sesión, si se sabe
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<Arc<Who>>,
+}
+
+/// Lo que el equipo dice de un ataque. No cambia lo que hace el WAF.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Case {
+    pub closed: bool,
+    pub note: String,
+    /// Quién lo tocó de último, y cuándo
+    pub by: String,
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,6 +267,8 @@ pub struct State {
     pub trusted: Vec<Trusted>,
     pub groups: Vec<Group>,
     pub apps: HashMap<String, AppSettings>,
+    /// Id del ataque → su caso
+    pub cases: BTreeMap<u64, Case>,
     /// Bloqueos previos de cada red: el siguiente dura más
     pub incidences: HashMap<String, (u32, u64)>,
     /// hora → proyecto → tráfico
@@ -345,6 +358,13 @@ impl Store {
         while self.events.front().is_some_and(|e| now - e.at > KEEP) {
             self.events.pop_front();
         }
+        // sin su ataque no sirve, y el id se podría repetir
+        let kept: HashSet<u64> = if self.state.cases.is_empty() {
+            HashSet::new()
+        } else {
+            self.events.iter().map(|e| e.id).collect()
+        };
+        self.state.cases.retain(|id, _| kept.contains(id));
         self.reindex();
     }
 

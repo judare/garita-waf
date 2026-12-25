@@ -300,6 +300,18 @@ try {
     for (let i = 0; i < 21; i++) guess.push((await as(`x${i}`, { ip: "31.5.1.1" })).status);
     ok("probar tokens la deja por fuera, y repetir uno vencido no", guess[18] === 200 && guess[19] === 403 && guess[20] === 403 && (await Promise.all(Array.from({ length: 30 }, () => as("nadie", { ip: "31.5.1.2" })))).every((x) => x.status === 200), guess.join());
     const events = async (find) => (await api("events", find, token)).json().events;
+    const cases = (data) => api("set-case", { app: "who", ...data }, token).then((x) => x.status);
+    const mineNow = async () => (await mineOf("events", {})).events;
+    const [first, ...rest] = await mineNow(), twin = rest.find((x) => x.ip === first.ip);
+    ok("caso: nota y cerrado", (await cases({ id: first.id, note: " revisado\nya ", by: "otro" })) === 200 && (await cases({ id: first.id, closed: true })) === 200 && (await mineNow())[0].case?.note === "revisado\nya" && (await mineNow())[0].case.closed && (await mineNow())[0].case.by !== "otro", JSON.stringify((await mineNow())[0].case));
+    ok("solo ese", (await mineNow()).filter((x) => x.case?.closed).length === 1);
+    await cases({ id: first.id, closed: true, same: true });
+    ok("todos los de su IP, y los demás no", (await mineNow()).every((x) => !!x.case?.closed === (x.ip === first.ip)), String(!!twin));
+    await cases({ id: first.id, closed: false, same: true });
+    await cases({ id: first.id, note: "" });
+    ok("abierto y sin nota no queda nada", (await mineNow()).every((x) => !x.case));
+    ok("caso de otro proyecto o que no existe", (await cases({ id: 999999, closed: true })) === 404 && (await api("set-case", { app: "a", id: first.id, closed: true }, token)).status === 404);
+    ok("el caso queda en Auditoría", (await mineOf("audit", {})).entries.some((x) => x.action === "set-case" && x.target.startsWith(first.ip)));
     ok("filtros de Ataques", (await events({ action: "monitored" })).length === 1 && (await events({ kind: "probe", hours: 1 })).length === 2 && (await events({ net: "tor" })).length === 0 && (await events({ cc: "CO" })).length === 0);
     const { kind, action } = (await api("events", { kind: "sqli" }, token)).json().counts;
     const [every, stopped] = [await events({}), await events({ stopped: true })];

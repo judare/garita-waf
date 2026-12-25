@@ -11,6 +11,7 @@ pub mod cli;
 #[cfg(feature = "cloud")]
 pub mod cloud;
 pub mod config;
+pub mod drain;
 pub mod engine;
 pub mod files;
 pub mod geo;

@@ -61,7 +61,7 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 - **AI assistants** (MCP): Claude Code, Cursor or any other MCP client can look up attacks, try and create rules, and block, with a key that only reads or also makes changes: [`docs/mcp.md`](docs/mcp.md) (in Spanish).
 - **Turn routes off**: a route or folder that is off answers 503 without reaching the app, for everyone and in any mode.
 - **Error pages**: nginx's are never seen; the WAF serves its own (`src/page.html`, or JSON if it is not a browser).
-- **Routes**: learned from traffic (`GET /v1/users/:id`). Each one, or a group (`POST /v1/auth/*`), can have a limit per minute, who gets in, a mode and what not to check. The panel shows them by folder. The most specific wins; what it does not say is inherited from its folder, and what is not checked adds up. Exceptions go here, not in the project's file.
+- **Routes**: learned from traffic (`GET /v1/users/:id`). Each one, or a group (`POST /v1/auth/*`), can have a limit per minute, who gets in, a mode and what not to check. `{name}` is exactly one segment (`/pay/{token}`), and `{name:24+}` one of 24 or more letters, digits, `-` or `_`: `GET /{token:24+}` opens payment links and not `/admin`. The panel shows them by folder. The most specific wins; what it does not say is inherited from its folder, and what is not checked adds up. Exceptions go here, not in the project's file.
 - **Groups** (in Trust): named IPs and ranges. A route can let in only certain groups; their requests are still checked. To close a whole project except a few routes, Routes › Who gets in: choose the groups and list what stays open to the internet. A fully trusted one enters any route unchecked. With `[identity]` you can also trust a user or a customer.
 - **Scope**: rules and routes belong to each project. An automatic block applies to all of them; a manual one or a trusted IP, to the project, unless "In all" is checked.
 - **Traffic and Stream**: statuses and times only where the WAF is the proxy; for a static site it sees the request, not the response. Keys and free text are hidden in URLs.
@@ -157,6 +157,7 @@ cargo test --features cloud
 cargo build --features cloud && node test/cloud.mjs target/debug/waf target/debug/garita-cloud
 node test/mcp.mjs target/debug/waf target/debug/garita-cloud
 pnpm -C ui dev                                         # panel on :5190, against the cloud on :4510 or WAF_API in ui/.env.local
+node test/drain.mjs target/debug/waf                    # restarting without losing a request
 node test/lang.mjs                                     # everything the server says has its English translation
 waf rule rule.js < cases.jsonl                         # a custom rule
 WAF_SSH="ssh -i key.pem user@server" deploy/deploy.sh         # the agent
@@ -165,7 +166,7 @@ WAF_SSH="ssh -i key.pem user@server" deploy/cloud/deploy.sh   # the cloud
 
 To build for the server from a Mac: `rustup target add x86_64-unknown-linux-musl` (and `aarch64-…` for ARM; it links with Rust's `rust-lld`) and `brew install zig` (it compiles the C parts: QuickJS and ring).
 
-A deploy waits up to 30 s for ongoing responses to finish; an open WebSocket (a call) does get cut.
+`garita update`, `garita restart` and adding a project do not cut anyone off: the WAF stops accepting, nginx sends what is new straight to each app, and the WAF restarts once nothing is open. It waits up to 2 minutes, WebSockets included, and then cuts what is left; `--wait 10m` changes that and `--wait 0` skips it. **While it waits nothing is inspected, and what you closed to some groups is open**, as whenever the WAF is down. If nginx has no `backup` for some project, it restarts without waiting, because not accepting would take the site down.
 
 To publish a version: push the tag and run `deploy/release.sh v1.2.3`. It builds the agent for x86_64 and ARM, and creates the release with what the installer downloads.
 

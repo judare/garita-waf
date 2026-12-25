@@ -219,22 +219,38 @@ fn special(own: &AppSettings, r: &Request) -> Special {
     // las apps no distinguen mayúsculas ni la barra del final: aquí tampoco
     let route = route_of(r.method, r.uri).to_ascii_lowercase();
     let path = route.split_once(' ').map_or("", |(_, p)| p);
+    // sin cambiar los identificadores: `{token:24+}` mira el largo de verdad
+    let raw = percent_encoding::percent_decode_str(r.uri.split('?').next().unwrap_or(""))
+        .decode_utf8_lossy()
+        .to_ascii_lowercase();
     let matches = |pattern: &str| {
         let pattern = pattern.to_ascii_lowercase();
         let (method, wanted) = pattern.split_once(' ').unwrap_or(("*", &pattern));
         (method == "*" || route.starts_with(&format!("{method} ")))
-            && match wanted.strip_suffix("/*") {
-                Some(start) => path
-                    .strip_prefix(start)
-                    .is_some_and(|rest| rest.starts_with('/') || rest.is_empty()),
-                None => path == wanted,
+            && if wanted.contains('{') {
+                fits(wanted, &raw)
+            } else {
+                match wanted.strip_suffix("/*") {
+                    Some(start) => path
+                        .strip_prefix(start)
+                        .is_some_and(|rest| rest.starts_with('/') || rest.is_empty()),
+                    None => path == wanted,
+                }
             }
     };
     let mut found: Vec<_> = own.routes.iter().filter(|(p, _)| matches(p)).collect();
-    // por la dirección, y a igual dirección manda la que dice el método
+    // la más honda; ahí, la que tiene menos `{…}`; y a igual dirección, la que dice el método
     found.sort_by_key(|(p, _)| {
         let (method, path) = p.split_once(' ').unwrap_or(("*", p));
-        (!path.ends_with("/*"), path.len(), method != "*")
+        let open = std::cmp::Reverse(path.matches('{').count());
+        let depth = path.matches('/').count();
+        (
+            !path.ends_with("/*"),
+            depth,
+            open,
+            path.len(),
+            method != "*",
+        )
     });
     let plain = is_plain(r.uri);
     for (pattern, s) in found {
@@ -253,6 +269,37 @@ fn special(own: &AppSettings, r: &Request) -> Special {
         all.skip.extend(s.skip.iter().cloned());
     }
     all
+}
+
+/// `{nombre}` es un tramo cualquiera, uno solo; `{nombre:24+}`, uno de letras, números, `-` y `_` con 24 o más. `None` si
+/// está mal escrito.
+pub fn slot(part: &str) -> Option<usize> {
+    let inside = part.strip_prefix('{')?.strip_suffix('}')?;
+    let (name, least) = match inside.split_once(':') {
+        Some((name, least)) => (name, least.strip_suffix('+')?.parse().ok()?),
+        None => (inside, 0),
+    };
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let good = !name.is_empty() && name.chars().all(word);
+    (good && (least > 0 || !inside.contains(':')) && least <= 200).then_some(least)
+}
+
+/// ¿La dirección cabe en un patrón con `{…}`? Los dos en minúsculas.
+fn fits(wanted: &str, path: &str) -> bool {
+    let (wanted, folder) = match wanted.strip_suffix("/*") {
+        Some(start) => (start, true),
+        None => (wanted, false),
+    };
+    let wanted: Vec<&str> = wanted.split('/').collect();
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    (parts.len() == wanted.len() || folder && parts.len() > wanted.len())
+        && wanted.iter().zip(&parts).all(|(w, part)| match slot(w) {
+            Some(0) => !part.is_empty(),
+            Some(least) => part.len() >= least && part.chars().all(word),
+            // `12` se guardó como `:id`, y `a.js` como `*.js`
+            None => *w == *part || route_of("GET", &format!("/{part}")) == format!("GET /{w}"),
+        })
 }
 
 /// ¿La app va a leer esta dirección tal como está escrita? `/login/../admin` empieza por `/login`, pero puede terminar en
@@ -1767,6 +1814,58 @@ pub mod tests {
         assert_eq!(go(&e, "9.9.9.9", "/interno"), Verdict::Pass);
         assert_eq!(go(&e, "9.9.9.9", "/viejo"), Verdict::Off);
         assert!(e.store().state.blocks.is_empty());
+    }
+
+    #[test]
+    fn tramos_de_una_ruta() {
+        assert_eq!(slot("{Token}"), Some(0));
+        assert_eq!(slot("{token:24+}"), Some(24));
+        for bad in ["{}", "{a:}", "{a:0+}", "{a:9}", "{a", "a{b}", "{a:.*}", "x"] {
+            assert_eq!(slot(bad), None, "{bad}");
+        }
+        let e = engine("");
+        let access = |access| RouteSettings {
+            access,
+            ..Default::default()
+        };
+        route(&e, "* /*", access(Access::Trusted));
+        for path in ["GET /{token:24+}", "GET /resume/{Token}", "* /a/{x}/foto/*"] {
+            route(&e, path, access(Access::Open));
+        }
+        route(&e, "* /resume/lista", access(Access::Trusted));
+        let (token, letters) = (
+            "NmIyZWU4OGYwYzQ4MDkuOTQ0MDY2NTQ",
+            "NmIyZWUxNGFmZTlhYWIuYWJjZGVmZ2h",
+        );
+        for uri in [
+            format!("/{token}"),
+            format!("/{token}/?a=1"),
+            format!("/{letters}"),
+            format!("/resume/{token}"),
+            "/resume/12".into(),
+            "/a/12/foto/x/y".into(),
+            "/a/b/foto".into(),
+        ] {
+            assert_eq!(go(&e, "1.1.1.1", &uri), Verdict::Pass, "{uri}");
+        }
+        for uri in [
+            "/".to_string(),
+            "/admin".into(),
+            "/login".into(),
+            "/123456".into(),
+            format!("/{token}/admin"),
+            format!("/admin/{token}"),
+            format!("/{token}.php"),
+            format!("/admin%2f{token}"),
+            format!("/resume/{token}/x"),
+            format!("/resume/../{token}"),
+            "/resume".into(),
+            "/resume/lista".into(),
+            "/resume/%2e%2e".into(),
+            "/a/b/otra".into(),
+        ] {
+            assert_eq!(go(&e, "1.1.1.1", &uri), Verdict::Deny, "{uri}");
+        }
     }
 
     #[test]

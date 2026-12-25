@@ -85,7 +85,7 @@ const READS: [&str; 16] = [
     "traffic",
     "trusted",
 ];
-const EDITS: [&str; 20] = [
+const EDITS: [&str; 21] = [
     "block",
     "block-account",
     "distrust",
@@ -94,6 +94,7 @@ const EDITS: [&str; 20] = [
     "remove-group",
     "set-amount",
     "set-app",
+    "set-case",
     "set-country",
     "set-custom",
     "set-group",

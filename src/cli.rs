@@ -9,7 +9,11 @@ use crate::{
     store::{DAY, HOUR, MINUTE, now},
 };
 use serde_json::{Value, json};
-use std::{collections::HashSet, process::Command};
+use std::{
+    collections::HashSet,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 const HELP: &str = "\
 Garita: el WAF de este servidor. Casi todo pide sudo.
@@ -32,11 +36,13 @@ Proyectos y servicio
   garita project add <archivo>     agrega o cambia un proyecto; reinicia el WAF
   garita project remove <id>       lo quita; reinicia el WAF
   garita check                     revisa la configuración sin aplicarla
-  garita restart                   corta los WebSocket abiertos
-  garita update                    pasa a la última versión; reinicia el WAF
+  garita restart                   espera a que terminen las solicitudes y reinicia el WAF
+  garita update                    pasa a la última versión; espera igual antes de reiniciar
   garita version
 
 Opciones
+  --wait <cuánto>                  restart y update: lo que esperan, 2m si no se dice; al final
+                                   corta lo que quede. Mientras esperan, nada se revisa
   --app <proyecto>                 solo ese proyecto; si no, todos
   --json                           para scripts: status, attacks, blocks y trusted
   --config <archivo>               si no es /etc/waf/waf.toml";
@@ -48,6 +54,7 @@ struct Options {
     app: Option<String>,
     json: bool,
     config: Option<String>,
+    wait: Option<String>,
 }
 
 /// Saca las opciones; lo demás queda en su orden.
@@ -59,6 +66,7 @@ fn split(args: &[&str]) -> Result<(Vec<String>, Options), String> {
         match *arg {
             "--app" => options.app = Some(value()?),
             "--config" => options.config = Some(value()?),
+            "--wait" => options.wait = Some(value()?),
             "--json" => options.json = true,
             "-f" => words.push("-f".into()),
             other if other.starts_with('-') => {
@@ -249,7 +257,7 @@ async fn reply(config: &Config, action: &str, body: Value) -> Result<Value, Stri
 pub async fn command(args: &[&str]) -> Option<Result<(), String>> {
     let known = [
         "help", "--help", "-h", "status", "attacks", "blocks", "trusted", "logs", "block",
-        "unblock", "trust", "distrust", "mode", "project", "restart",
+        "unblock", "trust", "distrust", "mode", "project", "restart", "drain",
     ];
     match args.first() {
         None => {}
@@ -259,6 +267,79 @@ pub async fn command(args: &[&str]) -> Option<Result<(), String>> {
         _ => return None,
     }
     Some(work(args).await)
+}
+
+/// Por aquí le llega `--wait` al instalador.
+pub const WAIT: &str = "GARITA_WAIT";
+
+/// `90s`, `2m` o `1h`; `0` es no esperar.
+pub fn patience(text: &str) -> Result<Duration, String> {
+    let bad =
+        || format!("No se entiende cuánto esperar: {text}. Como 90s, 2m, 1h, o 0 para no esperar");
+    if text == "0" {
+        return Ok(Duration::ZERO);
+    }
+    let each = match text.chars().last() {
+        Some('s') => 1,
+        Some('m') => 60,
+        Some('h') => 3600,
+        _ => return Err(bad()),
+    };
+    let n: u64 = text[..text.len() - 1].parse().map_err(|_| bad())?;
+    let all = n.checked_mul(each).filter(|n| *n <= 12 * 3600);
+    all.map(Duration::from_secs).ok_or_else(bad)
+}
+
+/// El WAF deja de recibir y se espera a que termine lo que tiene abierto; lo nuevo va directo de nginx a cada app. Si algo
+/// no lo permite, lo dice y se sigue: reiniciar sin esperar es lo de siempre.
+async fn empty(options: &Options) -> Result<(), String> {
+    let said = options.wait.clone().or_else(|| std::env::var(WAIT).ok());
+    let wait = patience(said.as_deref().unwrap_or("2m"))?;
+    if wait.is_zero() {
+        return Ok(());
+    }
+    let path = options.config.as_deref().unwrap_or("/etc/waf/waf.toml");
+    let config = Config::load(path)?;
+    let port = |address: &str| address.rsplit(':').next().and_then(|p| p.parse().ok());
+    let ports: Vec<u16> = [&config.proxy_listen, &config.check_listen]
+        .into_iter()
+        .filter_map(|a| port(a))
+        .collect();
+    let nginx = Command::new("nginx").arg("-T").output();
+    let fits = match nginx {
+        Ok(out) if out.status.success() => {
+            crate::drain::backed(&String::from_utf8_lossy(&out.stdout), &ports)
+        }
+        _ => Err("no se pudo leer la configuración de nginx".into()),
+    };
+    if let Err(why) = fits {
+        println!("Reinicio sin esperar: {why}. Así nadie se queda sin servicio mientras tanto");
+        return Ok(());
+    }
+    let limit = Instant::now() + wait;
+    let mut last = String::new();
+    loop {
+        let Ok(left) = reply(&config, "drain", json!({ "on": true })).await else {
+            println!("Reinicio sin esperar: la versión que está corriendo no sabe hacerlo");
+            return Ok(());
+        };
+        let count = |name: &str| left[name].as_u64().unwrap_or_default();
+        let (open, sockets) = (count("connections"), count("sockets"));
+        if open + sockets == 0 {
+            println!("Nada abierto");
+            return Ok(());
+        }
+        let now = format!("Esperando: {open} en curso, {sockets} WebSocket");
+        if now != last {
+            println!("{now}");
+            last = now;
+        }
+        if Instant::now() >= limit {
+            println!("Pasó el tiempo: se corta lo que queda");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
 }
 
 async fn work(args: &[&str]) -> Result<(), String> {
@@ -286,10 +367,13 @@ async fn work(args: &[&str]) -> Result<(), String> {
             );
         }
         ["restart"] => {
+            empty(&options).await?;
             run("systemctl", &["restart", "waf"])?;
             println!("Reiniciado");
             return Ok(());
         }
+        // lo corre el instalador antes de reiniciar
+        ["drain"] => return empty(&options).await,
         ["project", "add", file] => return run("/opt/waf/project.sh", &[file]),
         ["project", "remove", id] => return run("/opt/waf/project.sh", &["--remove", id]),
         _ => {}

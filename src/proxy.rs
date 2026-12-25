@@ -353,6 +353,7 @@ impl Proxy {
             if let Some(downstream) = downstream {
                 let up = upgrade::on(&mut res);
                 tokio::spawn(async move {
+                    let _open = crate::drain::Count::socket();
                     if let (Ok(down), Ok(up)) = (downstream.await, up.await) {
                         let _ = tokio::io::copy_bidirectional(
                             &mut TokioIo::new(down),

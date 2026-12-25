@@ -3,7 +3,7 @@ import {
   useContext,
   useCallback,
   useEffect,
-  useId,
+  useId, useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -883,6 +883,64 @@ export function Countries({ value, onChange }: { value: string[]; onChange: (lis
         onChange={(cc) => onChange([...value, cc])}
         options={COUNTRIES.filter(([cc]) => !value.includes(cc))}
       />
+    </div>
+  )
+}
+
+export type MenuItem = { label: string; tone?: 'bad' | 'accent'; onPick: () => void } | 'line'
+/** El menú del clic derecho: sale en el puntero, siempre dentro de la ventana. */
+export function PointMenu({ at, label, items, onClose }: { at: { x: number; y: number }; label: string; items: MenuItem[]; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  useLayoutEffect(() => {
+    const el = box.current!
+    el.showPopover()
+    const { width, height } = el.getBoundingClientRect()
+    el.style.left = `${Math.max(12, Math.min(at.x, innerWidth - width - 12))}px`
+    el.style.top = `${Math.max(12, Math.min(at.y, innerHeight - height - 12))}px`
+    el.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
+    const moved = () => close.current()
+    addEventListener('scroll', moved, true)
+    addEventListener('resize', moved)
+    return () => {
+      removeEventListener('scroll', moved, true)
+      removeEventListener('resize', moved)
+    }
+  }, [at])
+  const onKeyDown = (e: KeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const all = [...box.current!.querySelectorAll<HTMLElement>('[role=menuitem]')]
+    all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length]?.focus()
+  }
+  return (
+    <div
+      ref={box}
+      popover="auto"
+      role="menu"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+      onContextMenu={(e) => e.preventDefault()}
+      onToggle={(e) => e.newState === 'closed' && onClose()}
+      className="fixed bottom-auto right-auto m-0 min-w-[210px] rounded-[14px] bg-panel p-1.5 text-ink shadow-[0_0_0_.5px_var(--edge),0_24px_60px_var(--shade)] open:animate-menu"
+    >
+      {items.map((i, n) =>
+        i === 'line' ? (
+          <hr key={n} className="mx-2.5 my-1.5 border-fill/[.09]" />
+        ) : (
+          <button
+            key={n}
+            type="button"
+            role="menuitem"
+            onClick={() => (onClose(), i.onPick())}
+            className={`flex h-8 w-full items-center whitespace-nowrap rounded-[9px] px-2.5 text-left text-[13.5px] outline-none hover:bg-fill/[.08] focus-visible:bg-fill/[.08] ${i.tone === 'bad' ? 'text-bad' : i.tone === 'accent' ? 'text-accent' : ''}`}
+          >
+            {i.label}
+          </button>
+        ),
+      )}
     </div>
   )
 }

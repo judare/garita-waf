@@ -269,6 +269,18 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["ip"],
         ),
         set(
+            "set_case",
+            "Closes a detected attack as resolved, reopens it, or leaves a note on it. It does not change what gets blocked.",
+            false,
+            json!({
+                "id": number("The `id` list_attacks gives it"),
+                "closed": flag("true = resolved, false = open again"),
+                "note": text("What was found or done. Empty removes it"),
+                "same_ip": flag("Close or reopen every attack of its IP in this project too"),
+            }),
+            &["id"],
+        ),
+        set(
             "trust_ip",
             "Trusts an IP or range: it is never inspected nor blocked.",
             true,
@@ -385,7 +397,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Changes the settings of a route or folder. What is not sent stays the same.",
             true,
             json!({
-                "route": text("POST /v1/auth/login, or /v1/auth/* for everything under it"),
+                "route": text("POST /v1/auth/login, or /v1/auth/* for everything under it. {name} is exactly one segment: /pay/{token}; {name:24+}, one of 24 or more letters, digits, - or _: GET /{token:24+}"),
                 "reset": flag("Back to normal: removes all its settings"),
                 "limit": number("Requests per minute per IP. 0 = no own limit"),
                 "max_mb": number("Largest request body, in MB. 0 = like the project"),
@@ -669,6 +681,10 @@ impl Call<'_> {
             "trust_ip" => {
                 let body = json!({ "ip": args.get("ip"), "note": args.text("note"), "all": args.yes("everywhere") });
                 self.ask("trust", body).await
+            }
+            "set_case" => {
+                let body = json!({ "id": args.get("id"), "closed": args.get("closed"), "note": args.get("note"), "same": args.yes("same_ip") });
+                self.ask("set-case", body).await
             }
             "unblock_ip" => self.ask("unblock", json!({ "ip": args.get("ip") })).await,
             "untrust_ip" => self.ask("distrust", json!({ "ip": args.get("ip") })).await,

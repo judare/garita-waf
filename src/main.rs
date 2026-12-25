@@ -1,14 +1,13 @@
 use hyper::{Request, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     convert::Infallible, io::BufRead, net::IpAddr, process::ExitCode, sync::Arc, time::Duration,
 };
-use tokio::{net::TcpListener, sync::watch};
-use waf::{alerts, cli, config, engine::Engine, link, proxy, rules, scripts, stats, store};
+use tokio::{net::TcpListener, time::timeout};
+use waf::{alerts, cli, config, drain, engine::Engine, link, proxy, rules, scripts, stats, store};
 
-/// Conexiones abiertas: al apagar se espera a que terminen (un deploy no corta una respuesta a medias).
-static OPEN: AtomicUsize = AtomicUsize::new(0);
+/// Al apagar, lo que se espera a que terminen las respuestas en curso.
 const DRAIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
@@ -29,7 +28,8 @@ async fn main() -> ExitCode {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        ["update"] => update(),
+        ["update"] => update(None),
+        ["update", "--wait", wait] => update(Some(wait)),
         ["connect", path] => match config::Config::load(path) {
             Ok(config) => link::connect(&config).await,
             Err(e) => Err(e),
@@ -62,8 +62,15 @@ fn finish(result: Result<(), String>) -> ExitCode {
 }
 
 /// Lo hace el instalador de la versión nueva, que sabe volver atrás si no arranca.
-fn update() -> Result<(), String> {
-    let done = std::process::Command::new("bash")
+fn update(wait: Option<&str>) -> Result<(), String> {
+    if let Some(wait) = wait {
+        cli::patience(wait)?;
+    }
+    let mut bash = std::process::Command::new("bash");
+    if let Some(wait) = wait {
+        bash.env(cli::WAIT, wait);
+    }
+    let done = bash
         .args(["-c", include_str!("update.sh")])
         .env("GARITA_NOW", env!("CARGO_PKG_VERSION"))
         .status()
@@ -85,13 +92,12 @@ async fn serve(path: &str) -> Result<(), String> {
     ];
     let engine = Arc::new(Engine::new(config, store, stats));
     let proxy = Arc::new(proxy::Proxy::new(engine.clone()));
-    let (stopping, stopped) = watch::channel(false);
     let mut listeners = tokio::task::JoinSet::new();
     for (address, door) in doors {
         let listener = TcpListener::bind(&address)
             .await
             .map_err(|e| format!("{address}: {e}"))?;
-        listeners.spawn(accept(listener, door, proxy.clone(), stopped.clone()));
+        listeners.spawn(accept(address, listener, door, proxy.clone()));
     }
     // también sin cloud: por ahí pregunta `garita status` y lo demás de `cli.rs`
     match link::panel(engine.clone()) {
@@ -121,12 +127,16 @@ async fn serve(path: &str) -> Result<(), String> {
         ticks += 1;
         if stop {
             // sin quien escuche, nginx manda lo nuevo directo a cada app mientras esto termina
-            listeners.shutdown().await;
-            let _ = stopping.send(true);
+            drain::close();
             let limit = tokio::time::Instant::now() + DRAIN;
-            while OPEN.load(Ordering::Relaxed) > 0 && tokio::time::Instant::now() < limit {
+            loop {
+                // también la primera vez: lo que estaba en la fila apenas se está recibiendo
                 tokio::time::sleep(Duration::from_millis(100)).await;
+                if drain::left().0 == 0 || tokio::time::Instant::now() >= limit {
+                    break;
+                }
             }
+            listeners.shutdown().await;
         }
         let audits = engine.store().take_audits();
         let audits = engine.activity.needed(audits);
@@ -174,29 +184,58 @@ async fn serve(path: &str) -> Result<(), String> {
     }
 }
 
-async fn accept(
-    listener: TcpListener,
-    door: Door,
-    proxy: Arc<proxy::Proxy>,
-    stopping: watch::Receiver<bool>,
-) {
+/// Recibe mientras no se pida lo contrario (`drain.rs`).
+async fn accept(address: String, first: TcpListener, door: Door, proxy: Arc<proxy::Proxy>) {
+    let mut closed = drain::watch();
+    let mut listener = Some(first);
     loop {
-        let (stream, peer) = match listener.accept().await {
-            Ok(ok) => ok,
-            Err(e) => {
-                // sin descriptores libres: esperar en vez de girar en vacío
-                eprintln!("{{\"level\":\"error\",\"msg\":\"accept: {e}\"}}");
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                continue;
-            }
+        let open = match listener.take() {
+            Some(open) => open,
+            None => match TcpListener::bind(&address).await {
+                Ok(open) => open,
+                Err(e) => {
+                    eprintln!("{{\"level\":\"error\",\"msg\":\"{address}: {e}\"}}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+            },
         };
-        let _ = stream.set_nodelay(true);
-        let peer: IpAddr = peer.ip();
-        let (proxy, mut stopping) = (proxy.clone(), stopping.clone());
-        OPEN.fetch_add(1, Ordering::Relaxed);
-        tokio::spawn(async move {
-            let _open = Open;
-            let service = service_fn(move |req: Request<Incoming>| {
+        loop {
+            let next = tokio::select! {
+                _ = closed.wait_for(|closed| *closed) => break,
+                next = open.accept() => next,
+            };
+            match next {
+                Ok((stream, peer)) => serve_one(stream, peer.ip(), door, proxy.clone()),
+                Err(e) => {
+                    // sin descriptores libres: esperar en vez de girar en vacío
+                    eprintln!("{{\"level\":\"error\",\"msg\":\"accept: {e}\"}}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+        // las que ya estaban en la fila: cerrar con ellas adentro les corta la conexión
+        while let Ok(Ok((stream, peer))) = timeout(Duration::from_millis(1), open.accept()).await {
+            serve_one(stream, peer.ip(), door, proxy.clone());
+        }
+        drop(open);
+        if closed.wait_for(|closed| !*closed).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn serve_one(stream: tokio::net::TcpStream, peer: IpAddr, door: Door, proxy: Arc<proxy::Proxy>) {
+    let _ = stream.set_nodelay(true);
+    let open = drain::Count::connection();
+    let mut closed = drain::watch();
+    tokio::spawn(async move {
+        let _open = open;
+        let begun = Arc::new(AtomicBool::new(false));
+        let service = service_fn({
+            let begun = begun.clone();
+            move |req: Request<Incoming>| {
+                begun.store(true, Ordering::Relaxed);
                 let proxy = proxy.clone();
                 async move {
                     Ok::<_, Infallible>(match door {
@@ -204,32 +243,34 @@ async fn accept(
                         Door::Check => proxy.consult(&req, peer),
                     })
                 }
-            });
-            let connection = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(75))
-                .preserve_header_case(true)
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades();
-            let mut connection = std::pin::pin!(connection);
-            tokio::select! {
-                _ = connection.as_mut() => {}
-                () = async { stopping.wait_for(|stop| *stop).await.ok(); } => {
-                    // termina la solicitud en curso y cierra; una conexión quieta se cierra ya
-                    connection.as_mut().graceful_shutdown();
-                    let _ = connection.await;
-                }
             }
         });
-    }
-}
-
-/// Resta la conexión aunque su tarea falle.
-struct Open;
-impl Drop for Open {
-    fn drop(&mut self) {
-        OPEN.fetch_sub(1, Ordering::Relaxed);
-    }
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(Duration::from_secs(75))
+            .preserve_header_case(true)
+            .serve_connection(TokioIo::new(stream), service)
+            .with_upgrades();
+        let mut connection = std::pin::pin!(connection);
+        // la recién abierta alcanza a decir qué quiere antes de que se le cierre
+        let end = async {
+            closed.wait_for(|closed| *closed).await.ok();
+            for _ in 0..100 {
+                if begun.load(Ordering::Relaxed) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            _ = connection.as_mut() => {}
+            () = end => {
+                // termina la solicitud en curso y cierra; una conexión quieta se cierra ya
+                connection.as_mut().graceful_shutdown();
+                let _ = connection.await;
+            }
+        }
+    });
 }
 
 /// Pasa un `access.log` de nginx (formato combined) por las reglas y dice qué habría detectado: para ver los falsos

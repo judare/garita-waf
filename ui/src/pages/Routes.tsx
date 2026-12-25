@@ -46,7 +46,7 @@ const unused = (route: string): Route => ({ route, count: 0, errors: 0, ms: null
 
 /** Carpetas a la izquierda, sus rutas a la derecha y los ajustes en un panel aparte: cada cosa en su sitio. */
 export function Routes({ project }: { project: Project }) {
-  const { value, error, reload } = useLoad<{ routes: Route[]; /** El agente sabe abrir una ruta dentro de lo cerrado */ open?: boolean }>('routes', { app: project.id })
+  const { value, error, reload } = useLoad<{ routes: Route[]; /** El agente sabe abrir una ruta dentro de lo cerrado */ open?: boolean; /** Y rutas con `{token}` */ slots?: boolean }>('routes', { app: project.id })
   const trust = useLoad<Trusted>('trusted', { app: project.id })
   const people = trust.value?.groups ?? []
   const [view, setView] = useState<'all' | 'special'>('all')
@@ -154,7 +154,7 @@ export function Routes({ project }: { project: Project }) {
         </div>
       )}
 
-      {choosing && <AccessSheet project={project} routes={all} people={people} you={trust.value?.you} onPeople={() => void trust.reload()} onDone={reload} onClose={() => setChoosing(false)} />}
+      {choosing && <AccessSheet slots={!!value?.slots} project={project} routes={all} people={people} you={trust.value?.you} onPeople={() => void trust.reload()} onDone={reload} onClose={() => setChoosing(false)} />}
       {adding && <Add onAdd={add} onClose={() => setAdding(false)} />}
       {editing && (
         <Editor

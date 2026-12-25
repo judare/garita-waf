@@ -83,7 +83,10 @@ export type Attack = Origin & {
   where: string
   sample: string
   action: 'blocked' | 'denied' | 'monitored'
+  case?: Case
 }
+/** Lo que el equipo dice de un ataque: no cambia lo que se bloquea. */
+export type Case = { closed: boolean; note: string; by: string; at: number }
 export type Block = Origin & {
   ip: string
   rule: string

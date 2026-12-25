@@ -6,6 +6,7 @@ const EN: Record<string, string> = {
   'Datos inválidos': 'Invalid data',
   'Inicia sesión': 'Sign in',
   // equipo
+  'Ese ataque ya no está': 'That attack is no longer there',
   'No tienes acceso a ese proyecto': 'You do not have access to that project',
   'Eso solo lo puede el dueño del servidor': 'Only the server owner can do that',
   'Vale en todos los proyectos: solo lo cambia el dueño del servidor': 'It applies to every project: only the server owner can change it',
@@ -41,7 +42,7 @@ const EN: Record<string, string> = {
   'Demasiados avisos en una hora': 'Too many alerts in one hour',
   'Pon la regla Países en Bloquear: tiene una lista guardada': 'Set the Countries rule to Block: it has a saved list',
   'Es el único país que entra': 'It is the only country allowed in',
-  'Escríbela así: POST /v1/auth/login, o /v1/auth/* para todo lo que cuelga': 'Write it like this: POST /v1/auth/login, or /v1/auth/* for everything under it',
+  'Escríbela así: POST /v1/auth/login, /v1/auth/* para todo lo que cuelga, o /pago/{token} para un solo tramo': 'Write it like this: POST /v1/auth/login, /v1/auth/* for everything under it, or /pay/{token} for a single segment',
   'Ya hay 500 rutas con ajustes': 'There are already 500 routes with settings',
   'Ponle un nombre': 'Give it a name',
   'Son demasiadas: usa rangos': 'Too many: use ranges',

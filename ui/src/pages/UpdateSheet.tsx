@@ -58,7 +58,7 @@ export function UpdateSheet({ agent, home, reload, onClose }: { agent: Agent; ho
         </div>
         <ul className="list-disc space-y-1.5 pl-4 marker:text-ink-4">
           <li>{tr('Tus ajustes, reglas, bloqueos e historial se quedan como están.', 'Your settings, rules, blocks and history stay as they are.')}</li>
-          <li>{tr('El WAF se reinicia. Espera hasta 30 segundos a las respuestas en curso, pero corta los WebSocket abiertos, como una llamada: hazlo a una hora tranquila.', 'The WAF restarts. It waits up to 30 seconds for ongoing responses, but cuts open WebSockets, such as a call: do it at a quiet time.')}</li>
+          <li>{tr('Desde la 1.5.0 no corta a nadie: deja de recibir, nginx manda lo nuevo directo a tu app y se reinicia cuando no queda nada abierto, o a los 2 minutos. Mientras tanto nada se revisa. Si vienes de una anterior, esta vez sí corta los WebSocket abiertos.', 'From 1.5.0 on it cuts nobody off: it stops accepting, nginx sends what is new straight to your app, and it restarts once nothing is open, or after 2 minutes. Meanwhile nothing is inspected. If you come from an earlier one, this time it does cut open WebSockets.')}</li>
           <li>{tr('Si la nueva no arranca, vuelve sola la anterior.', 'If the new one does not start, the previous one comes back on its own.')}</li>
         </ul>
         <p role="status" className="flex items-center gap-2.5 text-[14px] font-medium text-ink">

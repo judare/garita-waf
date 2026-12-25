@@ -59,7 +59,7 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 20] = [
+const EDITS: [&str; 21] = [
     "block",
     "block-account",
     "distrust",
@@ -69,6 +69,7 @@ const EDITS: [&str; 20] = [
     "set-alerts",
     "set-amount",
     "set-app",
+    "set-case",
     "set-country",
     "set-custom",
     "set-group",
@@ -289,6 +290,20 @@ struct SetTraps {
     traps: Vec<String>,
 }
 #[derive(Deserialize)]
+struct SetCase {
+    app: String,
+    /// El del ataque
+    id: u64,
+    closed: Option<bool>,
+    note: Option<String>,
+    /// Cerrar o abrir también los demás de su IP
+    #[serde(default)]
+    same: bool,
+    /// Lo pone `noted`
+    #[serde(default)]
+    by: String,
+}
+#[derive(Deserialize)]
 struct SetAmount {
     app: String,
     id: String,
@@ -309,7 +324,12 @@ fn route_named(text: &str) -> Option<String> {
     let (method, path) = (method.to_ascii_uppercase(), path.trim());
     let known =
         ["*", "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(&method.as_str());
-    let fits = path.starts_with('/') && path.len() <= 300 && !path.contains(['?', '#', ' ']);
+    let fits = path.starts_with('/')
+        && path.len() <= 300
+        && !path.contains(['?', '#', ' '])
+        && path
+            .split('/')
+            .all(|p| !p.contains(['{', '}']) || crate::engine::slot(p).is_some());
     (known && fits).then(|| route_of(&method, path))
 }
 
@@ -358,11 +378,26 @@ impl Admin {
 
     /// Lo que pide, y si con eso cambió algo, queda en la auditoría.
     async fn noted(&self, action: &str, body: &[u8], client: IpAddr, author: Author) -> Reply {
+        // solo desde el servidor: mientras tanto nada se revisa
+        if action == "drain" && author.via == "cli" {
+            crate::drain::hold(read::<Value>(body)?["on"] == true);
+            let (connections, sockets) = crate::drain::left();
+            return Ok(json!({ "connections": connections, "sockets": sockets }));
+        }
         if !EDITS.contains(&action) {
             return self.api(action, body, client).await;
         }
         let _one = self.changing.lock().await;
         let mut input: Value = read(body)?;
+        let signed;
+        let body = if action == "set-case" && input.is_object() {
+            // quién es no lo dice lo que llega
+            input["by"] = json!(author.by);
+            signed = input.to_string();
+            signed.as_bytes()
+        } else {
+            body
+        };
         let before = self.picture(action, &input);
         let said = self.api(action, body, client).await?;
         // uno nuevo: ya tiene id
@@ -479,6 +514,26 @@ impl Admin {
             "set-amount" => {
                 let normal = rules::amount_of(id).map(|a| a.normal);
                 json!({ "amount": own.amounts.get(id).copied().or(normal) })
+            }
+            "set-case" => {
+                let id = input["id"].as_u64().unwrap_or_default();
+                let mut events = store.events.iter();
+                let event = events.find(|e| e.id == id && e.app == app);
+                target = event.map_or(String::new(), |e| {
+                    format!("{} {} {}", e.ip, e.method, e.path).trim().into()
+                });
+                let case = store.state.cases.get(&id).filter(|_| event.is_some());
+                let case = case.cloned().unwrap_or_default();
+                let mut fields = json!({ "closed": case.closed, "note": case.note });
+                if input["same"] == true
+                    && let Some(event) = event
+                {
+                    let ids = same_ip(&store, event);
+                    let cases = &store.state.cases;
+                    let closed = |id: &&u64| cases.get(*id).is_some_and(|c| c.closed);
+                    fields["cases"] = json!(ids.iter().filter(closed).count());
+                }
+                fields
             }
             "set-traps" => json!({ "traps": own.traps }),
             "set-route" => {
@@ -687,6 +742,7 @@ impl Admin {
                 store.touch();
                 Ok(json!({}))
             }
+            "set-case" => self.set_case(read(body)?),
             "set-traps" => self.set_traps(read(body)?),
             "routes" => Ok(self.routes(&read::<One>(body)?.app)),
             "set-route" => self.set_route(read(body)?),
@@ -1134,8 +1190,18 @@ impl Admin {
             }
         }
         let [kind, action, cc, isp, net] = counts.map(|m| top(m, CHOICES));
+        let mut events = self.with_origin(json!(found));
+        let store = self.engine.store();
+        for (e, found) in events.as_array_mut().into_iter().flatten().zip(&found) {
+            if let Some(case) = store.state.cases.get(&found.id) {
+                e["case"] = json!(case);
+            }
+        }
+        drop(store);
         json!({
-            "events": self.with_origin(json!(found)),
+            "events": events,
+            // esta versión guarda notas y casos
+            "cases": true,
             "more": more,
             "counts": { "kind": kind, "action": action, "cc": cc, "isp": isp, "net": net },
         })
@@ -1238,8 +1304,8 @@ impl Admin {
             .collect();
         list.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
         let never = special.into_iter().map(|(route, settings)| json!({ "route": route, "count": 0, "errors": 0, "ms": null, "last": null, "settings": settings }));
-        // `open`: esta versión sabe de `Access::Open`
-        json!({ "open": true, "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
+        // lo que sabe esta versión: `Access::Open`, y rutas con `{token:24+}`
+        json!({ "open": true, "slots": true, "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
     }
 
     /// Las rutas que la app sí respondió bien en 30 días. De un sitio estático no se sabe: el WAF no ve la respuesta.
@@ -1251,6 +1317,49 @@ impl Admin {
         let routes = detail.routes.into_iter();
         let good = routes.filter(|(_, r)| r.n > r.bad + r.errors);
         good.map(|(route, _)| route).collect()
+    }
+
+    /// Cierra un ataque, lo abre otra vez o le deja una nota. Lo que no llega queda igual.
+    fn set_case(&self, input: SetCase) -> Reply {
+        self.known(&input.app)?;
+        let mut store = self.engine.store();
+        let event = store.events.iter().find(|e| e.id == input.id);
+        let event = event
+            .filter(|e| e.app == input.app)
+            .ok_or((StatusCode::NOT_FOUND, "Ese ataque ya no está"))?;
+        let ids = if input.same {
+            same_ip(&store, event)
+        } else {
+            vec![input.id]
+        };
+        let mut changed = 0;
+        for id in ids {
+            let old = store.state.cases.get(&id).cloned().unwrap_or_default();
+            let mut case = old.clone();
+            case.closed = input.closed.unwrap_or(case.closed);
+            // la nota es de uno solo
+            if let Some(text) = input.note.as_deref().filter(|_| id == input.id) {
+                case.note = text
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control() || *c == '\n')
+                    .take(1000)
+                    .collect();
+            }
+            if case == old {
+                continue;
+            }
+            changed += 1;
+            if !case.closed && case.note.is_empty() {
+                store.state.cases.remove(&id);
+            } else {
+                case.by.clone_from(&input.by);
+                case.at = now();
+                store.state.cases.insert(id, case);
+            }
+        }
+        store.touch();
+        Ok(json!({ "changed": changed }))
     }
 
     /// Las rutas trampa. Bloquean a la primera y en todos los proyectos: una que la app use no se puede poner.
@@ -1302,7 +1411,7 @@ impl Admin {
         self.known(&input.app)?;
         let bad = (
             StatusCode::BAD_REQUEST,
-            "Escríbela así: POST /v1/auth/login, o /v1/auth/* para todo lo que cuelga",
+            "Escríbela así: POST /v1/auth/login, /v1/auth/* para todo lo que cuelga, o /pago/{token} para un solo tramo",
         );
         let route = route_named(&input.route).ok_or(bad)?;
         let mut store = self.engine.store();
@@ -1934,6 +2043,16 @@ fn wide_enough(net: &ipnet::IpNet) -> bool {
         } else {
             24
         }
+}
+
+/// Los ataques de la misma IP en el mismo proyecto, con él. En un proyecto privado no se sabe de quién son: solo él.
+fn same_ip(store: &crate::store::Store, event: &Event) -> Vec<u64> {
+    if event.ip.is_empty() {
+        return vec![event.id];
+    }
+    let events = store.events.iter();
+    let same = events.filter(|e| e.ip == event.ip && e.app == event.app);
+    same.map(|e| e.id).collect()
 }
 
 fn note(text: &str) -> String {

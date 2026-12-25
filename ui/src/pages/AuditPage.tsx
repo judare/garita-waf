@@ -12,6 +12,7 @@ const GROUPS: [string, string, string[]][] = [
   ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-custom', 'remove-custom', 'set-traps', 'set-country', 'set-network']],
   ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
+  ['cases', tr('Casos', 'Cases'), ['set-case']],
   ['routes', tr('Rutas', 'Routes'), ['set-route']],
   ['settings', tr('Ajustes', 'Settings'), ['set-app', 'set-alerts']],
 ]
@@ -43,6 +44,8 @@ const FIELDS: Record<string, string> = {
   groups: tr('Grupos', 'Groups'),
   skip: tr('No revisa', 'Skips'),
   single: tr('Una a la vez', 'One at a time'),
+  closed: tr('Resuelto', 'Resolved'),
+  cases: tr('Resueltos de esa IP', 'Resolved from that IP'),
 }
 /** En los avisos quieren decir otra cosa. */
 const ALERTS: Record<string, string> = { on: tr('Prendidos', 'On'), all: tr('También escaneos', 'Scans too'), off: tr('Proyectos sin avisos', 'Projects without alerts') }
@@ -89,6 +92,8 @@ function done(e: Audited): string {
     case 'set-rule':
     case 'set-amount':
       return tr('Cambió la regla', 'Changed the rule')
+    case 'set-case':
+      return now('closed') === true || Number(now('cases')) > 0 ? tr('Cerró el caso', 'Closed the case') : now('closed') === false || now('cases') === 0 ? tr('Abrió otra vez el caso', 'Reopened the case') : tr('Dejó una nota en', 'Left a note on')
     case 'set-traps':
       return tr('Cambió las rutas trampa', 'Changed the trap paths')
     case 'set-country':

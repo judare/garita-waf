@@ -44,6 +44,7 @@ chmod 644 "$new"/apps/*.toml 2>/dev/null || true
 rm -rf /etc/waf/apps.prev && mv /etc/waf/apps /etc/waf/apps.prev && cp -r "$new/apps" /etc/waf/apps
 chown -R root:root /etc/waf/apps && chmod 755 /etc/waf/apps
 allow "$new/remotes.conf"
+/opt/waf/waf drain || true
 systemctl restart waf || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; if curl -fsS -m 2 http://127.0.0.1:4501/_waf_health >/dev/null 2>&1; then
   echo "Proyectos al día"
