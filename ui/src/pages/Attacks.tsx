@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ANYTHING, api, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentProps, choices, Download, Filters, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Prop, Sheet, Status, TextButton, toast, useLoad, useSolo, RiskChip, whoName, WhoProps } from '../kit'
+import { act, AgentProps, choices, Download, Filters, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Prop, Sheet, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, whoName, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
@@ -66,7 +66,7 @@ export function Attacks(p: {
   const [older, setOlder] = useState<Page | null>(null)
   const [open, setOpen] = useState<Item | null>(null)
   const view = search.action === NOW ? 'blocked' : 'all'
-  const query = { ...search, app, action: view === 'blocked' ? null : search.action || null, hours: Number(search.hours) || null }
+  const query = { ...search, app, action: view === 'blocked' ? null : search.action || null, hours: Number(search.hours) || null, stopped: !search.logged }
   // con más páginas o un detalle abierto no se refresca: la lista se movería bajo el dedo
   const { value, stale, error } = useLoad<Page>('events', query, !older && open === null)
   const { value: held, reload } = useLoad<{ blocks: Block[] }>('blocks', { app }, open === null)
@@ -84,7 +84,9 @@ export function Attacks(p: {
     return () => clearTimeout(id)
   }, [q, search, setSearch])
 
-  const filtered = Object.values(search).some(Boolean)
+  const filtered = Object.entries(search).some(([key, value]) => key !== 'logged' && value)
+  // un agente anterior a la 1.1.0 los manda igual
+  const kept = (list: Attack[]) => (search.logged || search.action ? list : list.filter((e) => e.action !== 'monitored'))
   // un bloqueo automático cierra todos los proyectos, pero se lista donde pasó. Al buscar una IP exacta sale
   // aunque venga de otro: es como se averigua por qué alguien no puede entrar, y se le abre
   const blocks = (held?.blocks ?? []).filter((b) => b.app === app || b.ip === search.q.trim())
@@ -97,7 +99,7 @@ export function Attacks(p: {
     const alone = blocks.filter((b) => b.at >= since && fits(b, search) && !list.some((e) => caused(e, b)))
     // lo guardado antes trae la misma cuenta una vez por cada IP: se muestra la primera de cada hora
     const seen = new Set<string>()
-    const once = list.filter((e) => {
+    const once = kept(list).filter((e) => {
       if (e.kind !== 'identity' || !e.who?.userId || e.action === 'blocked') return true
       const key = [e.rule, e.action, e.who.userId, Math.floor(e.at / HOUR)].join('\n')
       return !seen.has(key) && seen.add(key)
@@ -150,6 +152,7 @@ export function Attacks(p: {
     return [...sum].map(([name, count]) => ({ name, count })).sort((x, y) => y.count - x.count)
   }
   const results = [{ name: NOW, count: blocks.filter((b) => fits(b, { ...search, action: '' })).length }, ...counted('action')]
+  const logged = results.find((r) => r.name === 'monitored')?.count ?? 0
   const [countries, isps, nets] = [counted('cc'), counted('isp'), counted('net')]
 
   return (
@@ -169,7 +172,7 @@ export function Attacks(p: {
         q={q}
         onQ={setQ}
         onPick={(key, value) => setSearch({ ...search, q, [key]: value })}
-        onClear={() => (setQ(''), setSearch(ANYTHING))}
+        onClear={() => (setQ(''), setSearch({ ...ANYTHING, logged: search.logged }))}
         menus={[
           { key: 'kind', label: tr('Tipo', 'Type'), value: search.kind, icon: (kind: string) => <KindIcon kind={kind} />, options: choices(tr('Todos los tipos', 'All types'), counted('kind'), search.kind, kindName) },
           // solo cuando se llega desde Reglas
@@ -188,6 +191,12 @@ export function Attacks(p: {
           { key: 'hours', label: tr('Cuándo', 'When'), value: search.hours, options: TIMES },
         ]}
       >
+        {!search.action && (
+          <Switch className="flex h-9 items-center gap-2 whitespace-nowrap px-2.5 text-[13px] text-ink-2" on={!!search.logged} onChange={(on) => setSearch({ ...search, q, logged: on ? '1' : '' })}>
+            {tr('Solo registrados', 'Logged only')}
+            {logged > 0 && <span className="text-ink-4"> {number(logged)}</span>}
+          </Switch>
+        )}
         <Download disabled={!items.length} onClick={save} />
       </Filters>
       </div>
@@ -220,14 +229,14 @@ export function Attacks(p: {
         )}
       </div>
       {!items.length && (
-        <Status loading={view === 'all' ? !value : !held} error={error} empty={filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
+        <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
       )}
       {open && (
         <Detail
           i={open}
           app={app}
           nameOf={nameOf}
-          onSameIp={(ip) => setSearch({ ...ANYTHING, q: ip })}
+          onSameIp={(ip) => setSearch({ ...ANYTHING, logged: '1', q: ip })}
           onChange={() => void reload()}
           onClose={() => setOpen(null)}
         />

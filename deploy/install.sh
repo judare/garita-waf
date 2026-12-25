@@ -53,6 +53,8 @@ setup() {
   install -m 755 "$new/waf" /opt/waf/waf.new && mv /opt/waf/waf.new /opt/waf/waf
   install -m 644 "$new"/waf*.service "$new"/waf*.timer /etc/systemd/system/
   install -m 755 "$new/project.sh" /opt/waf/project.sh
+  # `sudo garita update`. Si ya hay otro programa con ese nombre, se respeta
+  if [ ! -e /usr/local/bin/garita ] || [ "$(readlink /usr/local/bin/garita)" = /opt/waf/waf ]; then install -d /usr/local/bin; ln -sfn /opt/waf/waf /usr/local/bin/garita; fi
   systemctl daemon-reload
   systemctl enable --quiet --now waf-geo.timer waf-lists.timer
   if [ ! -f /opt/waf/lists/tor.txt ] || [ ! -f /opt/waf/lists/vpn-icloud.txt ]; then systemctl start waf-lists || echo "Falta alguna lista de Tor o VPN: esa regla no hace nada (journalctl -u waf-lists)" >&2; fi

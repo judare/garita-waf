@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import type { Count, Mode, Origin, Project } from '../api'
+import type { AccountRow, Count, Find, Mode, Origin, Project } from '../api'
 import { ago, country, kindName, number, percent } from '../format'
 import { act, Field, Figure, Flag, Heading, Ip, Ranking, Segmented, Sheet, Status, TextButton, useLoad } from '../kit'
 import { tr } from '../lang'
+import { AccountSheet, type AccountId } from './AccountSheet'
 
 type Data = {
   requests: number
@@ -10,6 +11,8 @@ type Data = {
   total: number
   stopped: number
   ips: number
+  /** Los que la app dijo quiénes son, en 30 días. Un agente viejo no lo manda */
+  users?: number
   cities: Count[]
   isps: Count[]
   attacks: Count[]
@@ -32,13 +35,13 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
   project: Project
   cc: string
   onChange: () => void
-  onStream: () => void
+  onStream: (find?: Find) => void
   onAttacks: () => void
   onClose: () => void
 }) {
   const { value: v, error, reload } = useLoad<Data>('country', { app: project.id, cc }, false)
   const name = country(cc)
-  const [tab, setTab] = useState<'about' | 'ips'>('about')
+  const [tab, setTab] = useState<'about' | 'ips' | 'users'>('about')
   const set = async (out: boolean) => {
     if (!(await act('set-country', { app: project.id, cc, out }, out ? tr(`${name} ya no entra`, `${name} is now blocked`) : tr(`${name} puede entrar`, `${name} is allowed`)))) return
     await reload()
@@ -80,10 +83,11 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
               {[tr('En 24 h', 'In 24 h'), v.requests > 0 && tr(`${percent(v.requests, v.total)} de todo lo que llega`, `${percent(v.requests, v.total)} of all traffic`), v.last && tr(`último ataque ${ago(v.last)}`, `last attack ${ago(v.last)}`)].filter(Boolean).join(' · ')}
             </p>
           </div>
-          {v.requests > 0 && (
-            <Segmented small label={tr('Qué ver', 'What to see')} options={[['about', tr('Resumen', 'Overview')], ['ips', tr('Listar IP', 'List IPs')]]} value={tab} onChange={setTab} />
+          {(v.requests > 0 || !!v.users) && (
+            <Segmented small label={tr('Qué ver', 'What to see')} options={[['about', tr('Resumen', 'Overview')], ['ips', tr('Listar IP', 'List IPs')], ...(v.users ? [['users', tr('Listar usuarios', 'List users')] as const] : [])]} value={tab} onChange={setTab} />
           )}
           {tab === 'ips' && <Ips app={project.id} cc={cc} onChange={onChange} />}
+          {tab === 'users' && <Users app={project.id} cc={cc} onStream={onStream} />}
           {tab === 'about' && v.requests > 0 && (
             <>
               <Ranking title={tr('Ciudades', 'Cities')} items={items(v.cities, (c) => c || tr('Sin ciudad', 'Unknown city'))} />
@@ -93,7 +97,7 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
           {tab === 'about' && v.attacks.length > 0 && <Ranking title={tr('Ataques en 30 días', 'Attacks in 30 days')} items={items(v.attacks, kindName)} onPick={onAttacks} />}
           {tab === 'about' && v.requests > 0 && (
             <div className="-ml-2.5">
-              <TextButton tone="accent" onClick={onStream}>
+              <TextButton tone="accent" onClick={() => onStream()}>
                 {tr('Ver sus solicitudes', 'See its requests')}
               </TextButton>
             </div>
@@ -210,6 +214,45 @@ function Ips({ app, cc, onChange }: { app: string; cc: string; onChange: () => v
           </div>
         </>
       )}
+    </section>
+  )
+}
+
+/** Quiénes, de los que la app identificó, han llegado desde el país. Al tocar uno, todo lo suyo. */
+function Users({ app, cc, onStream }: { app: string; cc: string; onStream: (find: Find) => void }) {
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState<AccountId | null>(null)
+  const { value: v, error, reload } = useLoad<{ total: number; accounts: AccountRow[] }>('accounts', { app, by: 'user', q, cc }, false)
+  return (
+    <section>
+      <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar nombre, ID o IP', 'Search name, ID or IP')} value={q} onChange={(e) => setQ(e.target.value)} />
+      {!v ? (
+        <Status loading error={error} empty={null} />
+      ) : (
+        <>
+          <ul>
+            {v.accounts.map((r) => (
+              <li key={r.id} className="border-b border-fill/[.07]">
+                <button type="button" onClick={() => setOpen({ by: 'user', id: r.id, name: r.who.userName })} className="flex min-h-12 w-full items-center gap-3 py-1.5 text-left text-[13.5px] transition-colors hover:bg-fill/[.03]">
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate font-medium">{r.who.userName ?? r.id}</span>
+                      {r.blocked && <span className="shrink-0 rounded-[5px] bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
+                    </span>
+                    <span className="block truncate text-[12.5px] leading-5 text-ink-3">{[r.who.customerName ?? r.who.customerId, `${number(r.ips)} IP`, ago(r.last)].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  <span className="text-[13px] text-ink-3">{number(r.requests)}</span>
+                </button>
+              </li>
+            ))}
+            {!v.accounts.length && <li className="py-3 text-[14px] text-ink-4">{tr('Nada coincide', 'No matches')}</li>}
+          </ul>
+          <p className="pt-2 text-[12.5px] text-ink-3">
+            {tr(`${number(v.accounts.length)} de ${number(v.total)} · 30 días · lo que hicieron desde ${country(cc)}`, `${number(v.accounts.length)} of ${number(v.total)} · 30 days · what they did from ${country(cc)}`)}
+          </p>
+        </>
+      )}
+      {open && <AccountSheet app={app} account={open} onStream={onStream} onChange={() => void reload()} onClose={() => setOpen(null)} />}
     </section>
   )
 }

@@ -471,7 +471,7 @@ impl Server {
             "mail": self.cloud.mailer.is_some(),
             "agents": list,
             "most": self.cloud.config.agents_per_user,
-            "latest": env!("CARGO_PKG_VERSION"),
+            "latest": self.cloud.latest(),
         }))
     }
 

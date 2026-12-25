@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ANYTHING, api, counted, expired, hasSession, logout, lookAt, type Find, type Home, type Search } from './api'
 import { prune, remember, remembered } from './cache'
 import { ago } from './format'
-import { Account, Busy, Logo, Solo, Status, Toaster } from './kit'
+import { Account, Busy, Logo, Solo, Status, Toaster, TextButton } from './kit'
 import { ProjectMenu } from './ProjectMenu'
 import { AccountPage } from './pages/AccountPage'
 import { AlertsSheet } from './pages/Alerts'
+import { pending, UpdateSheet } from './pages/UpdateSheet'
 import { Attacks } from './pages/Attacks'
 import { Login } from './pages/Login'
 import { LiveMap } from './pages/LiveMap'
@@ -63,6 +64,7 @@ function Panel({ onExit }: { onExit: () => void }) {
   const [home, setHome] = useState<Home | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [alerts, setAlerts] = useState(false)
+  const [updating, setUpdating] = useState(false)
   const nav = useRef<HTMLElement>(null)
   const agent = home?.agents.find((a) => a.id === at.agent)
   const projects = agent?.apps ?? []
@@ -112,7 +114,8 @@ function Panel({ onExit }: { onExit: () => void }) {
   const { id } = project
   const go = (app: string, tab: Tab) => open(agent.id, app, tab)
   const find = (s: Partial<Search>) => {
-    setSearch({ ...ANYTHING, ...s })
+    // se llega a ver algo en particular: si solo se registró, también
+    setSearch({ ...ANYTHING, logged: '1', ...s })
     go(id, 'ataques')
   }
   // de un proyecto privado no se guarda desde dónde llegan
@@ -130,6 +133,11 @@ function Panel({ onExit }: { onExit: () => void }) {
         <ProjectMenu projects={projects} current={project} onPick={(app) => (setWanted({}), setSearch(ANYTHING), go(app, at.tab))} />
         <span className="flex-1" />
         <Busy />
+        {pending(agent, home) && (
+          <TextButton tone="accent" onClick={() => setUpdating(true)}>
+            {tr('Actualizar', 'Update')}
+          </TextButton>
+        )}
         <Account email={home.email} onExit={exit} onAlerts={() => setAlerts(true)} />
       </header>
       {(!agent.online || error) && (
@@ -175,12 +183,13 @@ function Panel({ onExit }: { onExit: () => void }) {
           </div>
         )}
         {at.tab === 'trafico' && <TrafficPage project={project} onFind={(f) => (setWanted(f), go(id, 'stream'))} />}
-        {at.tab === 'stream' && <Stream app={id} find={find} wanted={wanted} onWanted={setWanted} />}
+        {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={wanted} onWanted={setWanted} />}
         {at.tab === 'rutas' && <Routes project={project} />}
         {at.tab === 'ataques' && <Attacks app={id} search={search} setSearch={setSearch} nameOf={nameOf} />}
         {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} />}
         {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} />}
       </main>
+      {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}
       {alerts && <AlertsSheet home={home} projects={projects} onClose={() => setAlerts(false)} />}
     </div>
     </Solo>

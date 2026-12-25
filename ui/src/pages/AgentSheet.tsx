@@ -5,6 +5,7 @@ import { act, Field, Part, Prop, Sheet, Switch, TextButton, toast } from '../kit
 import { tr } from '../lang'
 import { INSTALLER, Snippet } from './AddProject'
 import { AlertsSheet } from './Alerts'
+import { pending, UpdateSheet } from './UpdateSheet'
 
 /** Conectado, o desde cuándo no. Sin conexión no es desprotegido: el WAF sigue solo. */
 export const stateOf = (a: Agent) =>
@@ -91,6 +92,8 @@ export function AgentSheet({ agent, home, reload, onClose }: { agent: Agent; hom
   const [key, setKey] = useState<string | null>(null)
   const [asking, setAsking] = useState<'key' | 'remove' | null>(null)
   const [alerts, setAlerts] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const next = pending(agent, home)
   useSoon(key !== null && !agent.online, reload)
   const { id } = agent
   const save = async (action: string, data: object, done: string) => {
@@ -137,12 +140,16 @@ export function AgentSheet({ agent, home, reload, onClose }: { agent: Agent; hom
           </Prop>
           {agent.version && (
             <Prop label={tr('Versión', 'Version')}>
-              {agent.version}
-              {agent.version !== home.latest && <span className="text-warn"> · {tr(`hay una nueva: ${home.latest}`, `there is a new one: ${home.latest}`)}</span>}
+              <span className="flex items-center justify-between gap-3">
+                <span>
+                  {agent.version}
+                  {next ? <span className="text-warn"> · {tr(`salió la ${next}`, `${next} is out`)}</span> : home.latest && <span className="text-ink-3"> · {tr('la última', 'the latest')}</span>}
+                </span>
+                {next && <span className="-my-2 -mr-2.5"><TextButton tone="accent" onClick={() => setUpdating(true)}>{tr('Actualizar', 'Update')}</TextButton></span>}
+              </span>
             </Prop>
           )}
         </div>
-        {agent.version && agent.version !== home.latest && <Snippet label={tr('Actualizar', 'Update')} lang="shell" text={`curl -fsSL ${INSTALLER} \\\n  | sudo bash`} />}
         {!agent.online && agent.seen > 0 && (
           <div>
             <p className="text-[13.5px] leading-5 text-ink-2">{tr('Tus proyectos siguen protegidos si el WAF está prendido: esto es solo su conexión con el panel. Míralo en el servidor:', 'Your projects stay protected if the WAF is running: this is only its connection to the panel. Check it on the server:')}</p>
@@ -185,6 +192,7 @@ export function AgentSheet({ agent, home, reload, onClose }: { agent: Agent; hom
         </Part>
         {asking === 'remove' && <p className="text-[13px] leading-5 text-ink-2">{tr('Deja de verse aquí y su llave deja de servir. En el servidor, Garita sigue protegiendo con los ajustes que tiene.', 'It disappears from here and its key stops working. On the server, Garita keeps protecting with its current settings.')}</p>}
       </div>
+      {updating && <UpdateSheet agent={agent} home={home} reload={reload} onClose={() => setUpdating(false)} />}
       {alerts && <AlertsSheet home={home} projects={agent.apps ?? []} onClose={() => setAlerts(false)} />}
     </Sheet>
   )

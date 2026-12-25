@@ -170,7 +170,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
           project={project}
           cc={picked}
           onChange={() => void reload()}
-          onStream={() => onStream({ cc: picked })}
+          onStream={(find) => onStream(find ?? { cc: picked })}
           onAttacks={() => findAttacks({ cc: picked })}
           onClose={() => setPicked(null)}
         />

@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { api, busy, counted, lookingAt, type Find, type Live, type Mode, type Origin, type Project, type Who } from './api'
+import { api, busy, counted, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
 import { automated, browserName, machineOf, readAgent, systemName } from './agent'
 import { BrandIcon } from './BrandIcon'
 import { KindIcon } from './KindIcon'
@@ -136,9 +136,21 @@ export function useLoad<T>(action: string, data: object, live = true) {
   return { value: result?.value ?? null, stale: result?.key !== key, error, reload }
 }
 
-/** El sistema y el navegador: el servidor no los separa. */
-export const byAgent = (list: Live[], { system, browser }: Find) =>
-  system || browser ? list.filter((r) => (!system || systemName(r.agent) === system) && (!browser || browserName(r.agent) === browser)) : list
+const PANEL: Record<keyof PanelFind, (r: Live, wanted: string) => boolean> = {
+  system: (r, v) => systemName(r.agent) === v,
+  browser: (r, v) => browserName(r.agent) === v,
+  net: (r, v) => (v === 'none' ? !r.nets.length : r.nets.some((n) => n === v)),
+  isp: (r, v) => `${r.isp ?? ''} ${r.vpn ?? ''}`.toLowerCase().includes(v.toLowerCase()),
+  method: (r, v) => r.method === v,
+  reply: (r, v) => Math.floor((r.status ?? 0) / 100) === Number(v),
+}
+const panelOnly = (find: Find) => (Object.keys(PANEL) as (keyof PanelFind)[]).filter((key) => find[key])
+
+/** Los filtros que el servidor no hace. */
+export const inPanel = (list: Live[], find: Find) => {
+  const keys = panelOnly(find)
+  return keys.length ? list.filter((r) => keys.every((key) => PANEL[key](r, find[key]!))) : list
+}
 
 /** Lo que va entrando a un proyecto, cada segundo. `onNew` recibe solo lo nuevo; la primera vez, lo último que hubo. */
 export function useStream(app: string, playing: boolean, onNew: (list: Live[], first: boolean) => void, find?: Find) {
@@ -165,10 +177,10 @@ export function useStream(app: string, playing: boolean, onNew: (list: Live[], f
           const first = after.current === 0
           const find: Find = JSON.parse(wanted)
           // lo que filtra el panel se busca entre todas: si no, de lo poco común no saldría casi nada
-          const asking = api<{ requests: Live[] }>('stream', { app, after: after.current, find, all: first && !!(find.system || find.browser) })
+          const asking = api<{ requests: Live[] }>('stream', { app, after: after.current, find, all: first && panelOnly(find).length > 0 })
           // la primera se nota; las de cada segundo no
           const all = (await (first ? counted(asking) : asking)).requests
-          const requests = byAgent(all, find)
+          const requests = inPanel(all, find)
           if (!alive) return
           if (first) void remember(kept, requests.slice(-200))
           after.current = all.at(-1)?.id ?? Math.max(after.current, 1)

@@ -5,7 +5,7 @@ use std::{
     convert::Infallible, io::BufRead, net::IpAddr, process::ExitCode, sync::Arc, time::Duration,
 };
 use tokio::{net::TcpListener, sync::watch};
-use waf::{alerts, config, engine::Engine, link, proxy, rules, scripts, stats, store};
+use waf::{alerts, cli, config, engine::Engine, link, proxy, rules, scripts, stats, store};
 
 /// Conexiones abiertas: al apagar se espera a que terminen (un deploy no corta una respuesta a medias).
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -21,7 +21,15 @@ enum Door {
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(done) = cli::command(&args).await {
+        return finish(done);
+    }
     let result = match args[..] {
+        ["version" | "--version"] => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        ["update"] => update(),
         ["connect", path] => match config::Config::load(path) {
             Ok(config) => link::connect(&config).await,
             Err(e) => Err(e),
@@ -29,21 +37,41 @@ async fn main() -> ExitCode {
         ["replay", path] => replay(path),
         ["bodies"] => bodies(),
         ["rule", path] => rule(path),
-        ["check", path] => config::Config::load(path).map(|c| println!("OK: {} proyectos", c.apps.len())),
+        ["check", path] => {
+            config::Config::load(path).map(|c| println!("OK: {} proyectos", c.apps.len()))
+        }
         ["remotes", path] => config::Config::load(path).map(|c| {
             for app in c.remotes() {
                 println!("{} {}", app.ip(), app.port());
             }
         }),
-        [path] => serve(path).await,
-        _ => Err("uso: waf <waf.toml> | waf check <waf.toml> | waf remotes <waf.toml> | waf replay <waf.toml> < access.log | waf bodies < textos | waf rule <regla.js> < casos.jsonl | waf connect <waf.toml>".into()),
+        [path] if path.contains('.') => serve(path).await,
+        _ => Err("No se entiende. Mira `garita help`".into()),
     };
+    finish(result)
+}
+
+fn finish(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("waf: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Lo hace el instalador de la versión nueva, que sabe volver atrás si no arranca.
+fn update() -> Result<(), String> {
+    let done = std::process::Command::new("bash")
+        .args(["-c", include_str!("update.sh")])
+        .env("GARITA_NOW", env!("CARGO_PKG_VERSION"))
+        .status()
+        .map_err(|e| format!("bash: {e}"))?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err("no se actualizó".into())
     }
 }
 
@@ -65,8 +93,15 @@ async fn serve(path: &str) -> Result<(), String> {
             .map_err(|e| format!("{address}: {e}"))?;
         listeners.spawn(accept(listener, door, proxy.clone(), stopped.clone()));
     }
-    if engine.config.cloud.is_some() {
-        listeners.spawn(link::panel(engine.clone())?);
+    // también sin cloud: por ahí pregunta `garita status` y lo demás de `cli.rs`
+    match link::panel(engine.clone()) {
+        Ok(panel) => drop(listeners.spawn(panel)),
+        Err(e) if engine.config.cloud.is_some() => return Err(e),
+        // proteger va primero
+        Err(e) => eprintln!(
+            "{}",
+            serde_json::json!({ "level": "error", "msg": format!("sin `garita …`: {e}") })
+        ),
     }
     println!(
         "{{\"level\":\"info\",\"msg\":\"waf listo\",\"apps\":{}}}",

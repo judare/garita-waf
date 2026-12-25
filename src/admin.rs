@@ -79,6 +79,9 @@ struct Search {
     #[serde(default)]
     q: String,
     action: Option<Action>,
+    /// Sin lo que solo se registró, si no se pide un `action`
+    #[serde(default)]
+    stopped: bool,
     /// País: `CO`
     #[serde(default)]
     cc: String,
@@ -181,6 +184,9 @@ struct ListAccounts {
     by: By,
     #[serde(default)]
     q: String,
+    /// Solo quienes han llegado desde este país, contando lo que hicieron desde ahí: `CO`
+    #[serde(default)]
+    cc: String,
 }
 #[derive(Deserialize)]
 struct OneAccount {
@@ -677,8 +683,16 @@ impl Admin {
                 last = last.max(Some(at));
             }
         }
+        let from = self.account_ips(&input.app, &input.cc);
+        let users: HashSet<_> = {
+            let stats = self.engine.stats();
+            let mine = stats.accounts.of(&input.app);
+            mine.filter(|p| p.ips.keys().any(|ip| from.contains(ip)))
+                .filter_map(|p| p.who.user_id.clone())
+                .collect()
+        };
         Ok(json!({
-            "requests": requests, "total": total, "stopped": stopped, "ips": ips, "last": last,
+            "requests": requests, "total": total, "stopped": stopped, "ips": ips, "last": last, "users": users.len(),
             "cities": top(cities, 5), "isps": top(isps, 8), "networks": own.networks, "network_mode": own.rules.get(rules::NETWORK).copied().or(rules::default_mode(rules::NETWORK)), "attacks": top(attacks, 6),
             "out": out, "mode": mode, "chosen": own.countries.len(),
         }))
@@ -875,7 +889,10 @@ impl Admin {
                 };
                 let fits = [
                     s.kind.is_empty() || e.kind == s.kind,
-                    s.action.is_none_or(|a| e.action == a),
+                    match s.action {
+                        Some(a) => e.action == a,
+                        None => !s.stopped || e.action != Action::Monitored,
+                    },
                     s.cc.is_empty() || cc == Some(&s.cc),
                     s.isp.is_empty() || isp == Some(&s.isp),
                     s.net.is_empty() || nets.contains(&s.net.as_str()),
@@ -1310,6 +1327,21 @@ impl Admin {
         Ok(json!({}))
     }
 
+    /// De las IP que han usado las cuentas, las de un país. Se buscan sin el candado: el tráfico no espera por el panel.
+    fn account_ips(&self, app: &str, cc: &str) -> HashSet<String> {
+        let mut ips: HashSet<String> = {
+            let stats = self.engine.stats();
+            let people = stats.accounts.of(app);
+            people.flat_map(|p| p.ips.keys().cloned()).collect()
+        };
+        ips.retain(|ip| {
+            let ip = ip::parse_net(ip).map(|n| n.addr());
+            ip.and_then(|ip| self.engine.geo.find(ip))
+                .is_some_and(|p| p.cc == cc)
+        });
+        ips
+    }
+
     /// Las cuentas de los últimos 30 días, por usuario o por cliente: primero las bloqueadas.
     fn accounts(&self, input: ListAccounts) -> Reply {
         self.known(&input.app)?;
@@ -1321,6 +1353,7 @@ impl Admin {
                 .cloned()
                 .collect()
         };
+        let here = (!input.cc.is_empty()).then(|| self.account_ips(&input.app, &input.cc));
         let mut found = HashMap::<String, (Person, HashSet<String>)>::new();
         {
             let stats = self.engine.stats();
@@ -1328,13 +1361,26 @@ impl Admin {
                 let Some(id) = input.by.id(&p.who) else {
                     continue;
                 };
+                if here
+                    .as_ref()
+                    .is_some_and(|h| !p.ips.keys().any(|ip| h.contains(ip)))
+                {
+                    continue;
+                }
                 let (all, users) = found.entry(id.clone()).or_default();
                 all.merge(p);
                 users.extend(p.who.user_id.clone());
             }
         }
+        if let Some(here) = &here {
+            for (p, _) in found.values_mut() {
+                p.ips.retain(|ip, _| here.contains(ip));
+                p.requests = p.ips.values().map(|u| u.n).sum();
+                p.last = p.ips.values().map(|u| u.last).max().unwrap_or(0);
+            }
+        }
         // bloqueada y sin actividad reciente: igual se tiene que poder quitar
-        for b in &blocked {
+        for b in blocked.iter().filter(|_| here.is_none()) {
             found.entry(b.id.clone()).or_insert_with(|| {
                 let mut p = Person::default();
                 match b.by {

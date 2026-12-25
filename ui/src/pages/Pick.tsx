@@ -5,6 +5,7 @@ import { Account, Busy, Icon, Logo, TextButton } from '../kit'
 import { tr } from '../lang'
 import { AddProject, Plus } from './AddProject'
 import { AddAgent, AgentSheet, Dot, stateOf } from './AgentSheet'
+import { pending, UpdateSheet } from './UpdateSheet'
 
 const ROW = 'flex w-full items-center gap-4 py-4 text-left focus-visible:outline-offset-[-2px]'
 
@@ -13,7 +14,9 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
   const [adding, setAdding] = useState<'agent' | 'project' | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const { agents } = p.home
+  const [updating, setUpdating] = useState<string | null>(null)
   const agent = agents.find((a) => a.id === open)
+  const outdated = agents.find((a) => a.id === updating)
   return (
     <main className="mx-auto max-w-[620px] animate-page px-5 pb-24">
       <header className="flex h-[68px] items-center">
@@ -34,8 +37,12 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
           <div className="flex items-center gap-2.5 border-b border-fill/[.09] pb-1.5">
             <Dot agent={a} />
             <h2 className="min-w-0 truncate text-[14px] font-semibold">{a.name}</h2>
-            <span className={`shrink-0 text-[12.5px] ${!a.online && a.seen ? 'text-bad' : 'text-ink-3'}`}>{stateOf(a)}</span>
+            <span className={`shrink-0 text-[12.5px] ${!a.online && a.seen ? 'text-bad' : 'text-ink-3'}`}>
+              {stateOf(a)}
+              {a.version && ` · ${a.version}`}
+            </span>
             <span className="flex-1" />
+            {pending(a, p.home) && <TextButton tone="accent" onClick={() => setUpdating(a.id)}>{tr('Actualizar', 'Update')}</TextButton>}
             <TextButton onClick={() => setOpen(a.id)}>{tr('Administrar', 'Manage')}</TextButton>
           </div>
           <Projects agent={a} onPick={(app) => p.onPick(a.id, app)} onAdd={() => setAdding('project')} />
@@ -49,6 +56,7 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
       </div>
       {adding === 'project' && <AddProject onClose={() => setAdding(null)} />}
       {adding === 'agent' && <AddAgent home={p.home} reload={p.reload} onClose={() => setAdding(null)} />}
+      {outdated && <UpdateSheet agent={outdated} home={p.home} reload={p.reload} onClose={() => setUpdating(null)} />}
       {agent && <AgentSheet key={agent.id} agent={agent} home={p.home} reload={p.reload} onClose={() => setOpen(null)} />}
     </main>
   )

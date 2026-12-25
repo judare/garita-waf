@@ -139,7 +139,8 @@ export type Home = {
   agents: Agent[]
   /** Cuántos puede tener */
   most: number
-  latest: string
+  /** La última versión publicada del agente; `null` si no se sabe */
+  latest: string | null
 }
 export type Me = {
   email: string
@@ -232,10 +233,22 @@ export type Past = {
   requests: (Omit<Live, 'nets' | 'isp' | 'asn' | 'vpn'> & { app: string })[]
 }
 /** Lo que se busca entre las últimas solicitudes (`Find` en `src/stats.rs`). */
-export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string; /** Estos dos los filtra el panel, no el servidor (`agent.ts`) */ system?: string; browser?: string }
+export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string } & PanelFind
+/** Esto lo filtra el panel, no el servidor (`inPanel` en `kit.tsx`). */
+export type PanelFind = {
+  system?: string
+  browser?: string
+  /** `none`: ni Tor ni VPN */
+  net?: string
+  /** Parte del nombre del proveedor o de la VPN */
+  isp?: string
+  method?: string
+  /** `4` = respondió 4xx */
+  reply?: string
+}
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
-export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string }
-export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '' }
+export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Con lo que solo se registró */ logged: string }
+export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '', logged: '' }
 export type Fault = { message: string; line: number | null }
 export type Custom = {
   id: string

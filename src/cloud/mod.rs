@@ -9,11 +9,19 @@ pub mod mfa;
 pub mod server;
 pub mod users;
 
-use crate::store::{MINUTE, now};
+use crate::store::{HOUR, MINUTE, now};
 use hub::Hub;
 use mail::Mailer;
 use serde::Deserialize;
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use users::Users;
 
 /// Sin conectarse todo este tiempo, se avisa: un reinicio no es noticia.
@@ -36,6 +44,9 @@ pub struct Config {
     pub agents_per_user: usize,
     /// Sin esto no hay avisos, y las cuentas entran sin confirmar el correo
     pub mail: Option<Mail>,
+    /// De dónde sale la última versión del agente. Vacío: no se busca
+    #[serde(default = "releases")]
+    pub releases: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +63,9 @@ fn real_ip() -> String {
 }
 fn resend() -> String {
     "https://api.resend.com/emails".into()
+}
+fn releases() -> String {
+    "https://github.com/judare/garita-waf/releases/latest".into()
 }
 fn yes() -> bool {
     true
@@ -82,6 +96,10 @@ pub struct Cloud {
     pub users: Users,
     pub hub: Hub,
     pub mailer: Option<Arc<Mailer>>,
+    /// La última versión publicada; `None` mientras no se sepa
+    latest: Arc<Mutex<Option<String>>>,
+    /// Cuándo se buscó
+    looked: AtomicU64,
     /// Desde cuándo está prendido
     since: u64,
 }
@@ -105,14 +123,36 @@ impl Cloud {
             users: Users::open(&config.data_dir)?,
             hub: Hub::default(),
             mailer,
+            latest: Arc::default(),
+            looked: AtomicU64::new(0),
             since: now(),
             config,
         })
     }
 
+    pub fn latest(&self) -> Option<String> {
+        self.latest.lock().unwrap().clone()
+    }
+
+    /// Una vez por hora, y en su hilo: si GitHub demora, lo demás sigue. Si falla, vale la que ya se sabía.
+    fn look(&self) {
+        let url = self.config.releases.clone();
+        if url.is_empty() || now().saturating_sub(self.looked.load(Ordering::Relaxed)) < HOUR {
+            return;
+        }
+        self.looked.store(now(), Ordering::Relaxed);
+        let latest = self.latest.clone();
+        std::thread::spawn(move || {
+            if let Some(version) = published(&url) {
+                *latest.lock().unwrap() = Some(version);
+            }
+        });
+    }
+
     /// Cada minuto: limpia lo vencido, y avisa quién se apagó o volvió.
     pub fn tick(&self) {
         self.users.sweep();
+        self.look();
         let (mut here, mut gone, mut back) = (vec![], vec![], vec![]);
         // recién prendido, nadie ha alcanzado a conectarse
         let settled = now().saturating_sub(self.since) > AWAY;
@@ -151,5 +191,38 @@ impl Cloud {
         self.users.seen(&here, None);
         self.users.seen(&gone, Some(true));
         self.users.seen(&back, Some(false));
+    }
+}
+
+/// `releases/latest` de GitHub lleva a `…/tag/v1.2.3`: con eso basta, sin su API ni su límite.
+fn published(url: &str) -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let res = agent.head(url).call().ok()?;
+    version(res.headers().get("location")?.to_str().ok()?)
+}
+
+fn version(tag: &str) -> Option<String> {
+    let version = tag.rsplit_once("/v")?.1;
+    let parts: Vec<_> = version.split('.').collect();
+    (parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok())).then(|| version.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+
+    #[test]
+    fn lee_la_ultima_version() {
+        let of = |tag: &str| version(&format!("https://github.com/x/y/releases/{tag}"));
+        assert_eq!(of("tag/v1.12.3").as_deref(), Some("1.12.3"));
+        for bad in ["", "tag/v1.2", "tag/v1.2.x", "tag/v1.2.3-beta", "tag/nueva"] {
+            assert_eq!(of(bad), None, "{bad}");
+        }
     }
 }

@@ -74,7 +74,7 @@ pub fn panel(engine: Arc<Engine>) -> Result<impl Future<Output = ()> + Send, Str
 }
 
 /// Le pasa una pregunta al WAF.
-async fn ask(
+pub async fn ask(
     data: &Path,
     action: &str,
     body: String,
@@ -106,6 +106,15 @@ fn why(e: &Error) -> String {
     }
 }
 
+/// En qué va la conexión, para `garita status`: es otro proceso.
+fn note(data: &Path, state: &str) {
+    let _ = replace(&data.join("link"), state.as_bytes());
+}
+
+pub fn state(data: &Path) -> Option<String> {
+    fs::read_to_string(data.join("link")).ok()
+}
+
 /// `waf connect`: abre la conexión y la mantiene.
 pub async fn connect(config: &Config) -> Result<(), String> {
     let cloud = config.cloud.as_ref().ok_or("falta [cloud] en waf.toml")?;
@@ -126,6 +135,7 @@ pub async fn connect(config: &Config) -> Result<(), String> {
                 Ok(()) => "se cerró la conexión con el cloud".to_string(),
                 Err(e) => why(&e),
             };
+            note(&config.data_dir, &format!("sin conexión: {said}"));
             // si alcanzó a durar, se vuelve a intentar enseguida
             if start.elapsed() > SILENCE {
                 (wait, told) = (1, String::new());
@@ -178,6 +188,7 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
         .await
         .map_err(|_| late())??;
     println!("{{\"level\":\"info\",\"msg\":\"conectado al cloud\"}}");
+    note(data, &format!("conectado a {}", cloud.url));
     let (mut out, mut inbox) = socket.split();
     let (say, mut said) = mpsc::channel::<Said>(TOGETHER);
     let few = Arc::new(Semaphore::new(TOGETHER));

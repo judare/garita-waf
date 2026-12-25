@@ -38,7 +38,7 @@ On a Linux server with systemd (x86_64 or ARM) and nginx:
 curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh | sudo bash -s -- --url https://example.com/garita --key gk_…
 ```
 
-It downloads the latest release, verifies its checksum, starts it and connects it. Running it again (no options needed) updates it; if the new version does not start, the previous one comes back. Without `--url` and `--key` it protects just the same, with no panel. Server settings (its place on the map, trusted IPs) go in `/etc/waf/waf.toml`.
+It downloads the latest release, verifies its checksum, starts it and connects it. To update it, `sudo garita update` (the panel tells you when there is a new version); if the new one does not start, the previous one comes back. Without `--url` and `--key` it protects just the same, with no panel. Server settings (its place on the map, trusted IPs) go in `/etc/waf/waf.toml`.
 
 ## What it does
 
@@ -86,6 +86,7 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 | `src/geo.rs` | Where an IP is and who provides its internet |
 | `src/admin.rs` | What the panel sees and changes; only answers on a local socket |
 | `src/link.rs` | `waf connect`: the connection to the cloud |
+| `src/cli.rs` | `garita …`: the server's command line |
 | `src/cloud/` | The cloud: accounts, keys, agent connections and MCP |
 | `ui/` | Panel; its build goes inside the cloud binary |
 
@@ -104,6 +105,24 @@ The WAF knows nobody: each project brings its own file, which lives in **its** r
 5. Watch Attacks for a while and switch it to "Block" in the panel, or remove `mode` from the file.
 
 What you change in the panel wins over the file and is stored in `/var/lib/waf`, on the server.
+
+## Command line
+
+On the server, with or without a panel (`garita help` lists everything; its messages are in Spanish):
+
+```sh
+sudo garita status                  # version, panel connection and each project
+sudo garita attacks [text]          # latest attacks; the text matches an IP, path or rule
+sudo garita blocks                  # who is blocked, and until when
+sudo garita block 203.0.113.7 12h   # 30m, 12h, 7d or forever; 24h if not given
+sudo garita unblock 203.0.113.7
+sudo garita trust 203.0.113.7 office
+sudo garita mode shop monitor       # block, monitor or off
+sudo garita logs -f
+sudo garita update
+```
+
+`--app <id>` limits it to one project, and `--json` is for scripts. It goes through the same door as the panel (`<data_dir>/panel.sock`, only for root and the service's user).
 
 ## The agent and the cloud
 

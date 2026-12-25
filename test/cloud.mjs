@@ -17,6 +17,7 @@ const until = async (check, ms = 10_000) => {
 const listen = (port, handler) => new Promise((r) => { const s = http.createServer(handler).listen(port, "127.0.0.1", () => r(s)); });
 const letters = [];
 const resend = await listen(5811, async (req, res) => {
+  if (req.url === "/releases/latest") return res.writeHead(302, { location: "https://github.com/x/y/releases/tag/v9.8.7" }).end();
   let text = "";
   for await (const p of req) text += p;
   letters.push({ ...JSON.parse(text), key: req.headers.authorization });
@@ -26,7 +27,7 @@ const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).
 
 const URL_ = "http://127.0.0.1:5810/garita";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreleases="http://127.0.0.1:5811/releases/latest"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
 const running = new Set();
 const run = (bin, args, env) => {
   const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
@@ -114,6 +115,7 @@ try {
   const online = (want, who = me) => until(async () => (await list(who))[0].online === want);
   ok("se conecta", await online(true), line.said);
   r = (await list())[0];
+  ok("dice cuál es la última versión publicada", (await api("agents", {}, me)).latest === "9.8.7");
   ok("y trae sus proyectos", r.apps?.[0].name === "Tienda uno" && r.version, r);
 
   // lo del agente, por su conexión

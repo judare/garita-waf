@@ -295,6 +295,8 @@ try {
     const events = async (find) => (await api("events", find, token)).json().events;
     ok("filtros de Ataques", (await events({ action: "monitored" })).length === 1 && (await events({ kind: "probe", hours: 1 })).length === 2 && (await events({ net: "tor" })).length === 0 && (await events({ cc: "CO" })).length === 0);
     const { kind, action } = (await api("events", { kind: "sqli" }, token)).json().counts;
+    const [every, stopped] = [await events({}), await events({ stopped: true })];
+    ok("sin lo que solo se registró", stopped.length === every.length - 1 && stopped.every((e) => e.action !== "monitored"));
     ok("conteo de cada filtro", kind.find((x) => x.name === "probe")?.count === 2 && action.map((x) => `${x.name}${x.count}`).join() === "monitored1", JSON.stringify({ kind, action }));
     await new Promise((r) => setTimeout(r, 5500));
     const [hit] = await events({ q: "6.6.6.6" });

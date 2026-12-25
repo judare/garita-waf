@@ -6,6 +6,7 @@ pub mod admin;
 pub mod alerts;
 pub mod body;
 pub mod bots;
+pub mod cli;
 #[cfg(feature = "cloud")]
 pub mod cloud;
 pub mod config;

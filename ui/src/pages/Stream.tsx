@@ -1,11 +1,11 @@
 import { memo, useEffect, useState, type ReactNode } from 'react'
-import { api, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
+import { api, type AccountRow, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
 import { download, isoDate } from '../csv'
 import { deviceName, country, fullDate, millis, number, TAGS, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
-import { AgentIcons, AgentProps, byAgent, act, Chip, choices, Download, Field, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
@@ -19,6 +19,10 @@ const SHOW = [
 ] as const
 type Show = (typeof SHOW)[number][0]
 
+const NETS = [['tor', 'Tor'], ['vpn', 'VPN'], ['none', tr('Sin VPN ni Tor', 'No VPN or Tor')]] as const
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']
+const REPLIES = [['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']] as const
+
 const FILTERS = [
   ['ip', (v: string) => v],
   ['customer', (v: string) => tr(`Cliente ${v}`, `Customer ${v}`)],
@@ -28,6 +32,10 @@ const FILTERS = [
   ['device', deviceName],
   ['system', (v: string) => v],
   ['browser', (v: string) => v],
+  ['net', (v: string) => NETS.find(([id]) => id === v)?.[1] ?? v],
+  ['isp', (v: string) => tr(`Proveedor: ${v}`, `Provider: ${v}`)],
+  ['method', (v: string) => v],
+  ['reply', (v: string) => tr(`Respuesta ${v}xx`, `Status ${v}xx`)],
 ] as const
 
 /** Los de `device_of`, con su dibujo. */
@@ -40,8 +48,10 @@ const isBad = (r: Live) => r.stopped || !['clean', 'trusted', 'origin'].includes
 const names = (list?: Count[]) => list?.map(({ name }) => ({ name })) ?? []
 
 /** Cada solicitud apenas termina, con su etiqueta. */
-export function Stream({ app, find, wanted, onWanted }: {
+export function Stream({ app, accounts, find, wanted, onWanted }: {
   app: string
+  /** La app dice de quién es cada sesión */
+  accounts: boolean
   find: (s: Partial<Search>) => void
   wanted: Find
   onWanted: (f: Find) => void
@@ -72,7 +82,7 @@ export function Stream({ app, find, wanted, onWanted }: {
   const { value: day } = useLoad<TrafficDetail>('traffic', { app, hours: 24 }, false)
   const save = async () => {
     // lo que hay en pantalla son las últimas; el archivo trae todo lo que coincide
-    const requests = byAgent((await api<{ requests: Live[] }>('stream', { app, after: 0, find: wanted, all: true })).requests, wanted)
+    const requests = inPanel((await api<{ requests: Live[] }>('stream', { app, after: 0, find: wanted, all: true })).requests, wanted)
     download(
       tr(`solicitudes-${app}`, `requests-${app}`),
       [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Método', 'Method'), 'URL', tr('Respuesta', 'Response'), tr('Milisegundos', 'Milliseconds'), tr('Etiqueta', 'Tag'), tr('Regla', 'Rule'), tr('Coincidió', 'Matched'), tr('Rechazada', 'Rejected'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User')],
@@ -145,15 +155,15 @@ export function Stream({ app, find, wanted, onWanted }: {
       {!shown.length && (
         <Status loading={!list} error={null} empty={q || filtered || show !== 'all' ? tr('Nada coincide', 'No matches') : tr('Esperando solicitudes', 'Waiting for requests')} />
       )}
-      {choosing && <Choose wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
+      {choosing && <Choose app={app} accounts={accounts} wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
       {open && <RequestSheet r={open} app={app} onWanted={onWanted} find={find} onClose={() => setOpen(null)} />}
     </>
   )
 }
 
 /** Los filtros se suman; tocar el que ya está lo quita. Lo de atrás cambia de una vez. */
-function Choose({ wanted, countries, onWanted, onClose }: { wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
-  const chip = (key: 'device' | 'system' | 'browser', value: string, icon: ReactNode, label = value) => (
+function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: string; accounts: boolean; wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
+  const chip = (key: 'device' | 'system' | 'browser' | 'net' | 'method' | 'reply', value: string, icon: ReactNode, label = value) => (
     <Chip key={value} on={wanted[key] === value} onClick={() => onWanted({ ...wanted, [key]: wanted[key] === value ? '' : value })}>
       <span className="flex items-center gap-1.5">
         {icon}
@@ -165,6 +175,16 @@ function Choose({ wanted, countries, onWanted, onClose }: { wanted: Find; countr
   return (
     <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Filtros', 'Filters')}</h2>} onClose={onClose}>
       <div className="space-y-6">
+        <Part label="IP">
+          <Typed key={`ip ${wanted.ip}`} label="IP" placeholder={tr('Completa, como 203.0.113.7', 'In full, like 203.0.113.7')} value={wanted.ip} onDone={(ip) => onWanted({ ...wanted, ip })} />
+        </Part>
+        {accounts && <PickUser app={app} value={wanted.user ?? ''} onPick={(user) => onWanted({ ...wanted, user })} />}
+        <Part label={tr('VPN y Tor', 'VPN and Tor')}>
+          <div className="flex flex-wrap gap-1.5">{NETS.map(([id, label]) => chip('net', id, null, label))}</div>
+        </Part>
+        <Part label={tr('Proveedor de internet', 'Internet provider')}>
+          <Typed key={`isp ${wanted.isp}`} label={tr('Proveedor de internet', 'Internet provider')} placeholder={tr('Parte del nombre, o de la VPN', 'Part of its name, or of the VPN')} value={wanted.isp} onDone={(isp) => onWanted({ ...wanted, isp })} />
+        </Part>
         <Part label={tr('Equipo', 'Device')}>
           <div className="flex flex-wrap gap-1.5">{DEVICES.map(([id, icon]) => chip('device', id, <KindIcon kind={icon} className={look} />, deviceName(id)))}</div>
         </Part>
@@ -186,11 +206,50 @@ function Choose({ wanted, countries, onWanted, onClose }: { wanted: Find; countr
             />
           </Part>
         )}
+        <Part label={tr('Método', 'Method')}>
+          <div className="flex flex-wrap gap-1.5">{METHODS.map((name) => chip('method', name, null))}</div>
+        </Part>
+        <Part label={tr('Respuesta', 'Response')}>
+          <div className="flex flex-wrap gap-1.5">{REPLIES.map(([id, label]) => chip('reply', id, null, label))}</div>
+        </Part>
         <div className="-ml-2.5">
           <TextButton onClick={() => onWanted({ q: wanted.q, show: wanted.show })}>{tr('Quitar filtros', 'Clear filters')}</TextButton>
         </div>
       </div>
     </Sheet>
+  )
+}
+
+/** Se aplica con Enter o al salir del campo: a medio escribir no coincidiría nada. */
+function Typed({ label, placeholder, value = '', onDone }: { label: string; placeholder: string; value?: string; onDone: (value: string) => void }) {
+  const [text, setText] = useState(value)
+  const done = () => text.trim() !== value && onDone(text.trim())
+  return (
+    <form onSubmit={(e) => (e.preventDefault(), done())}>
+      <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" aria-label={label} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} onBlur={done} />
+    </form>
+  )
+}
+
+/** Los de más actividad en 30 días; los demás, buscándolos. */
+function PickUser({ app, value, onPick }: { app: string; value: string; onPick: (id: string) => void }) {
+  const [q, setQ] = useState('')
+  const { value: v } = useLoad<{ accounts: AccountRow[] }>('accounts', { app, by: 'user', q }, false)
+  const top = v?.accounts.slice(0, 8) ?? []
+  const list = top.map((r) => ({ id: r.id, name: r.who.userName ?? r.id }))
+  if (value && !list.some((u) => u.id === value)) list.unshift({ id: value, name: v?.accounts.find((r) => r.id === value)?.who.userName ?? value })
+  return (
+    <Part label={tr('Usuario', 'User')}>
+      <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar nombre, ID o IP', 'Search name, ID or IP')} value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="flex flex-wrap gap-1.5 pt-2.5">
+        {list.map((u) => (
+          <Chip key={u.id} on={u.id === value} onClick={() => onPick(u.id === value ? '' : u.id)}>
+            {u.name}
+          </Chip>
+        ))}
+        {v && !list.length && <span className="text-[13px] text-ink-4">{q ? tr('Nada coincide', 'No matches') : tr('Aún no hay', 'None yet')}</span>}
+      </div>
+    </Part>
   )
 }
 
