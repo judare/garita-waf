@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { Past } from '../api'
 import { download, isoDate } from '../csv'
-import { fullDate, number, plural, TAGS, tagName } from '../format'
-import { Download, Heading, Segmented, useLoad, useSolo } from '../kit'
+import { country, fullDate, number, plural, TAGS, tagName } from '../format'
+import { Download, Flag, Heading, Segmented, useLoad, useSolo } from '../kit'
+import { KindIcon } from '../KindIcon'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
 
@@ -52,9 +53,17 @@ export function Activity({ app, ip, at, nameOf }: { app: string; ip: string; at:
           <li
             key={r.id}
             title={[fullDate(r.at), tagName(r), r.sample, r.agent].filter(Boolean).join('\n')}
-            className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-fill/[.06] py-1.5 text-[12.5px] sm:grid-cols-[62px_minmax(0,1fr)_34px_128px]"
+            className="grid grid-cols-[62px_19px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-fill/[.06] py-1.5 text-[12.5px] sm:grid-cols-[62px_19px_minmax(0,1fr)_34px_128px]"
           >
             <span className="text-ink-3">{new Date(r.at).toLocaleTimeString(LOCALE, { hour12: false })}</span>
+            {/* el `title` vacío tapa el del renglón: solo sale la IP */}
+            {r.ip ? (
+              <span role="img" aria-label={[r.place && country(r.place.cc), r.ip].filter(Boolean).join(', ')} data-tip={r.ip} title="" className="tip -m-1 flex items-center p-1">
+                {r.place ? <Flag cc={r.place.cc} /> : <KindIcon kind="country" className="mx-auto h-[14px] w-[14px] text-ink-4" />}
+              </span>
+            ) : (
+              <span />
+            )}
             <span className="truncate">
               <RouteName route={`${r.method} ${r.url}`} />
               {elsewhere && <span className="pl-2 text-ink-3">{nameOf(r.app)}</span>}
