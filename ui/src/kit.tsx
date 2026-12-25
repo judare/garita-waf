@@ -204,11 +204,12 @@ export function useStream(app: string, playing: boolean, onNew: (list: Live[], f
 
 /** El favicon de un proyecto; si no carga, su inicial. */
 export function Icon({ project, className }: { project: Project; className: string }) {
-  const [failed, setFailed] = useState(false)
+  // cuál falló: si la cambian, se intenta con la nueva
+  const [failed, setFailed] = useState<string | null>(null)
   const box = `grid shrink-0 place-items-center overflow-hidden bg-fill/[.09] ${className}`
-  return project.icon && !failed ? (
+  return project.icon && failed !== project.icon ? (
     <span className={box}>
-      <img src={project.icon} alt="" className="h-full w-full object-contain" onError={() => setFailed(true)} />
+      <img src={project.icon} alt="" className="h-full w-full object-contain" onError={() => setFailed(project.icon)} />
     </span>
   ) : (
     <span aria-hidden className={`${box} font-semibold`}>
@@ -554,7 +555,7 @@ export function DropMenu({ label, width, button: look, children }: { label: stri
 }
 
 /** Arriba a la derecha: la cuenta, el tema, el idioma y cerrar sesión. */
-export function Account({ email, onExit, onAlerts, onTeam }: { email: string; onExit: () => void; /** Los avisos del servidor que se mira */ onAlerts?: () => void; /** El equipo del proyecto que se mira */ onTeam?: () => void }) {
+export function Account({ email, onExit }: { email: string; onExit: () => void }) {
   const dark = !useLight()
   return (
     <DropMenu label={tr('Cuenta', 'Account')} width={232} button="-mr-2 h-8 rounded-md px-2 text-[13px] font-medium text-ink-3 hover:bg-fill/[.07] hover:text-ink aria-expanded:bg-fill/[.1] aria-expanded:text-ink">
@@ -568,16 +569,6 @@ export function Account({ email, onExit, onAlerts, onTeam }: { email: string; on
             <span className="flex-1">{tr('Idioma', 'Language')}</span>
             <Segmented small label={tr('Idioma', 'Language')} options={LANGS} value={LANG} onChange={setLang} />
           </div>
-          {onTeam && (
-            <button type="button" onClick={() => (close(), onTeam())} className={MENU_ROW}>
-              {tr('Equipo del proyecto', 'Project team')}
-            </button>
-          )}
-          {onAlerts && (
-            <button type="button" onClick={() => (close(), onAlerts())} className={MENU_ROW}>
-              {tr('Avisos por correo', 'Email alerts')}
-            </button>
-          )}
           <a href="#cuenta" onClick={close} className={MENU_ROW}>
             {tr('Administrar cuenta', 'Manage account')}
           </a>

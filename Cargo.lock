@@ -1187,6 +1187,7 @@ dependencies = [
  "argon2",
  "brotli-decompressor",
  "bytes",
+ "data-encoding",
  "flate2",
  "futures-core",
  "futures-util",

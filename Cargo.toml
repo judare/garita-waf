@@ -9,7 +9,7 @@ publish = false
 # Rust puro salvo QuickJS (reglas en JavaScript), que se compila para el servidor con zig (`.cargo/config.toml`).
 # El agente es el binario `waf`; el cloud, `garita-cloud`, que además lleva el panel (`ui/dist`) y las cuentas.
 [features]
-cloud = ["dep:argon2", "dep:hmac", "dep:include_dir", "dep:qrcodegen", "dep:sha1", "dep:ureq"]
+cloud = ["dep:argon2", "dep:data-encoding", "dep:hmac", "dep:include_dir", "dep:qrcodegen", "dep:sha1", "dep:ureq"]
 
 [[bin]]
 name = "waf"
@@ -22,6 +22,7 @@ required-features = ["cloud"]
 
 [dependencies]
 argon2 = { version = "0.5", features = ["std"], optional = true }
+data-encoding = { version = "2", optional = true }
 getrandom = "0.3"
 hmac = { version = "0.12", optional = true }
 qrcodegen = { version = "1.8", optional = true }

@@ -113,6 +113,15 @@ fn yes() -> bool {
     true
 }
 
+/// La foto que alguien le puso a un proyecto, en vez del favicon que dice su servidor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Icon {
+    agent: String,
+    app: String,
+    /// Su archivo es `icon-<id>`. Nadie lo adivina: se pide sin sesión, porque un `<img>` no la manda
+    id: String,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Data {
@@ -121,6 +130,7 @@ struct Data {
     keys: Vec<Key>,
     members: Vec<Member>,
     invites: Vec<Invite>,
+    icons: Vec<Icon>,
     /// sha256 del token → de quién es
     sessions: HashMap<String, Session>,
 }
@@ -189,11 +199,62 @@ impl Users {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
             Err(e) => return Err(format!("users.json: {e}")),
         };
-        Ok(Self {
+        let users = Self {
             path,
             data: Mutex::new(data),
             tries: Mutex::default(),
-        })
+        };
+        users.tidy();
+        Ok(users)
+    }
+
+    fn icon_path(&self, id: &str) -> PathBuf {
+        self.path.with_file_name(format!("icon-{id}"))
+    }
+
+    /// Las fotos que ya no usa nadie.
+    fn tidy(&self) {
+        // con el candado puesto: una recién subida no se confunde con una vieja
+        let data = self.data();
+        let files = self.path.parent().and_then(|dir| fs::read_dir(dir).ok());
+        for file in files.into_iter().flatten().flatten() {
+            let name = file.file_name();
+            let id = name.to_str().and_then(|n| n.strip_prefix("icon-"));
+            if id.is_some_and(|id| data.icons.iter().all(|i| i.id != id)) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+    }
+
+    /// Le pone una foto a un proyecto, o se la quita.
+    pub fn set_icon(&self, agent: &str, app: &str, image: Option<&[u8]>) -> Said<()> {
+        self.change(|d| {
+            let id = crate::random::<16>();
+            if let Some(image) = image {
+                replace(&self.icon_path(&id), image).map_err(|_| BAD)?;
+            }
+            d.icons.retain(|i| i.agent != agent || i.app != app);
+            if image.is_some() {
+                let (agent, app) = (agent.into(), app.into());
+                d.icons.push(Icon { agent, app, id });
+            }
+            Ok(())
+        })?;
+        self.tidy();
+        Ok(())
+    }
+
+    pub fn icon(&self, agent: &str, app: &str) -> Option<String> {
+        let data = self.data();
+        let mut icons = data.icons.iter();
+        let icon = icons.find(|i| i.agent == agent && i.app == app);
+        icon.map(|i| i.id.clone())
+    }
+
+    /// Solo una que esté en la lista: con eso, lo que llega nunca es otra ruta del disco.
+    pub fn read_icon(&self, id: &str) -> Option<Vec<u8>> {
+        self.data().icons.iter().find(|i| i.id == id)?;
+        fs::read(self.icon_path(id)).ok()
     }
 
     fn data(&self) -> MutexGuard<'_, Data> {
@@ -485,6 +546,7 @@ impl Users {
             d.keys.retain(|k| k.user != id);
             Ok(gone)
         })
+        .inspect(|_| self.tidy())
     }
 
     fn find(&self, email: &str) -> Option<User> {
@@ -752,6 +814,7 @@ impl Users {
             d.orphans();
             Ok(())
         })
+        .inspect(|()| self.tidy())
     }
 
     /// Las llaves de MCP de una cuenta.
@@ -902,6 +965,7 @@ impl Data {
         let here = |id: &str| agents.iter().any(|a| a.id == id);
         self.members.retain(|m| here(&m.agent));
         self.invites.retain(|i| here(&i.agent));
+        self.icons.retain(|i| here(&i.agent));
     }
 
     /// Solo los suyos.

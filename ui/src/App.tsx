@@ -5,7 +5,6 @@ import { ago } from './format'
 import { Account, Busy, DropMenu, Logo, MENU_ROW, Solo, Status, Toaster, TextButton } from './kit'
 import { ProjectMenu } from './ProjectMenu'
 import { AccountPage } from './pages/AccountPage'
-import { AlertsSheet } from './pages/Alerts'
 import { older, pending, UpdateSheet } from './pages/UpdateSheet'
 import { Attacks } from './pages/Attacks'
 import { AuditPage } from './pages/AuditPage'
@@ -16,8 +15,8 @@ import { Overview } from './pages/Overview'
 import { Pick } from './pages/Pick'
 import { Routes } from './pages/Routes'
 import { Rules } from './pages/Rules'
+import { SettingsPage } from './pages/SettingsPage'
 import { Stream } from './pages/Stream'
-import { TeamSheet } from './pages/Team'
 import { TrafficPage } from './pages/TrafficPage'
 import { TrustedIps } from './pages/TrustedIps'
 import { tr } from './lang'
@@ -32,7 +31,10 @@ const TABS = [
   ['reglas', tr('Reglas', 'Rules')],
 ] as const
 /** Lo que se mira de vez en cuando: en el menú «Más», a la derecha. */
-const MORE = [['auditoria', tr('Auditoría', 'Audit log')]] as const
+const MORE = [
+  ['auditoria', tr('Auditoría', 'Audit log')],
+  ['configuracion', tr('Configuración', 'Settings')],
+] as const
 export type Tab = (typeof TABS)[number][0] | (typeof MORE)[number][0]
 
 /** `#<servidor>/tienda/stream`. Sin proyecto se muestra la lista para escoger; `#cuenta` es la de uno, y `#invitacion/<llave>`, el enlace de un correo. */
@@ -73,9 +75,7 @@ function Panel({ onExit }: { onExit: () => void }) {
   const [wanted, setWanted] = useState<Find>({})
   const [home, setHome] = useState<Home | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [alerts, setAlerts] = useState(false)
   const [updating, setUpdating] = useState(false)
-  const [team, setTeam] = useState(false)
   const nav = useRef<HTMLElement>(null)
   const agent = home?.agents.find((a) => a.id === at.agent)
   const projects = agent?.apps ?? []
@@ -142,7 +142,7 @@ function Panel({ onExit }: { onExit: () => void }) {
           <Logo className="h-[21px] w-[21px]" />
         </button>
         <span aria-hidden className="h-5 w-px rotate-[18deg] bg-fill/20" />
-        <ProjectMenu own={!agent.owner} projects={projects} current={project} onPick={(app) => (setWanted({}), setSearch(ANYTHING), go(app, at.tab))} />
+        <ProjectMenu agents={home.agents} agent={agent} current={project} onPick={(server, app) => (setWanted({}), setSearch(ANYTHING), open(server, app, at.tab))} />
         {!canEdit() && <span className="rounded-[6px] bg-fill/[.09] px-2 text-[12px] font-medium leading-[22px] text-ink-2">{tr('Solo ves', 'View only')}</span>}
         <span className="flex-1" />
         <Busy />
@@ -154,7 +154,7 @@ function Panel({ onExit }: { onExit: () => void }) {
             </TextButton>
           </span>
         )}
-        <Account email={home.email} onExit={exit} onAlerts={agent.owner ? undefined : () => setAlerts(true)} onTeam={() => setTeam(true)} />
+        <Account email={home.email} onExit={exit} />
       </header>
       {(!agent.online || error) && (
         <p role="alert" className="mb-2 flex items-center gap-2.5 rounded-[12px] bg-bad/[.1] px-4 py-2.5 text-[13.5px] leading-5">
@@ -219,11 +219,10 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'ataques' && <Attacks app={id} search={search} setSearch={setSearch} nameOf={nameOf} />}
         {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} />}
         {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} />}
+        {at.tab === 'configuracion' && <SettingsPage agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
         {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} />}
       </main>
       {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}
-      {team && <TeamSheet agent={agent} project={project} home={home} reload={load} onLeave={() => open(agent.id, '', 'resumen')} onClose={() => setTeam(false)} />}
-      {alerts && <AlertsSheet home={home} projects={projects} onClose={() => setAlerts(false)} />}
     </div>
     </Solo>
   )

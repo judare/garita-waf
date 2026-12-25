@@ -84,6 +84,41 @@ struct Team {
     invite: String,
 }
 
+#[derive(Deserialize)]
+struct SetIcon {
+    agent: String,
+    app: String,
+    /// En base64; `null` = la que dice su servidor
+    image: Option<String>,
+}
+
+/// El panel la manda reducida a 192 px.
+const ICON: usize = 40 * 1024;
+
+/// Lo que de verdad es, por sus primeros bytes. Un SVG no: puede traer código.
+fn picture(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        _ => None,
+    }
+}
+
 pub(super) fn bearer(headers: &HeaderMap) -> &str {
     let value = headers.get(header::AUTHORIZATION);
     let value = value.and_then(|v| v.to_str().ok());
@@ -191,6 +226,15 @@ impl Server {
                     None => full(StatusCode::NOT_FOUND, "text/plain", "Not found\n"),
                 }
             }
+            (&Method::GET, p) if p.starts_with("/icons/") => {
+                let (cloud, id) = (self.cloud.clone(), p["/icons/".len()..].to_string());
+                let found = aside(move || cloud.users.read_icon(&id)).await;
+                let found = found.ok().flatten();
+                match found.and_then(|b| picture(&b).map(|kind| (kind, b))) {
+                    Some((kind, bytes)) => full(StatusCode::OK, kind, bytes),
+                    None => full(StatusCode::NOT_FOUND, "text/plain", "Not found\n"),
+                }
+            }
             (&Method::GET, "/health") => full(StatusCode::OK, "text/plain", "ok"),
             (&Method::GET, "/agent/connect") => return self.connect(req),
             (&Method::POST, "/mcp") => {
@@ -213,6 +257,9 @@ impl Server {
                 "cache-control",
                 if path.starts_with("/flags/") {
                     "public, max-age=604800"
+                } else if path.starts_with("/icons/") && res.status() == StatusCode::OK {
+                    // otra foto es otra dirección
+                    "private, max-age=31536000, immutable"
                 } else if path.ends_with(".js") || path.ends_with(".css") {
                     "no-cache"
                 } else {
@@ -480,6 +527,37 @@ impl Server {
         said
     }
 
+    /// La foto de un proyecto. Se queda aquí: al agente solo se le pregunta si lo tiene.
+    async fn set_icon(&self, input: SetIcon, user: &users::User) -> Reply {
+        let SetIcon { agent, app, image } = input;
+        let users = &self.cloud.users;
+        if users
+            .role(&user.id, &agent, &app)?
+            .is_some_and(|r| r < Role::Edit)
+        {
+            return Err(team::VIEWER);
+        }
+        users.gate("foto", &user.id, 30, HOUR)?;
+        let image = match image {
+            None => None,
+            Some(text) => {
+                let bytes = data_encoding::BASE64.decode(text.as_bytes());
+                let bytes = bytes.map_err(|_| BAD)?;
+                if picture(&bytes).is_none() || bytes.len() > ICON {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "La foto debe ser PNG, JPG o WebP, de máximo 40 KB",
+                    ));
+                }
+                self.project(&agent, &app).await?.ok_or(BAD)?;
+                Some(bytes)
+            }
+        };
+        let cloud = self.cloud.clone();
+        aside(move || cloud.users.set_icon(&agent, &app, image.as_deref())).await??;
+        Ok(json!({}))
+    }
+
     async fn send_invite(&self, input: &Team, user: &users::User) -> Reply {
         let users = &self.cloud.users;
         let Team {
@@ -550,6 +628,12 @@ impl Server {
         ) {
             return Some(match read(body) {
                 Ok(input) => self.team(action, input, user).await,
+                Err(e) => Err(e),
+            });
+        }
+        if action == "set-icon" {
+            return Some(match read(body) {
+                Ok(input) => self.set_icon(input, user).await,
                 Err(e) => Err(e),
             });
         }
@@ -635,7 +719,13 @@ impl Server {
                 for app in said["apps"].as_array_mut().into_iter().flatten() {
                     let id = app["id"].as_str().unwrap_or_default();
                     // con el dueño
-                    app["people"] = json!(1 + cloud.users.team(&a.id, id).0.len());
+                    let people = json!(1 + cloud.users.team(&a.id, id).0.len());
+                    let photo = cloud.users.icon(&a.id, id);
+                    app["photo"] = json!(photo.is_some());
+                    if let Some(photo) = photo {
+                        app["icon"] = json!(format!("icons/{photo}"));
+                    }
+                    app["people"] = people;
                 }
                 let owner = guest.and_then(|_| cloud.users.by_id(&a.user));
                 let agent = json!({

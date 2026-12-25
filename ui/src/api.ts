@@ -166,6 +166,8 @@ export type Project = {
   /** Cuántos lo ven, con el dueño */
   people?: number
   icon: string | null
+  /** La de `icon` la subió alguien al panel */
+  photo?: boolean
   hosts: string[]
   proxied: boolean
   /** No guarda la IP ni la ubicación de quien visita */

@@ -115,7 +115,7 @@ export function AddProject({ onClose }: { onClose: () => void }) {
     },
     {
       title: tr('Instálalo', 'Install it'),
-      about: tr(`En el servidor, en la carpeta de ese archivo. Baja el instalador de la última versión en GitHub; si el WAF ya está, no lo actualiza: solo agrega el proyecto. Si algo está mal, vuelve a lo de antes.${remote ? ' Le abre al WAF la IP de ese servidor, y avisa si no llega.' : ''} Reinicia el WAF: las llamadas abiertas se cortan.`, `On the server, in that file's folder. It downloads the installer of the latest release on GitHub; if the WAF is already there it does not update it, it only adds the project. If something is wrong, it goes back to how it was.${remote ? " It lets the WAF reach that server's IP, and warns if it can't." : ''} It restarts the WAF: open calls are cut.`),
+      about: tr(`En el servidor, en la carpeta de ese archivo. Baja el instalador de la última versión en GitHub; si el WAF ya está, no lo actualiza: solo agrega el proyecto. Si algo está mal, vuelve a lo de antes.${remote ? ' Le abre al WAF la IP de ese servidor, y avisa si no llega.' : ''} Reinicia el WAF: desde la 1.5.0 espera hasta 2 minutos a que termine lo abierto.`, `On the server, in that file's folder. It downloads the installer of the latest release on GitHub; if the WAF is already there it does not update it, it only adds the project. If something is wrong, it goes back to how it was.${remote ? " It lets the WAF reach that server's IP, and warns if it can't." : ''} It restarts the WAF: from 1.5.0 on it waits up to 2 minutes for what is open to finish.`),
       code: [[tr('Terminal', 'Terminal'), f.install, 'shell']],
     },
     {

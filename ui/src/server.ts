@@ -7,6 +7,7 @@ const EN: Record<string, string> = {
   'Inicia sesión': 'Sign in',
   // equipo
   'Ese ataque ya no está': 'That attack is no longer there',
+  'La foto debe ser PNG, JPG o WebP, de máximo 40 KB': 'The photo must be PNG, JPG or WebP, 40 KB at most',
   'No tienes acceso a ese proyecto': 'You do not have access to that project',
   'Eso solo lo puede el dueño del servidor': 'Only the server owner can do that',
   'Vale en todos los proyectos: solo lo cambia el dueño del servidor': 'It applies to every project: only the server owner can change it',

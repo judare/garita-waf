@@ -44,7 +44,8 @@ export function Teams({ home, reload }: { home: Home; reload: () => Promise<void
   )
 }
 
-export function TeamSheet({ agent, project, home, reload, onLeave, onClose }: { agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave?: () => void; onClose: () => void }) {
+/** Quién lo ve, y con qué se invita a otros. */
+export function TeamList({ agent, project, home, reload, onLeave, focus }: { agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave?: () => void; /** Empezar escribiendo el correo */ focus?: boolean }) {
   const at = { agent: agent.id, app: project.id }
   const { value: team, error, reload: again } = useLoad<Team>('team', at, false)
   const [asking, setAsking] = useState<string | null>(null)
@@ -56,7 +57,6 @@ export function TeamSheet({ agent, project, home, reload, onLeave, onClose }: { 
   }
   const leave = async () => {
     if (!(await act('team-remove', { ...at, id: team!.people.find((p) => p.you)!.id }, tr(`Saliste de ${project.name}`, `You left ${project.name}`)))) return
-    onClose()
     onLeave?.()
     await reload()
   }
@@ -69,71 +69,72 @@ export function TeamSheet({ agent, project, home, reload, onLeave, onClose }: { 
     ) : (
       <TextButton onClick={() => setAsking(id)}>{word}</TextButton>
     )
+  if (!team) return <Status loading error={error} empty={null} />
   return (
-    <Sheet
-      title={
-        <>
-          <h2 className="truncate text-[20px] font-bold tracking-[-0.02em]">{tr('Equipo', 'Team')}</h2>
-          <p className="truncate pt-0.5 text-[13px] text-ink-3">{project.name}</p>
-        </>
-      }
-      onClose={onClose}
-    >
-      {!team ? (
-        <Status loading error={error} empty={null} />
-      ) : (
-        <div className="space-y-8">
-          {team.manages && <InviteForm at={at} mail={home.mail} onDone={() => Promise.all([again(), reload()])} />}
-          <section>
-            <Heading>{tr('Quién lo ve', 'Who can see it')}</Heading>
-            <div className="mt-2">
-              <List>
-                <Row>
-                  <Email email={team.owner} you={team.owner === home.email} />
-                  <span className="text-[13px] text-ink-3">{tr('Dueño', 'Owner')}</span>
-                </Row>
-                {team.people.map((p) => (
-                  <Row key={p.id}>
-                    <Email email={p.email} you={p.you} about={tr(`Entró ${ago(p.at)}, lo invitó ${p.by}`, `Joined ${ago(p.at)}, invited by ${p.by}`)} />
-                    {p.you ? (
-                      <>
-                        {asking !== p.id && <span className="text-[13px] text-ink-3">{roleName(p.role)}</span>}
-                        {sure(p.id, tr('Salir', 'Leave'), () => void leave())}
-                      </>
-                    ) : team.manages ? (
-                      <>
-                        {asking !== p.id && <TextMenu label={tr(`Permiso de ${p.email}`, `Access for ${p.email}`)} options={OPTIONS} value={p.role} onChange={(role) => void change('team-role', { id: p.id, role }, tr('Permiso cambiado', 'Access changed'))} />}
-                        {sure(p.id, tr('Quitar', 'Remove'), () => void change('team-remove', { id: p.id }, tr(`${p.email} ya no lo ve`, `${p.email} can no longer see it`)))}
-                      </>
-                    ) : (
-                      <span className="text-[13px] text-ink-3">{roleName(p.role)}</span>
-                    )}
-                  </Row>
-                ))}
-              </List>
-            </div>
-          </section>
-          {team.invites.length > 0 && (
-            <section>
-              <Heading>{tr('Sin aceptar', 'Pending')}</Heading>
-              <div className="mt-2">
-                <List>
-                  {team.invites.map((i) => (
-                    <Row key={i.id}>
-                      <Email email={i.email} about={`${roleName(i.role)} · ${remaining(i.until)}`} />
-                      {sure(i.id, tr('Cancelar', 'Cancel'), () => void change('team-cancel', { id: i.id }, tr('Esa invitación ya no sirve', 'That invitation no longer works')))}
-                    </Row>
-                  ))}
-                </List>
-              </div>
-              <p className="pt-2 text-[12.5px] leading-5 text-ink-3">{tr('Para mandarla otra vez, invita al mismo correo: la anterior deja de servir.', 'To send it again, invite the same email: the previous one stops working.')}</p>
-            </section>
-          )}
+    <div className="space-y-8">
+      {team.manages && <InviteForm focus={focus} at={at} mail={home.mail} onDone={() => Promise.all([again(), reload()])} />}
+      <section>
+        <Heading>{tr('Quién lo ve', 'Who can see it')}</Heading>
+        <div className="mt-2">
+          <List>
+            <Row>
+              <Email email={team.owner} you={team.owner === home.email} />
+              <span className="text-[13px] text-ink-3">{tr('Dueño', 'Owner')}</span>
+            </Row>
+            {team.people.map((p) => (
+              <Row key={p.id}>
+                <Email email={p.email} you={p.you} about={tr(`Entró ${ago(p.at)}, lo invitó ${p.by}`, `Joined ${ago(p.at)}, invited by ${p.by}`)} />
+                {p.you ? (
+                  <>
+                    {asking !== p.id && <span className="text-[13px] text-ink-3">{roleName(p.role)}</span>}
+                    {sure(p.id, tr('Salir', 'Leave'), () => void leave())}
+                  </>
+                ) : team.manages ? (
+                  <>
+                    {asking !== p.id && <TextMenu label={tr(`Permiso de ${p.email}`, `Access for ${p.email}`)} options={OPTIONS} value={p.role} onChange={(role) => void change('team-role', { id: p.id, role }, tr('Permiso cambiado', 'Access changed'))} />}
+                    {sure(p.id, tr('Quitar', 'Remove'), () => void change('team-remove', { id: p.id }, tr(`${p.email} ya no lo ve`, `${p.email} can no longer see it`)))}
+                  </>
+                ) : (
+                  <span className="text-[13px] text-ink-3">{roleName(p.role)}</span>
+                )}
+              </Row>
+            ))}
+          </List>
         </div>
+      </section>
+      {team.invites.length > 0 && (
+        <section>
+          <Heading>{tr('Sin aceptar', 'Pending')}</Heading>
+          <div className="mt-2">
+            <List>
+              {team.invites.map((i) => (
+                <Row key={i.id}>
+                  <Email email={i.email} about={`${roleName(i.role)} · ${remaining(i.until)}`} />
+                  {sure(i.id, tr('Cancelar', 'Cancel'), () => void change('team-cancel', { id: i.id }, tr('Esa invitación ya no sirve', 'That invitation no longer works')))}
+                </Row>
+              ))}
+            </List>
+          </div>
+          <p className="pt-2 text-[12.5px] leading-5 text-ink-3">{tr('Para mandarla otra vez, invita al mismo correo: la anterior deja de servir.', 'To send it again, invite the same email: the previous one stops working.')}</p>
+        </section>
       )}
-    </Sheet>
+    </div>
   )
 }
+
+export const TeamSheet = ({ onClose, ...p }: { agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onClose: () => void }) => (
+  <Sheet
+    title={
+      <>
+        <h2 className="truncate text-[20px] font-bold tracking-[-0.02em]">{tr('Equipo', 'Team')}</h2>
+        <p className="truncate pt-0.5 text-[13px] text-ink-3">{p.project.name}</p>
+      </>
+    }
+    onClose={onClose}
+  >
+    <TeamList {...p} focus onLeave={onClose} />
+  </Sheet>
+)
 
 const Email = ({ email, about, you }: { email: string; about?: string; you?: boolean }) => (
   <span className="min-w-0 flex-1">
@@ -145,7 +146,7 @@ const Email = ({ email, about, you }: { email: string; about?: string; you?: boo
   </span>
 )
 
-function InviteForm({ at, mail, onDone }: { at: { agent: string; app: string }; mail: boolean; onDone: () => Promise<unknown> }) {
+function InviteForm({ at, mail, focus, onDone }: { focus?: boolean; at: { agent: string; app: string }; mail: boolean; onDone: () => Promise<unknown> }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<Role>('view')
   const [link, setLink] = useState<string | null>(null)
@@ -167,7 +168,7 @@ function InviteForm({ at, mail, onDone }: { at: { agent: string; app: string }; 
   return (
     <form onSubmit={(e) => void send(e)} className="space-y-5">
       <Part label={tr('Invitar a', 'Invite')}>
-        <Field autoFocus type="email" aria-label={tr('Correo', 'Email')} placeholder={tr('correo@empresa.com', 'email@company.com')} value={email} onChange={(e) => setEmail(e.target.value)} className="w-full border-b border-fill/[.14]" />
+        <Field autoFocus={focus} type="email" aria-label={tr('Correo', 'Email')} placeholder={tr('correo@empresa.com', 'email@company.com')} value={email} onChange={(e) => setEmail(e.target.value)} className="w-full border-b border-fill/[.14]" />
       </Part>
       <div role="radiogroup" aria-label={tr('Qué puede hacer', 'What they can do')} className="grid gap-2">
         {ROLES.map(([id, name, about]) => (

@@ -5,20 +5,18 @@ import { act, Chip, Part, Segmented, Sheet, Status, Switch, TextButton, useLoad 
 import { tr } from '../lang'
 
 /** De qué avisa el servidor que se está mirando. Van al correo de la cuenta. */
-export function AlertsSheet({ home, projects, onClose }: { home: Home; projects: Project[]; onClose: () => void }) {
+export function AlertsForm({ home, projects }: { home: Home; projects: Project[] }) {
   const { value: v, error, reload } = useLoad<Alerts>('alerts', {}, false)
-  return (
-    <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Avisos por correo', 'Email alerts')}</h2>} onClose={onClose}>
-      {!home.mail ? (
-        <p className="text-[14px] leading-6 text-ink-2">{tr('Este panel no tiene con qué mandar correos. Falta [mail] en garita.toml.', 'This panel has no way to send emails. [mail] is missing in garita.toml.')}</p>
-      ) : !v ? (
-        <Status loading error={error} empty={null} />
-      ) : (
-        <Form key={JSON.stringify([v.on, v.all, v.off])} start={v} email={home.email} projects={projects} reload={reload} />
-      )}
-    </Sheet>
-  )
+  if (!home.mail) return <p className="text-[14px] leading-6 text-ink-2">{tr('Este panel no tiene con qué mandar correos. Falta [mail] en garita.toml.', 'This panel has no way to send emails. [mail] is missing in garita.toml.')}</p>
+  if (!v) return <Status loading error={error} empty={null} />
+  return <Form key={JSON.stringify([v.on, v.all, v.off])} start={v} email={home.email} projects={projects} reload={reload} />
 }
+
+export const AlertsSheet = ({ onClose, ...p }: { home: Home; projects: Project[]; onClose: () => void }) => (
+  <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Avisos por correo', 'Email alerts')}</h2>} onClose={onClose}>
+    <AlertsForm {...p} />
+  </Sheet>
+)
 
 function Form({ start: v, email, projects, reload }: { start: Alerts; email: string; projects: Project[]; reload: () => Promise<void> }) {
   const [on, setOn] = useState(v.on)
