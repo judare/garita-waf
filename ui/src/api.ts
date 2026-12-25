@@ -249,6 +249,20 @@ export type PanelFind = {
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
 export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Con lo que solo se registró */ logged: string }
 export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '', logged: '' }
+/** Un cambio hecho en Garita (`src/audit.rs`). */
+export type Audited = {
+  id: number
+  at: number
+  /** Vale en todos los proyectos */
+  all: boolean
+  by: string
+  /** `panel`, `cli` o `mcp:<nombre de la llave>` */
+  via: string
+  ip: string
+  action: string
+  target: string
+  changes: { field: string; from: unknown; to: unknown }[]
+}
 export type Fault = { message: string; line: number | null }
 export type Custom = {
   id: string

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     alerts::Alert,
+    audit::Author,
     proxy::{Out, full},
     store::{HOUR, MINUTE},
     wire::{Order, sha256},
@@ -304,7 +305,7 @@ impl Server {
         users.gate("panel", &user.id, ASKS, MINUTE)?;
         let body = String::from_utf8(body.to_vec()).map_err(|_| BAD)?;
         let (status, body) = self
-            .ask(&user, &wanted, action, body, client.to_string())
+            .ask(&user, &wanted, action, body, client.to_string(), "panel")
             .await?;
         // un 401 suyo cerraría la sesión del panel
         let status = StatusCode::from_u16(status).ok();
@@ -327,7 +328,13 @@ impl Server {
         action: &str,
         body: String,
         client: String,
+        via: &str,
     ) -> Result<(u16, String), (StatusCode, &'static str)> {
+        let author = Author {
+            by: user.email.clone(),
+            via: via.into(),
+            ip: client,
+        };
         let mut mine = self.cloud.users.agents(&user.id).into_iter();
         let agent = mine.find(|a| a.id == agent).ok_or(BAD)?;
         let safe = |b: u8| b.is_ascii_lowercase() || b == b'-';
@@ -335,7 +342,7 @@ impl Server {
             return Err(BAD);
         }
         let limit = Duration::from_secs(30);
-        let asked = self.cloud.hub.ask(&agent.id, action, body, client, limit);
+        let asked = self.cloud.hub.ask(&agent.id, action, body, author, limit);
         asked.await.map_err(|failed| match failed {
             Failed::Offline => (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -444,7 +451,7 @@ impl Server {
                 let limit = Duration::from_secs(5);
                 let said = cloud
                     .hub
-                    .ask(&a.id, "apps", "{}".into(), String::new(), limit);
+                    .ask(&a.id, "apps", "{}".into(), Author::default(), limit);
                 let said = said.await.ok().filter(|r| r.0 == 200);
                 let said: Value = said
                     .and_then(|(_, body)| serde_json::from_str(&body).ok())

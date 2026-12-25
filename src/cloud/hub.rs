@@ -3,6 +3,7 @@
 
 use crate::{
     alerts::Alert,
+    audit::Author,
     wire::{LARGEST, Order, Said},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -91,7 +92,7 @@ impl Hub {
         agent: &str,
         action: &str,
         body: String,
-        client: String,
+        author: Author,
         limit: Duration,
     ) -> Result<Reply, Failed> {
         let line = self.line(agent).ok_or(Failed::Offline)?;
@@ -110,7 +111,9 @@ impl Hub {
             id,
             action,
             body,
-            client,
+            client: author.ip,
+            by: author.by,
+            via: author.via,
         };
         let said = timeout(limit.min(ANSWER), async {
             line.orders.send(order).await.ok()?;

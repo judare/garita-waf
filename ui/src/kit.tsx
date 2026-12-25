@@ -502,18 +502,20 @@ export const Switch = (p: { on: boolean; onChange: (on: boolean) => void; childr
   </button>
 )
 
-/** Arriba a la derecha: la cuenta, el tema, el idioma y cerrar sesión. */
-export function Account({ email, onExit, onAlerts }: { email: string; onExit: () => void; /** Los avisos del servidor que se mira */ onAlerts?: () => void }) {
+/** Un renglón de `DropMenu`. */
+export const MENU_ROW = 'flex min-h-9 w-full items-center gap-3 rounded-[10px] px-2.5 text-left text-[13.5px] outline-none transition-colors hover:bg-fill/[.08] focus-visible:bg-fill/[.08]'
+
+/** Un botón con chevron que abre un panel, alineado a su derecha. `children` recibe cómo cerrarlo. */
+export function DropMenu({ label, width, button: look, children }: { label: string; width: number; /** Cómo se ve el botón */ button: string; children: (close: () => void) => ReactNode }) {
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
-  const dark = !useLight()
   const place = () => {
     const at = button.current!.getBoundingClientRect()
     panel.current!.style.top = `${at.bottom + 4}px`
     // `clientWidth` no cuenta la barra de desplazamiento
-    panel.current!.style.right = `${Math.max(12, root.clientWidth - at.right)}px`
+    panel.current!.style.right = `${Math.max(12, Math.min(root.clientWidth - at.right, root.clientWidth - width - 12))}px`
   }
   useEffect(() => {
     if (!open) return
@@ -523,17 +525,10 @@ export function Account({ email, onExit, onAlerts }: { email: string; onExit: ()
     addEventListener('resize', close)
     return () => (removeEventListener('scroll', close), removeEventListener('resize', close))
   }, [open])
-  const row = 'flex min-h-9 w-full items-center gap-3 rounded-[10px] px-2.5 text-left text-[13.5px] outline-none transition-colors hover:bg-fill/[.08] focus-visible:bg-fill/[.08]'
   return (
     <>
-      <button
-        ref={button}
-        type="button"
-        popoverTarget={id}
-        aria-expanded={open}
-        className="-mr-2 flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-ink-3 transition-colors hover:bg-fill/[.07] hover:text-ink aria-expanded:bg-fill/[.1] aria-expanded:text-ink"
-      >
-        {tr('Cuenta', 'Account')}
+      <button ref={button} type="button" popoverTarget={id} aria-expanded={open} className={`flex shrink-0 items-center gap-1 transition-colors ${look}`}>
+        {label}
         <Chevron />
       </button>
       <div
@@ -542,29 +537,44 @@ export function Account({ email, onExit, onAlerts }: { email: string; onExit: ()
         popover="auto"
         onBeforeToggle={(e) => e.newState === 'open' && place()}
         onToggle={(e) => setOpen(e.newState === 'open')}
-        className="fixed bottom-auto left-auto m-0 w-[232px] rounded-[16px] bg-panel p-1.5 text-ink shadow-[0_0_0_.5px_var(--edge),0_24px_60px_var(--shade)] open:animate-menu"
+        style={{ width }}
+        className="fixed bottom-auto left-auto m-0 rounded-[16px] bg-panel p-1.5 text-ink shadow-[0_0_0_.5px_var(--edge),0_24px_60px_var(--shade)] open:animate-menu"
       >
-        <p title={email} className="truncate px-2.5 pb-1.5 pt-1 text-[12.5px] text-ink-3">{email}</p>
-        <Switch on={dark} onChange={(on) => setTheme(on ? 'dark' : 'light')} className={row}>
-          {tr('Modo oscuro', 'Dark mode')}
-        </Switch>
-        <div className="flex min-h-10 items-center px-2.5 text-[13.5px]">
-          <span className="flex-1">{tr('Idioma', 'Language')}</span>
-          <Segmented small label={tr('Idioma', 'Language')} options={LANGS} value={LANG} onChange={setLang} />
-        </div>
-        {onAlerts && (
-          <button type="button" onClick={() => (panel.current?.hidePopover(), onAlerts())} className={row}>
-            {tr('Avisos por correo', 'Email alerts')}
-          </button>
-        )}
-        <a href="#cuenta" onClick={() => panel.current?.hidePopover()} className={row}>
-          {tr('Administrar cuenta', 'Manage account')}
-        </a>
-        <button type="button" onClick={() => (panel.current?.hidePopover(), onExit())} className={row}>
-          {tr('Cerrar sesión', 'Sign out')}
-        </button>
+        {children(() => panel.current?.hidePopover())}
       </div>
     </>
+  )
+}
+
+/** Arriba a la derecha: la cuenta, el tema, el idioma y cerrar sesión. */
+export function Account({ email, onExit, onAlerts }: { email: string; onExit: () => void; /** Los avisos del servidor que se mira */ onAlerts?: () => void }) {
+  const dark = !useLight()
+  return (
+    <DropMenu label={tr('Cuenta', 'Account')} width={232} button="-mr-2 h-8 rounded-md px-2 text-[13px] font-medium text-ink-3 hover:bg-fill/[.07] hover:text-ink aria-expanded:bg-fill/[.1] aria-expanded:text-ink">
+      {(close) => (
+        <>
+          <p title={email} className="truncate px-2.5 pb-1.5 pt-1 text-[12.5px] text-ink-3">{email}</p>
+          <Switch on={dark} onChange={(on) => setTheme(on ? 'dark' : 'light')} className={MENU_ROW}>
+            {tr('Modo oscuro', 'Dark mode')}
+          </Switch>
+          <div className="flex min-h-10 items-center px-2.5 text-[13.5px]">
+            <span className="flex-1">{tr('Idioma', 'Language')}</span>
+            <Segmented small label={tr('Idioma', 'Language')} options={LANGS} value={LANG} onChange={setLang} />
+          </div>
+          {onAlerts && (
+            <button type="button" onClick={() => (close(), onAlerts())} className={MENU_ROW}>
+              {tr('Avisos por correo', 'Email alerts')}
+            </button>
+          )}
+          <a href="#cuenta" onClick={close} className={MENU_ROW}>
+            {tr('Administrar cuenta', 'Manage account')}
+          </a>
+          <button type="button" onClick={() => (close(), onExit())} className={MENU_ROW}>
+            {tr('Cerrar sesión', 'Sign out')}
+          </button>
+        </>
+      )}
+    </DropMenu>
   )
 }
 

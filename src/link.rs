@@ -5,6 +5,7 @@
 use crate::{
     admin::Admin,
     alerts::{self, Alert},
+    audit::Author,
     config::{Cloud, Config},
     engine::Engine,
     store::{now, replace},
@@ -12,7 +13,7 @@ use crate::{
 };
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
-use hyper::{Request, body::Bytes, body::Incoming, service::service_fn};
+use hyper::{Request, body::Bytes, body::Incoming, header::HeaderValue, service::service_fn};
 use hyper_util::rt::TokioIo;
 use std::{
     convert::Infallible,
@@ -78,15 +79,23 @@ pub async fn ask(
     data: &Path,
     action: &str,
     body: String,
-    client: &str,
+    author: &Author,
 ) -> Result<(u16, String), Box<dyn std::error::Error + Send + Sync>> {
     let stream = UnixStream::connect(door(data)).await?;
     let (mut sender, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(connection);
+    // el nombre de una llave lo escribe cualquiera: un salto de línea no cabe en un encabezado
+    let header = |text: &str| {
+        let text = text.replace(char::is_control, " ");
+        // un correo puede traer tildes
+        HeaderValue::from_bytes(text.as_bytes())
+    };
     let req = Request::post(format!("/{action}"))
         .header("host", "waf")
-        .header("x-client", client)
+        .header("x-client", &author.ip)
+        .header("x-by", header(&author.by)?)
+        .header("x-via", header(&author.via)?)
         .body(Full::new(Bytes::from(body)))?;
     let res = sender.send_request(req).await?;
     let status = res.status().as_u16();
@@ -202,11 +211,12 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
                 heard = Instant::now();
                 let Message::Text(text) = message? else { continue };
                 match serde_json::from_str(&text) {
-                    Ok(Order::Ask { id, action, body, client }) => {
+                    Ok(Order::Ask { id, action, body, client, by, via }) => {
+                        let author = Author { by, via, ip: client };
                         let (say, few, data) = (say.clone(), few.clone(), data.to_path_buf());
                         tokio::spawn(async move {
                             let _one = few.acquire().await;
-                            let (status, body) = match ask(&data, &action, body, &client).await {
+                            let (status, body) = match ask(&data, &action, body, &author).await {
                                 Ok(reply) => reply,
                                 Err(e) => {
                                     eprintln!("{}", serde_json::json!({ "level": "error", "msg": format!("panel: {e}") }));

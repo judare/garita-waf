@@ -1,6 +1,6 @@
 // `garita …` contra un WAF de verdad, sin cloud: node test/cli.mjs <waf>
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +60,8 @@ try {
     ok(`mal escrito: ${why}`, r.code === 1 && r.err.startsWith("waf: "), r);
   }
   ok("check", /2 proyectos/.test((await garita("check")).out) || (await garita("check")));
+  r = readFileSync(join(dir, "data/audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  ok("queda en la auditoría", r.length > 2 && r.every((e) => e.via === "cli" && e.by) && r.some((e) => e.action === "block"), r);
 } finally {
   waf.kill("SIGKILL");
   app.closeAllConnections();

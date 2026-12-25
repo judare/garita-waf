@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ANYTHING, api, counted, expired, hasSession, logout, lookAt, type Find, type Home, type Search } from './api'
 import { prune, remember, remembered } from './cache'
 import { ago } from './format'
-import { Account, Busy, Logo, Solo, Status, Toaster, TextButton } from './kit'
+import { Account, Busy, DropMenu, Logo, MENU_ROW, Solo, Status, Toaster, TextButton } from './kit'
 import { ProjectMenu } from './ProjectMenu'
 import { AccountPage } from './pages/AccountPage'
 import { AlertsSheet } from './pages/Alerts'
-import { pending, UpdateSheet } from './pages/UpdateSheet'
+import { older, pending, UpdateSheet } from './pages/UpdateSheet'
 import { Attacks } from './pages/Attacks'
+import { AuditPage } from './pages/AuditPage'
 import { Login } from './pages/Login'
 import { LiveMap } from './pages/LiveMap'
 import { Overview } from './pages/Overview'
@@ -28,12 +29,14 @@ const TABS = [
   ['confianza', tr('Confianza', 'Trust')],
   ['reglas', tr('Reglas', 'Rules')],
 ] as const
-export type Tab = (typeof TABS)[number][0]
+/** Lo que se mira de vez en cuando: en el menú «Más», a la derecha. */
+const MORE = [['auditoria', tr('Auditoría', 'Audit log')]] as const
+export type Tab = (typeof TABS)[number][0] | (typeof MORE)[number][0]
 
 /** `#<servidor>/tienda/stream`. Sin proyecto se muestra la lista para escoger; `#cuenta` es la de uno. */
 function fromHash(): { agent: string; app: string; tab: Tab } {
   const [agent = '', app = '', tab] = location.hash.slice(1).split('/')
-  return { agent, app, tab: TABS.find(([id]) => id === tab)?.[0] ?? 'resumen' }
+  return { agent, app, tab: [...TABS, ...MORE].find(([id]) => id === tab)?.[0] ?? 'resumen' }
 }
 
 /** Lo nuevo, con los proyectos que ya se conocían de un servidor que ahora no contesta. */
@@ -159,10 +162,11 @@ function Panel({ onExit }: { onExit: () => void }) {
       {/* el fondo, de lado a lado; la línea, del ancho de lo demás */}
       <div className="sticky top-0 z-10 mx-[calc(50%-50vw)] bg-page/80 backdrop-blur-xl">
       <div className="mx-auto max-w-page px-5">
+      <div className="flex gap-6 border-b border-fill/[.09]">
       <nav
         ref={nav}
         aria-label={tr('Secciones', 'Sections')}
-        className="flex gap-6 overflow-x-auto border-b border-fill/[.09] [scrollbar-width:none]"
+        className="flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none]"
       >
         {TABS.map(([tab, label]) => (
           <button
@@ -170,12 +174,26 @@ function Panel({ onExit }: { onExit: () => void }) {
             type="button"
             aria-current={tab === at.tab ? 'page' : undefined}
             onClick={() => go(id, tab)}
-            className={`-mb-px h-11 shrink-0 border-b-2 text-[14px] transition-colors focus-visible:text-accent focus-visible:outline-none ${tab === at.tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}
+            className={`h-11 shrink-0 border-b-2 text-[14px] transition-colors focus-visible:text-accent focus-visible:outline-none ${tab === at.tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}
           >
             {label}
           </button>
         ))}
       </nav>
+      <DropMenu
+        label={MORE.find(([tab]) => tab === at.tab)?.[1] ?? tr('Más', 'More')}
+        width={190}
+        button={`h-11 border-b-2 text-[14px] focus-visible:text-accent focus-visible:outline-none ${MORE.some(([tab]) => tab === at.tab) ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink aria-expanded:text-ink'}`}
+      >
+        {(close) =>
+          MORE.map(([tab, label]) => (
+            <button key={tab} type="button" aria-current={tab === at.tab ? 'page' : undefined} onClick={() => (close(), go(id, tab))} className={`${MENU_ROW} aria-[current]:font-semibold`}>
+              {label}
+            </button>
+          ))
+        }
+      </DropMenu>
+      </div>
       </div>
       </div>
       <main key={`${agent.id}/${id}/${at.tab}`} className={hasMap ? 'pt-5' : 'animate-page pt-9'}>
@@ -190,6 +208,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'rutas' && <Routes project={project} />}
         {at.tab === 'ataques' && <Attacks app={id} search={search} setSearch={setSearch} nameOf={nameOf} />}
         {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} />}
+        {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} />}
         {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} />}
       </main>
       {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}

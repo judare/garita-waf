@@ -2,6 +2,7 @@
 //! `waf connect` (`<data_dir>/panel.sock`): vale igual, y queda igual, que hacerlo en el panel. Sirve sin cloud.
 
 use crate::{
+    audit::Author,
     config::Config,
     ip,
     link::{self, ask},
@@ -214,7 +215,16 @@ fn net(ip: &str) -> Result<String, String> {
 }
 
 async fn reply(config: &Config, action: &str, body: Value) -> Result<Value, String> {
-    let sent = ask(&config.data_dir, action, body.to_string(), "127.0.0.1").await;
+    // con sudo, quien lo corrió y no `root`
+    let user = ["SUDO_USER", "USER"]
+        .iter()
+        .find_map(|v| std::env::var(v).ok());
+    let author = Author {
+        by: user.unwrap_or_else(|| "root".into()),
+        via: "cli".into(),
+        ip: "127.0.0.1".into(),
+    };
+    let sent = ask(&config.data_dir, action, body.to_string(), &author).await;
     let (status, body) = sent.map_err(|e| {
         let denied = e
             .downcast_ref::<std::io::Error>()

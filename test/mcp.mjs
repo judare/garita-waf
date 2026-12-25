@@ -171,6 +171,9 @@ try {
   ok("un grupo", r.id && (await use(R, "list_trusted", T)).groups[0].name === "Oficina" && (await use(W, "remove_group", { ...T, id: r.id })).text === "Done", r);
   ok("trampas y confianza", (await use(W, "set_traps", { ...T, traps: ["/viejo/*"] })).text === "Done" && (await use(W, "trust_ip", { ...T, ip: "7.6.6.6" })).text === "Done" && (await use(W, "untrust_ip", { ...T, ip: "7.6.6.6" })).text === "Done");
 
+  r = (await use(R, "list_changes", T)).entries;
+  ok("cada cambio, con la llave que lo hizo", r[0].action === "distrust" && r[0].target === "7.6.6.6" && r.every((e) => e.by === ana.email && e.via.startsWith("mcp:")) && r.some((e) => e.action === "remove-group" && e.target === "Oficina") && !(await use(R, "list_changes", { ...T, q: "7.6.6.6" })).entries.some((e) => e.target !== "7.6.6.6"), r[0]);
+
   // aislamiento y límites
   const his = (await make(beto, { write: true })).key;
   ok("otra cuenta no ve ni toca", !(await use(his, "list_servers")).servers.length && !!(await use(his, "list_rules", { server: agent.id, ...T })).failed && !!(await use(his, "block_ip", { server: agent.id, ...T, ip: "7.7.7.7" })).failed);

@@ -4,7 +4,9 @@
 use crate::{
     accounts::{By, Person, Use},
     activity::Audit,
-    alerts, bots,
+    alerts,
+    audit::{Author, Log, Picture},
+    bots,
     config::Mode,
     engine::Engine,
     geo::Place,
@@ -15,8 +17,8 @@ use crate::{
     scripts,
     stats::{Find, Perf, route_of},
     store::{
-        AccountBlock, AccountTrust, Action, Block, Custom, DAY, Event, Group, HOUR, MINUTE, Member,
-        RouteSettings, Traffic, now,
+        AccountBlock, AccountTrust, Action, AppSettings, Block, Custom, DAY, Event, Group, HOUR,
+        MINUTE, Member, RouteSettings, Traffic, now,
     },
 };
 use http_body_util::{BodyExt, Limited};
@@ -49,9 +51,36 @@ pub struct Admin {
     engine: Arc<Engine>,
     /// Probar una regla gasta CPU: de a una a la vez
     checking: tokio::sync::Semaphore,
+    log: Log,
+    /// De a un cambio a la vez: así cada uno se anota con quien lo hizo
+    changing: tokio::sync::Mutex<()>,
 }
 
 type Reply = Result<Value, (StatusCode, &'static str)>;
+
+/// Lo que queda en la auditoría.
+const EDITS: [&str; 20] = [
+    "block",
+    "block-account",
+    "distrust",
+    "distrust-account",
+    "remove-custom",
+    "remove-group",
+    "set-alerts",
+    "set-amount",
+    "set-app",
+    "set-country",
+    "set-custom",
+    "set-group",
+    "set-network",
+    "set-route",
+    "set-rule",
+    "set-traps",
+    "trust",
+    "trust-account",
+    "unblock",
+    "unblock-account",
+];
 
 const BAD: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Datos inválidos");
 
@@ -273,6 +302,17 @@ struct SetRule {
     mode: Mode,
 }
 
+/// Una ruta como se cuenta (`/users/12` es `/users/:id`), o `None` si está mal escrita.
+fn route_named(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (method, path) = text.split_once(' ').unwrap_or(("*", text));
+    let (method, path) = (method.to_ascii_uppercase(), path.trim());
+    let known =
+        ["*", "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(&method.as_str());
+    let fits = path.starts_with('/') && path.len() <= 300 && !path.contains(['?', '#', ' ']);
+    (known && fits).then(|| route_of(&method, path))
+}
+
 fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, (StatusCode, &'static str)> {
     serde_json::from_slice(body).map_err(|_| BAD)
 }
@@ -280,21 +320,32 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, (StatusCode, &'static str
 impl Admin {
     pub fn new(engine: Arc<Engine>) -> Self {
         Self {
+            log: Log::open(&engine.config.data_dir),
             engine,
             checking: tokio::sync::Semaphore::new(1),
+            changing: tokio::sync::Mutex::default(),
         }
     }
 
-    /// `/<acción>`, con la IP de quien usa el panel en `x-client`.
+    /// `/<acción>`, con la IP de quien usa el panel en `x-client`; quién es y por dónde entró, en `x-by` y `x-via`.
     pub async fn handle(&self, req: Request<Incoming>) -> Out {
         let action = req.uri().path().trim_start_matches('/').to_string();
         let client = req.headers().get("x-client");
         let client = client.and_then(|v| v.to_str().ok()?.parse().ok());
+        let text = |name: &str| {
+            let value = req.headers().get(name).map(|v| v.as_bytes());
+            String::from_utf8_lossy(value.unwrap_or_default()).into_owned()
+        };
+        let author = Author {
+            by: text("x-by"),
+            via: text("x-via"),
+            ip: text("x-client"),
+        };
         let body = Limited::new(req.into_body(), 64 * 1024).collect().await;
         let reply = match body {
             Ok(body) => {
                 let client = client.unwrap_or(IpAddr::from([127, 0, 0, 1]));
-                self.api(&action, &body.to_bytes(), client).await
+                self.noted(&action, &body.to_bytes(), client, author).await
             }
             Err(_) => Err(BAD),
         };
@@ -303,6 +354,161 @@ impl Admin {
             Err((status, message)) => (status, json!({ "error": message })),
         };
         full(status, "application/json; charset=utf-8", body.to_string())
+    }
+
+    /// Lo que pide, y si con eso cambió algo, queda en la auditoría.
+    async fn noted(&self, action: &str, body: &[u8], client: IpAddr, author: Author) -> Reply {
+        if !EDITS.contains(&action) {
+            return self.api(action, body, client).await;
+        }
+        let _one = self.changing.lock().await;
+        let mut input: Value = read(body)?;
+        let before = self.picture(action, &input);
+        let said = self.api(action, body, client).await?;
+        // uno nuevo: ya tiene id
+        if said["id"].is_string() {
+            input["id"] = said["id"].clone();
+        }
+        let after = self.picture(action, &input);
+        let app = if action == "set-app" { "id" } else { "app" };
+        let app = input[app].as_str().unwrap_or_default();
+        self.log.add(author, action, app, before, after);
+        Ok(said)
+    }
+
+    /// Cómo está ahora lo que `action` cambia.
+    fn picture(&self, action: &str, input: &Value) -> Picture {
+        let text = |name: &str| input[name].as_str().unwrap_or_default();
+        let app = text(if action == "set-app" { "id" } else { "app" });
+        let id = text("id").trim();
+        // antes del candado: `settings` también lo pide
+        let project = self.known(app).ok().map(|a| self.engine.settings(a));
+        let store = self.engine.store();
+        let none = AppSettings::default();
+        let own = store.state.apps.get(app).unwrap_or(&none);
+        let ends = |until: Option<u64>| until.map_or(json!("forever"), |u| json!(u));
+        let mode = |id: &str| own.rules.get(id).copied().or(rules::default_mode(id));
+        let mut all = false;
+        let mut target = id.to_string();
+        let fields = match action {
+            "block" | "unblock" | "trust" | "distrust" => {
+                let net = ip::parse_net(text("ip"));
+                target = net.map(|n| ip::show(&n)).unwrap_or_default();
+                let blocks = store.state.blocks.iter().rev();
+                let block = blocks
+                    .filter(|b| Some(b.net) == net && b.until.is_none_or(|u| u > now()))
+                    .find(|b| b.scope.as_deref().is_none_or(|s| s == app));
+                let trusted = store.state.trusted.iter().rev();
+                let trust = trusted
+                    .filter(|t| Some(t.net) == net)
+                    .find(|t| t.scope.as_deref().is_none_or(|s| s == app));
+                all = block.is_some_and(|b| b.scope.is_none())
+                    || trust.is_some_and(|t| t.scope.is_none());
+                let mut fields = json!({ "blocked": block.is_some(), "trusted": trust.is_some() });
+                if let Some(b) = block {
+                    fields["until"] = ends(b.until);
+                    fields["rule"] = json!(b.rule);
+                }
+                if let Some(note) = trust.map(|t| &t.note).or(block.map(|b| &b.detail)) {
+                    fields["note"] = json!(note);
+                }
+                fields
+            }
+            "block-account" | "unblock-account" | "trust-account" | "distrust-account" => {
+                let same = |of: &str, by: By, has: &str| {
+                    of == app && has == id && input["by"] == json!(by)
+                };
+                let mut blocks = store.state.accounts.iter();
+                let block = blocks.find(|b| same(&b.app, b.by, &b.id));
+                let mut trusted = store.state.trusted_accounts.iter();
+                let trust = trusted.find(|t| same(&t.app, t.by, &t.id));
+                let name = block.map(|b| &b.name).or(trust.map(|t| &t.name));
+                if let Some(name) = name.cloned().flatten() {
+                    target = format!("{name} ({id})");
+                }
+                let mut fields = json!({ "blocked": block.is_some(), "trusted": trust.is_some() });
+                if let Some(b) = block {
+                    fields["until"] = ends(b.until);
+                    fields["ips"] = json!(b.ips);
+                }
+                if let Some(note) = block.map(|b| &b.note).or(trust.map(|t| &t.note)) {
+                    fields["note"] = json!(note);
+                }
+                fields
+            }
+            "set-group" | "remove-group" => {
+                let mut groups = store.state.groups.iter();
+                match groups.find(|g| g.id == id && g.serves(app)) {
+                    Some(g) => {
+                        target.clone_from(&g.name);
+                        all = g.scope.is_none();
+                        let member = |m: &Member| match m.note.as_str() {
+                            "" => ip::show(&m.net),
+                            note => format!("{} ({note})", ip::show(&m.net)),
+                        };
+                        let members: Vec<_> = g.members.iter().map(member).collect();
+                        json!({ "name": g.name, "full": g.full, "all": all, "members": members })
+                    }
+                    None => {
+                        target.clear();
+                        json!({})
+                    }
+                }
+            }
+            "set-app" => {
+                target.clear();
+                let project = json!(project);
+                json!({ "mode": project[0], "body": project[1], "flood_per_minute": project[2], "countries": own.countries, "countries_only": own.countries_only })
+            }
+            "set-country" => {
+                target = text("cc").into();
+                json!({ "countries": own.countries, "countries_only": own.countries_only, "mode": mode(rules::COUNTRY) })
+            }
+            "set-network" => json!({ "out": own.networks.iter().any(|n| n == id) }),
+            "set-custom" | "remove-custom" => match own.custom.iter().find(|c| c.id == id) {
+                Some(c) => {
+                    target.clone_from(&c.name);
+                    json!({ "name": c.name, "mode": c.mode, "code": c.code })
+                }
+                None => {
+                    target.clear();
+                    json!({})
+                }
+            },
+            "set-rule" => json!({ "mode": mode(id) }),
+            "set-amount" => {
+                let normal = rules::amount_of(id).map(|a| a.normal);
+                json!({ "amount": own.amounts.get(id).copied().or(normal) })
+            }
+            "set-traps" => json!({ "traps": own.traps }),
+            "set-route" => {
+                target = route_named(text("route")).unwrap_or_default();
+                let set = own.routes.get(&target).cloned().unwrap_or_default();
+                let mut fields = json!(set);
+                // por su nombre: el id no le dice nada a nadie
+                let named = |id: &String| {
+                    let mut groups = store.state.groups.iter();
+                    groups
+                        .find(|g| g.id == *id)
+                        .map_or(id.clone(), |g| g.name.clone())
+                };
+                fields["groups"] = set.groups.iter().map(named).collect();
+                fields
+            }
+            "set-alerts" => {
+                all = true;
+                json!(store.state.alerts)
+            }
+            _ => json!({}),
+        };
+        let Value::Object(fields) = fields else {
+            unreachable!("siempre se arma con llaves")
+        };
+        Picture {
+            target,
+            all,
+            fields,
+        }
     }
 
     async fn api(&self, action: &str, body: &[u8], client: IpAddr) -> Reply {
@@ -327,6 +533,7 @@ impl Admin {
                 Ok(tokio::task::block_in_place(|| self.events(input)))
             }
             "activity" => self.activity(read(body)?),
+            "audit" => Ok(self.log.find(&read(body)?)),
             "blocks" => Ok(self.blocks(&read::<One>(body)?.app)),
             "block" => self.block(read(body)?, client),
             "accounts" => self.accounts(read(body)?),
@@ -1096,16 +1303,7 @@ impl Admin {
             StatusCode::BAD_REQUEST,
             "Escríbela así: POST /v1/auth/login, o /v1/auth/* para todo lo que cuelga",
         );
-        let text = input.route.trim();
-        let (method, path) = text.split_once(' ').unwrap_or(("*", text));
-        let (method, path) = (method.to_ascii_uppercase(), path.trim());
-        let known =
-            ["*", "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(&method.as_str());
-        if !known || !path.starts_with('/') || path.len() > 300 || path.contains(['?', '#', ' ']) {
-            return Err(bad);
-        }
-        // como se cuentan: `/users/12` es `/users/:id`
-        let route = route_of(&method, path);
+        let route = route_named(&input.route).ok_or(bad)?;
         let mut store = self.engine.store();
         let mine = store.state.groups.iter().filter(|g| g.serves(&input.app));
         let groups: Vec<String> = mine.map(|g| g.id.clone()).collect();

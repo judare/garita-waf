@@ -7,7 +7,7 @@ import { INSTALLER, Snippet } from './AddProject'
 const NOTES = INSTALLER.replace('/download/install.sh', '')
 
 /** ¿`a` es anterior a `b`? `1.9.0` lo es de `1.10.0`. */
-const older = (a: string, b: string) => {
+export const older = (a: string, b: string) => {
   const [x, y] = [a, b].map((v) => v.split('.').map(Number))
   const i = y!.findIndex((n, k) => n !== (x![k] ?? 0))
   return i >= 0 && (x![i] ?? 0) < y![i]!

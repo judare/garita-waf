@@ -25,11 +25,12 @@ const CALLS: usize = 120;
 /// Mensajes en un lote.
 const BATCH: usize = 20;
 /// Lo único que una llave de solo lectura le puede pedir al agente, diga lo que diga `TOOLS`.
-const READS: [&str; 16] = [
+const READS: [&str; 17] = [
     "account",
     "accounts",
     "activity",
     "apps",
+    "audit",
     "blocks",
     "country",
     "events",
@@ -187,6 +188,16 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "list_blocks",
             "IPs and ranges blocked right now, why and until when.",
             json!({}),
+            &[],
+        ),
+        see(
+            "list_changes",
+            "Audit log: who changed rules, blocks, trust, routes or settings in Garita, from where, and the value before and after. Newest first.",
+            json!({
+                "q": text("Part of an IP, rule, route or value"),
+                "by": text("Exactly who: an email, or the system user for the command line"),
+                "before": number("An entry's `id`: only older ones, for the next page"),
+            }),
             &[],
         ),
         see(
@@ -517,6 +528,8 @@ struct Call<'a> {
     server: &'a Server,
     user: &'a users::User,
     client: &'a str,
+    /// Con cuál llave, para la auditoría
+    via: String,
     write: bool,
     agent: String,
     app: String,
@@ -533,9 +546,14 @@ impl Call<'_> {
             body[name] = json!(self.app);
         }
         let body = body.to_string();
-        let asked = self
-            .server
-            .ask(self.user, &self.agent, action, body, self.client.into());
+        let asked = self.server.ask(
+            self.user,
+            &self.agent,
+            action,
+            body,
+            self.client.into(),
+            &self.via,
+        );
         let (status, said) = asked.await.map_err(|(_, why)| why.to_string())?;
         let said: Value = serde_json::from_str(&said).unwrap_or_default();
         if status == 200 {
@@ -598,6 +616,11 @@ impl Call<'_> {
                 let mut said = self.ask("blocks", json!({})).await?;
                 shorten(&mut said, "blocks", 200);
                 Ok(said)
+            }
+            "list_changes" => {
+                let mut body = json!({ "q": args.text("q"), "by": args.text("by") });
+                body["before"] = args.get("before");
+                self.ask("audit", body).await
             }
             "list_rules" => self.ask("rules", json!({})).await,
             "list_trusted" => {
@@ -938,6 +961,7 @@ impl Server {
             server: self,
             user,
             client,
+            via: format!("mcp:{}", key.name),
             write: key.write && tool.write,
             agent: server["id"].as_str().unwrap_or_default().into(),
             app: String::new(),

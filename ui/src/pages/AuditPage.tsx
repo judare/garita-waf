@@ -1,0 +1,290 @@
+import { useEffect, useState } from 'react'
+import { api, type Audited, type Mode, type Rules } from '../api'
+import { download, isoDate } from '../csv'
+import { ago, country, fullDate, kindName, number, ruleName } from '../format'
+import { choices, Download, Field, List, MODES, Mono, PageTitle, Part, Prop, Sheet, Status, Summary, TextButton, TextMenu, toast, useLoad } from '../kit'
+import { LOCALE, tr } from '../lang'
+
+type Page = { entries: Audited[]; more: boolean; people: string[] }
+
+/** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
+const GROUPS: [string, string, string[]][] = [
+  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-custom', 'remove-custom', 'set-traps', 'set-country', 'set-network']],
+  ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account']],
+  ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
+  ['routes', tr('Rutas', 'Routes'), ['set-route']],
+  ['settings', tr('Ajustes', 'Settings'), ['set-app', 'set-alerts']],
+]
+const ANYTHING = { q: '', by: '', group: '' }
+
+const FIELDS: Record<string, string> = {
+  blocked: tr('Bloqueado', 'Blocked'),
+  trusted: tr('De confianza', 'Trusted'),
+  until: tr('Hasta', 'Until'),
+  rule: tr('Motivo', 'Reason'),
+  note: tr('Nota', 'Note'),
+  ips: tr('También sus IP', 'Its IPs too'),
+  name: tr('Nombre', 'Name'),
+  full: tr('Entra a todo', 'Full access'),
+  members: 'IP',
+  mode: tr('Modo', 'Mode'),
+  body: tr('Datos enviados', 'Request bodies'),
+  flood_per_minute: tr('Límite por minuto', 'Limit per minute'),
+  countries: tr('Países', 'Countries'),
+  countries_only: tr('Solo entran esos', 'Only those get in'),
+  out: tr('Por fuera', 'Left out'),
+  code: tr('Código', 'Code'),
+  amount: tr('Desde cuánto', 'Threshold'),
+  traps: tr('Rutas trampa', 'Trap paths'),
+  limit: tr('Límite por minuto', 'Limit per minute'),
+  access: tr('Quién entra', 'Who gets in'),
+  off: tr('Apagada', 'Off'),
+  groups: tr('Grupos', 'Groups'),
+  skip: tr('No revisa', 'Skips'),
+  single: tr('Una a la vez', 'One at a time'),
+}
+/** En los avisos quieren decir otra cosa. */
+const ALERTS: Record<string, string> = { on: tr('Prendidos', 'On'), all: tr('También escaneos', 'Scans too'), off: tr('Proyectos sin avisos', 'Projects without alerts') }
+const fieldName = (e: Audited, field: string) => (e.action === 'set-alerts' ? ALERTS[field] : field === 'all' ? tr('En todos los proyectos', 'On every project') : FIELDS[field]) ?? field
+
+function show(field: string, v: unknown): string {
+  if (v === true) return tr('Sí', 'Yes')
+  if (v === false) return 'No'
+  if (v === null || v === undefined || v === '') return field === 'limit' ? tr('El del proyecto', "The project's") : '—'
+  if (Array.isArray(v)) return v.length ? v.map((x) => (field === 'countries' ? country(String(x)) : field === 'skip' ? kindName(String(x)) : String(x))).join(', ') : tr('Ninguno', 'None')
+  if (field === 'until') return v === 'forever' ? tr('Para siempre', 'Forever') : fullDate(Number(v))
+  if (field === 'mode' || field === 'body') return MODES.find(([m]) => m === (v as Mode))?.[1] ?? String(v)
+  if (field === 'access') return v === 'all' ? tr('Todos', 'Everyone') : tr('Solo de confianza', 'Trusted only')
+  if (field === 'rule') return ruleName(String(v))
+  if (typeof v === 'number') return number(v)
+  return String(v)
+}
+
+/** Qué se hizo, en pasado; lo que cambió va aparte. */
+function done(e: Audited): string {
+  const now = (field: string) => e.changes.find((c) => c.field === field)?.to
+  const isNew = (field: string) => e.changes.some((c) => c.field === field && c.from === null)
+  switch (e.action) {
+    case 'block':
+    case 'block-account':
+      return now('blocked') ? tr('Bloqueó', 'Blocked') : tr('Cambió el bloqueo de', 'Changed the block on')
+    case 'unblock':
+    case 'unblock-account':
+      return tr('Desbloqueó', 'Unblocked')
+    case 'trust':
+    case 'trust-account':
+      return now('trusted') ? tr('Confió en', 'Trusted') : tr('Cambió la confianza en', 'Changed the trust in')
+    case 'distrust':
+    case 'distrust-account':
+      return tr('Dejó de confiar en', 'Stopped trusting')
+    case 'set-group':
+      return isNew('name') ? tr('Creó el grupo', 'Created the group') : tr('Cambió el grupo', 'Changed the group')
+    case 'remove-group':
+      return tr('Borró el grupo', 'Deleted the group')
+    case 'set-custom':
+      return isNew('code') ? tr('Creó la regla', 'Created the rule') : tr('Cambió la regla', 'Changed the rule')
+    case 'remove-custom':
+      return tr('Borró la regla', 'Deleted the rule')
+    case 'set-rule':
+    case 'set-amount':
+      return tr('Cambió la regla', 'Changed the rule')
+    case 'set-traps':
+      return tr('Cambió las rutas trampa', 'Changed the trap paths')
+    case 'set-country':
+      return tr('Cambió el acceso de', 'Changed access for')
+    case 'set-network':
+      return now('out') ? tr('Dejó por fuera a', 'Left out') : tr('Dejó entrar a', 'Let in')
+    case 'set-route':
+      return tr('Cambió la ruta', 'Changed the route')
+    case 'set-alerts':
+      return tr('Cambió los avisos por correo', 'Changed the email alerts')
+    default:
+      return tr('Cambió el proyecto', 'Changed the project')
+  }
+}
+/** Lo que la frase ya dice. */
+const SAID = new Set(['blocked', 'trusted', 'out', 'rule'])
+const NEW = new Set(['code', 'name'])
+function summary(e: Audited): string {
+  if (/^(unblock|distrust|remove)/.test(e.action)) return ''
+  const created = e.changes.every((c) => c.from === null)
+  return e.changes
+    .filter((c) => !SAID.has(c.field) && !(created && NEW.has(c.field)) && !((c.to === '' || c.to === null || c.to === false) && c.from === null))
+    .map((c) => {
+      const name = fieldName(e, c.field)
+      // un código no cabe en un renglón
+      if (c.field === 'code') return name
+      const added = c.from === null && (created || (c.field !== 'limit' && c.field !== 'mode'))
+      if (Array.isArray(c.from) && Array.isArray(c.to)) {
+        const [a, b] = [c.from as unknown[], c.to as unknown[]]
+        const plus = b.filter((x) => !a.includes(x)).map((x) => `+${show(c.field, [x])}`)
+        const less = a.filter((x) => !b.includes(x)).map((x) => `−${show(c.field, [x])}`)
+        return `${name}: ${[...plus, ...less].join(', ')}`
+      }
+      return added || e.action === 'block' || e.action === 'block-account' ? `${name}: ${show(c.field, c.to)}` : `${name}: ${show(c.field, c.from)} → ${show(c.field, c.to)}`
+    })
+    .join(' · ')
+}
+
+const via = (e: Audited) => (e.via === 'panel' ? tr('Panel', 'Panel') : e.via === 'cli' ? tr('Terminal del servidor', 'Server terminal') : e.via.startsWith('mcp:') ? tr(`Asistente «${e.via.slice(4)}»`, `Assistant “${e.via.slice(4)}”`) : '')
+const who = (e: Audited) => e.by || tr('No se sabe', 'Unknown')
+const dayOf = (at: number) => {
+  const day = new Date(at).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })
+  return day[0]!.toUpperCase() + day.slice(1)
+}
+
+/** Quién cambió qué en Garita. Lo guarda el agente, desde la 1.2.0. */
+export function AuditPage({ app, old }: { app: string; old: boolean }) {
+  return (
+    <>
+      <PageTitle>{tr('Auditoría', 'Audit log')}</PageTitle>
+      <Summary>{tr('Los cambios que hizo una persona o un asistente. Lo que Garita bloquea sola está en Ataques.', 'Changes made by a person or an assistant. What Garita blocks on its own is in Attacks.')}</Summary>
+      {old ? <Status loading={false} error={null} empty={tr('Este servidor aún no la guarda: actualiza Garita a la 1.2.0', 'This server does not keep it yet: update Garita to 1.2.0')} /> : <Entries app={app} />}
+    </>
+  )
+}
+
+function Entries({ app }: { app: string }) {
+  const [find, setFind] = useState(ANYTHING)
+  const [q, setQ] = useState('')
+  const [older, setOlder] = useState<Page | null>(null)
+  const [open, setOpen] = useState<Audited | null>(null)
+  const query = { app, q: find.q, by: find.by, actions: GROUPS.find(([id]) => id === find.group)?.[2] ?? [] }
+  const { value, stale, error } = useLoad<Page>('audit', query, !older && !open)
+  const { value: rules } = useLoad<Rules>('rules', { app }, false)
+  const key = JSON.stringify(query)
+  useEffect(() => setOlder(null), [key])
+  // busca al dejar de escribir
+  useEffect(() => {
+    if (q === find.q) return
+    const id = setTimeout(() => setFind({ ...find, q }), 300)
+    return () => clearTimeout(id)
+  }, [q, find])
+
+  const entries = value ? [...value.entries, ...(older?.entries ?? [])] : []
+  const more = (older ?? value)?.more ?? false
+  /** Una regla de fábrica se guarda por su id. */
+  const target = (e: Audited) => {
+    if (e.action === 'set-country') return country(e.target)
+    if (e.action === 'set-network') return e.target.replace(/^isp:/, '')
+    if (e.action !== 'set-rule' && e.action !== 'set-amount') return e.target
+    const rule = rules?.rules.find((r) => r.id === e.target)
+    return rule && rule.kind !== e.target ? `${kindName(rule.kind)}: ${rule.about}` : ruleName(e.target)
+  }
+  const loadMore = async () => {
+    try {
+      const next = await api<Page>('audit', { ...query, before: entries.at(-1)?.id })
+      setOlder({ ...next, entries: [...(older?.entries ?? []), ...next.entries] })
+    } catch (e) {
+      toast((e as Error).message, true)
+    }
+  }
+  const save = async () => {
+    const { entries } = await api<Page>('audit', { ...query, all: true })
+    download(
+      tr(`auditoria-${app}`, `audit-${app}`),
+      [tr('Fecha', 'Date'), tr('Quién', 'Who'), tr('Desde', 'From'), 'IP', tr('Qué hizo', 'What'), tr('A qué', 'To what'), tr('Campo', 'Field'), tr('Antes', 'Before'), tr('Después', 'After')],
+      entries.flatMap((e) => e.changes.map((c) => [isoDate(e.at), who(e), via(e), e.ip, done(e), target(e), fieldName(e, c.field), show(c.field, c.from), show(c.field, c.to)])),
+    )
+  }
+  const days = new Map<string, Audited[]>()
+  for (const e of entries) days.set(dayOf(e.at), [...(days.get(dayOf(e.at)) ?? []), e])
+
+  return (
+    <>
+      <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <label className="flex min-w-[220px] flex-1 items-center gap-2 max-sm:w-full max-sm:flex-none">
+          <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
+          </svg>
+          <Field type="search" className="flex-1" placeholder={tr('Buscar IP, regla, ruta o persona', 'Search IP, rule, route or person')} value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        <TextMenu label={tr('Todos los cambios', 'All changes')} value={find.group} options={[['', tr('Todos los cambios', 'All changes')], ...GROUPS.map(([id, label]) => [id, label] as const)]} onChange={(group) => setFind({ ...find, q, group })} />
+        <TextMenu label={tr('Todas las personas', 'Everyone')} value={find.by} options={choices(tr('Todas las personas', 'Everyone'), (value?.people ?? []).filter(Boolean).map((name) => ({ name })), find.by)} onChange={(by) => setFind({ ...find, q, by })} />
+        <Download disabled={!entries.length} onClick={save} />
+      </div>
+      <div className={`transition-opacity ${stale && value ? 'opacity-50' : ''}`}>
+        {[...days].map(([day, list]) => (
+          <section key={day} className="mt-6">
+            <h2 className="pb-2 text-[13px] font-semibold">{day}</h2>
+            <List>
+              {list.map((e) => {
+                const text = summary(e)
+                return (
+                  <button key={e.id} type="button" onClick={() => setOpen(e)} className="flex w-full items-start gap-x-5 border-b border-fill/[.07] py-3 text-left text-[14px] leading-5 transition-colors hover:bg-fill/[.04] max-sm:flex-col">
+                    <span className="min-w-0 flex-1 max-sm:w-full">
+                      <span className="block truncate">
+                        <span className="text-ink-2">{done(e)}</span> <b className="font-semibold">{target(e)}</b>
+                      </span>
+                      {text && <span className="block truncate text-[13px] text-ink-3">{text}</span>}
+                    </span>
+                    <span className="shrink-0 text-right text-[12.5px] text-ink-3 max-sm:text-left">
+                      <span className="block max-w-[260px] truncate text-ink-2">{who(e)}</span>
+                      <span title={fullDate(e.at)}>
+                        {via(e) && e.via !== 'panel' && `${via(e)} · `}
+                        {new Date(e.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })} · {ago(e.at)}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </List>
+          </section>
+        ))}
+        {more && (
+          <div className="mt-4 text-center">
+            <TextButton tone="accent" onClick={() => void loadMore()}>
+              {tr('Ver más', 'See more')}
+            </TextButton>
+          </div>
+        )}
+      </div>
+      {!entries.length && <Status loading={!value} error={error} empty={find.q || find.by || find.group ? tr('Nada coincide', 'No matches') : tr('Aún no hay cambios', 'No changes yet')} />}
+      {open && <Detail e={open} target={target(open)} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
+
+function Detail({ e, target, onClose }: { e: Audited; target: string; onClose: () => void }) {
+  const text = (field: string, v: unknown) =>
+    field === 'code' && v ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px]">{String(v)}</pre> : show(field, v)
+  return (
+    <Sheet
+      onClose={onClose}
+      title={
+        <h2 className="break-words text-[20px] font-bold leading-6 tracking-[-0.02em]">
+          {done(e)} {target}
+        </h2>
+      }
+    >
+      <dl>
+        <Prop label={tr('Quién', 'Who')}>{who(e)}</Prop>
+        <Prop label={tr('Cuándo', 'When')}>{fullDate(e.at)}</Prop>
+        {via(e) && <Prop label={tr('Desde', 'From')}>{via(e)}</Prop>}
+        {e.ip && e.via !== 'cli' && <Prop label="IP"><Mono>{e.ip}</Mono></Prop>}
+        {e.all && <Prop label={tr('Dónde', 'Where')}>{tr('Todos los proyectos', 'Every project')}</Prop>}
+      </dl>
+      <div className="mt-6 space-y-5">
+        {e.changes.map((c) => (
+          <Part key={c.field} label={fieldName(e, c.field)}>
+            <div className="space-y-1.5 text-[13.5px] leading-5">
+              {c.from !== null && (
+                <div className="break-words rounded-[10px] bg-bad/[.08] px-3 py-2">
+                  <span className="sr-only">{tr('Antes', 'Before')}: </span>
+                  {text(c.field, c.from)}
+                </div>
+              )}
+              {c.to !== null && (
+                <div className="break-words rounded-[10px] bg-good/[.1] px-3 py-2">
+                  <span className="sr-only">{tr('Después', 'After')}: </span>
+                  {text(c.field, c.to)}
+                </div>
+              )}
+            </div>
+          </Part>
+        ))}
+      </div>
+    </Sheet>
+  )
+}

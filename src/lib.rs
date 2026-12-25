@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod activity;
 pub mod admin;
 pub mod alerts;
+pub mod audit;
 pub mod body;
 pub mod bots;
 pub mod cli;

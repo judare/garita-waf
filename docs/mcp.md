@@ -25,7 +25,7 @@ En los demás, la misma dirección y el mismo encabezado. Los conectores de clau
 
 | Para | Herramientas |
 |---|---|
-| Ver | `list_servers`, `get_overview`, `get_traffic`, `list_requests`, `list_attacks`, `get_ip_activity`, `list_blocks`, `list_rules`, `list_routes`, `list_trusted`, `list_networks`, `get_country`, `list_accounts`, `get_account` |
+| Ver | `list_servers`, `get_overview`, `get_traffic`, `list_requests`, `list_attacks`, `get_ip_activity`, `list_blocks`, `list_changes`, `list_rules`, `list_routes`, `list_trusted`, `list_networks`, `get_country`, `list_accounts`, `get_account` |
 | Reglas propias | `rule_guide` (la guía, [`custom-rules.md`](custom-rules.md)), `try_rule`, `save_rule`, `remove_rule` |
 | Bloquear y confiar | `block_ip`, `unblock_ip`, `trust_ip`, `untrust_ip`, `save_group`, `remove_group`, `set_account` |
 | Ajustes | `set_project`, `set_rule`, `set_traps`, `set_country`, `set_network`, `set_route` |

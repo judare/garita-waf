@@ -18,6 +18,11 @@ pub enum Order {
         action: String,
         body: String,
         client: String,
+        /// Quién es y por dónde lo pide, para la auditoría (`audit::Author`). Un cloud viejo no lo manda
+        #[serde(default)]
+        by: String,
+        #[serde(default)]
+        via: String,
     },
     /// El aviso `id` ya se mandó, o no se pudo
     Alerted { id: String, error: Option<String> },

@@ -126,6 +126,13 @@ try {
   ok("nadie bloquea la IP que está usando", (await api("block", { app: "tienda", ip: "9.1.1.1", minutes: 60, note: "" }, mine)).status === 409);
   await api("set-custom", { app: "tienda", name: "cerrado", code: "return request.path === '/cerrado'", conditions: null, mode: "block" }, mine);
   ok("una regla propia también", (await uno.visit("/cerrado", "7.1.1.3")).status === 403 && (await uno.visit("/abierto", "7.1.1.4")).status === 200);
+  r = await api("audit", { app: "tienda" }, mine);
+  ok("la auditoría dice quién, desde dónde y qué", r.entries?.length === 2 && r.entries.every((e) => e.by === ana.email && e.via === "panel" && e.ip === "9.1.1.1") && r.entries[0].target === "cerrado" && r.entries[1].target === "7.1.1.2" && r.entries[1].changes.some((c) => c.field === "blocked" && !c.from && c.to), r);
+  await api("set-rule", { app: "tienda", id: "vpn", mode: "off" }, mine);
+  await api("set-rule", { app: "tienda", id: "vpn", mode: "off" }, mine);
+  await api("set-rule", { app: "tienda", id: "tor", mode: "raro" }, mine);
+  r = await api("audit", { app: "tienda", actions: ["set-rule"] }, mine);
+  ok("lo que no cambió o no se pudo no se anota", r.entries.length <= 1 && !JSON.stringify(r).includes("raro"), r);
   r = await Promise.all(Array.from({ length: 60 }, () => api("overview", { app: "tienda", hours: 24 }, mine)));
   ok("60 preguntas a la vez por una conexión", r.every((x) => x.status === 200 && x.total), r.find((x) => x.status !== 200));
   ok("una acción inventada", (await api("no-existe", {}, mine)).status === 404 && (await api("..%2fx", {}, mine)).status === 400);
