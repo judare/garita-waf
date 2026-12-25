@@ -23,7 +23,7 @@ const said = [
 const SAME = new Set([
   'WordPress, Joomla, Drupal, Magento', 'UNION SELECT', "' OR '1'='1", 'OR 1=1', 'SLEEP, BENCHMARK, WAITFOR', 'EXTRACTVALUE, LOAD_FILE, INTO OUTFILE',
   'Log4Shell: ${jndi:…}', 'Shellshock: () { :; };', 'php://, gopher://, file:///etc', '<script>, <iframe>', 'javascript:', 'onerror=, onload=',
-  'sqlmap, nuclei, ffuf, nikto, Artex…', 'Puppeteer, Playwright, Selenium, PhantomJS', 'HAVING 1=1', 'Error', 'Not found\\n', 'text/plain',
+  'sqlmap, nuclei, ffuf, nikto, Artex…', 'Puppeteer, Playwright, Selenium, PhantomJS', 'HAVING 1=1', 'Text4Shell: ${script:…}, ${dns:…}', 'Error', 'Not found\\n', 'text/plain',
 ])
 const known = read('ui/src/server.ts')
 const missing = [...new Set(said)].filter((text) => !SAME.has(text) && !known.includes(`${text}': '`) && !known.includes(`${text}": "`) && !known.includes(`  ${text}: '`))

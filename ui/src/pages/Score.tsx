@@ -50,6 +50,24 @@ export function Score(p: Props) {
   )
 }
 
+/** Cuáles faltan por su nombre; si son muchas, las primeras y el resto al tocar. */
+function Missing({ names, of }: { names: string[]; of: number }) {
+  const [all, setAll] = useState(false)
+  const few = 3
+  const shown = all || names.length <= few + 1 ? names : names.slice(0, few)
+  return (
+    <p className="pt-0.5 text-[12.5px] leading-[18px] text-ink-3">
+      {names.length === of ? tr('Faltan todas: ', 'All missing: ') : tr(`${names.length === 1 ? 'Falta' : 'Faltan'} ${names.length} de ${of}: `, `${names.length} of ${of} missing: `)}
+      <span className="text-ink-2">{shown.join(' · ')}</span>
+      {shown.length < names.length && (
+        <button type="button" onClick={() => setAll(true)} className="whitespace-nowrap pl-1.5 text-accent hover:underline">
+          {tr(`y ${names.length - shown.length} más`, `and ${names.length - shown.length} more`)}
+        </button>
+      )}
+    </p>
+  )
+}
+
 function Tips({ project: p, rules, reload, find, onRules, onClose }: Props & { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const { value, checks } = score(p, rules)
@@ -85,7 +103,8 @@ function Tips({ project: p, rules, reload, find, onRules, onClose }: Props & { o
                     {c.title}
                     <span className="text-[12.5px] font-semibold tabular-nums text-good">+{up}</span>
                   </p>
-                  <p className="pt-0.5 text-[12.5px] leading-[18px] text-ink-3">{c.about}</p>
+                  {c.about && <p className="pt-0.5 text-[12.5px] leading-[18px] text-ink-3">{c.about}</p>}
+                  {c.missing.length > 0 && (!c.about || c.missing.length < c.of) && <Missing names={c.missing} of={c.of} />}
                   {c.logged > 0 && (
                     <button type="button" onClick={() => (onClose(), find(c.rules.length === 1 ? { rule: c.rules[0] } : { kind: c.icon, action: 'monitored' }))} className="pt-1 text-[12.5px] leading-[18px] text-warn hover:underline">
                       {tr(`Registró ${plural(c.logged, 'caso', 'casos')}: míralos antes ›`, `Logged ${plural(c.logged, 'case', 'cases')}: look at them first ›`)}

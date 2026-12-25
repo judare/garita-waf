@@ -14,6 +14,9 @@ export type Check = {
   has: number
   /** Las reglas que pasan a Bloquear; vacío = se hace de otra forma */
   rules: string[]
+  /** Cómo se llaman, si son parte de un grupo, y de cuántas */
+  missing: string[]
+  of: number
   /** Lo que registraron sin detener: conviene mirarlo antes */
   logged: number
   /** Subirla es bloquear los ataques de todo el proyecto, los del cuerpo, o escribir rutas */
@@ -37,18 +40,20 @@ export function score(p: Project, { rules, traps }: Rules): { value: number; che
       id, icon, title, about, weight,
       has: list.reduce((sum, r) => sum + WORTH[r.mode], 0) / list.length,
       rules: open.map((r) => r.id),
+      // sin el ejemplo que sigue a los dos puntos
+      missing: list.length > 1 ? open.map((r) => r.about.split(': ')[0]!) : [],
+      of: list.length,
       logged: open.reduce((sum, r) => sum + (r.mode === 'monitor' ? r.count : 0), 0),
       how: 'rules',
     })
   }
   const one = (id: string) => rules.filter((r) => r.id === id)
-  const rejects = tr('Lo que encuentren se rechaza', 'What they find is rejected')
-  for (const [kind, weight] of Object.entries(KINDS)) add(kind, kind, kindName(kind), rejects, weight, rules.filter((r) => r.kind === kind && !r.strict && r.id !== 'trap'))
+  for (const [kind, weight] of Object.entries(KINDS)) add(kind, kind, kindName(kind), '', weight, rules.filter((r) => r.kind === kind && !r.strict && r.id !== 'trap'))
   if (p.proxied) {
     checks.push({
       id: 'body', icon: 'body', title: tr('Ataques en los datos enviados', 'Attacks in the data sent'),
       about: tr('Formularios y JSON. Si tu app recibe SQL o HTML a propósito, exceptúa esas rutas', 'Forms and JSON. If your app takes SQL or HTML on purpose, make an exception for those routes'),
-      weight: 15, has: WORTH[p.body], rules: [], logged: 0, how: 'body',
+      weight: 15, has: WORTH[p.body], rules: [], missing: [], of: 1, logged: 0, how: 'body',
     })
     add('file', 'file', tr('Archivos peligrosos', 'Dangerous files'), tr('Programas y código que se suben como si fueran una foto', 'Programs and code uploaded as if they were a photo'), 8, rules.filter((r) => r.kind === 'file' && !BY_CHOICE.includes(r.id)))
     const size = rules.find((r) => r.id === 'size')?.amount?.value
@@ -64,7 +69,7 @@ export function score(p: Project, { rules, traps }: Rules): { value: number; che
   checks.push({
     id: 'traps', icon: 'probe', title: tr('Rutas trampa', 'Trap paths'),
     about: tr('Inventa rutas que tu app no tiene: quien las pida queda bloqueado', 'Make up paths your app does not have: whoever asks for one is blocked'),
-    weight: 3, has: traps.length ? 1 : 0, rules: [], logged: 0, how: 'traps',
+    weight: 3, has: traps.length ? 1 : 0, rules: [], missing: [], of: 1, logged: 0, how: 'traps',
   })
 
   const all = checks.reduce((sum, c) => sum + c.weight, 0)
@@ -74,7 +79,7 @@ export function score(p: Project, { rules, traps }: Rules): { value: number; che
     checks.unshift({
       id: 'mode', icon: 'url', title: tr('Bloquear ataques', 'Block attacks'),
       about: tr('Hoy no se rechaza nada en este proyecto', 'Nothing is rejected on this project today'),
-      weight: (all * value * (1 - WORTH[p.mode])) / 100, has: 0, rules: [], logged: 0, how: 'mode',
+      weight: (all * value * (1 - WORTH[p.mode])) / 100, has: 0, rules: [], missing: [], of: 1, logged: 0, how: 'mode',
     })
   // 100 es todo: con algo pendiente se queda en 99
   const now = value * WORTH[p.mode]

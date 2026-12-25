@@ -10,6 +10,7 @@ export const KINDS: Record<string, string> = {
   xss: 'XSS',
   tool: tr('Herramienta de ataque', 'Attack tool'),
   file: tr('Archivo peligroso', 'Dangerous file'),
+  encoded: tr('Número disfrazado', 'Disguised number'),
   tor: 'Tor',
   vpn: 'VPN',
   flood: tr('Exceso de solicitudes', 'Too many requests'),

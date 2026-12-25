@@ -586,9 +586,9 @@ export const Heading = ({ children }: { children: ReactNode }) => (
   <h2 className="text-[13px] font-medium text-ink-3">{children}</h2>
 )
 
-const HINT = 260
+const HINT = 300
 /** Una "i" con la explicación: sale al pasar el mouse, al enfocarla o al tocarla. */
-export function Hint({ label, children }: { label: string; children: string }) {
+export function Hint({ label, children }: { label: string; children: ReactNode }) {
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLDivElement>(null)

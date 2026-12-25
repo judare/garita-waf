@@ -10,7 +10,9 @@ use std::sync::LazyLock;
 
 const CRLF: &str = "header-injection";
 /// Lo que se busca en los demás encabezados: ahí solo cabe lo que no puede ser otra cosa.
-const IN_HEADERS: [&str; 5] = [
+const IN_HEADERS: [&str; 7] = [
+    "expression",
+    "next-middleware",
     "jndi",
     "shell-download",
     "shell-exec",
@@ -34,6 +36,8 @@ pub enum Kind {
     Tool,
     /// Los archivos que se suben: los mira `files.rs`
     File,
+    /// Un número escrito para que no lo parezca: 0x1F, 0b101
+    Encoded,
 }
 
 pub struct Rule {
@@ -61,6 +65,29 @@ fn rule(id: &'static str, kind: Kind, instant: bool, about: &'static str, re: &s
         re: Regex::new(re).expect(id),
     }
 }
+
+/// Un dato que es todo él un número así, no un texto que lo menciona. Las direcciones y transacciones de
+/// criptomonedas (0x y 40 o 64 letras) se escriben así de verdad: pasan.
+static ENCODED: LazyLock<String> = LazyLock::new(|| {
+    let hex = "[0-9a-f]";
+    let number = format!(
+        r"(?:[+-]?0(?:x(?:{hex}{{1,39}}|{hex}{{41,63}}|{hex}{{65,}})|b[01]+|o[0-7]+)|x'{hex}+'|b'[01]+')"
+    );
+    [
+        // a=0x1F&b=2
+        format!(r"(?:^|&)[^=&\s]{{1,100}}=\s{{0,3}}{number}\s{{0,3}}(?:$|&)"),
+        // "a": "0x1F"
+        format!(r#""\s{{0,5}}:\s{{0,5}}(?:"\s{{0,3}}{number}\s{{0,3}}"|{number}\s{{0,5}}[,}}\]])"#),
+        // ["0x1F", "0x2"]
+        format!(r#"[\[,]\s{{0,5}}"\s{{0,3}}{number}\s{{0,3}}"\s{{0,5}}[\],]"#),
+        // <a>0x1F</a>
+        format!(r">\s{{0,5}}{number}\s{{0,5}}</"),
+        // el campo de un formulario con archivos llega en su propio renglón
+        format!(r"\n[ \t]{{0,3}}{number}[ \t]{{0,3}}(?:\n|$)"),
+    ]
+    .join("|")
+    .replacen("", "(?i)", 1)
+});
 
 fn strict(id: &'static str, about: &'static str, re: &str) -> Rule {
     Rule {
@@ -278,7 +305,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             false,
             "Expresiones de Java: Spring4Shell, OGNL, SpEL",
-            r"(?i)\bclass\.module\.classloader\b|#_memberaccess\b|%\{\s{0,5}\(?#\w{1,40}|\bT\(\s{0,5}java\.lang\.\w{1,40}\s{0,5}\)|\$\w{1,40}\.getClass\(\)",
+            r"(?i)\bclass\.module\.classloader\b|#_memberaccess\b|\(#\w{1,40}\s{0,5}=\s{0,5}@[a-z][a-z0-9_.]{2,60}@|%\{\s{0,5}\(?#\w{1,40}|\bT\(\s{0,5}java\.lang\.\w{1,40}\s{0,5}\)|\$\w{1,40}\.getClass\(\)",
         ),
         rule(
             "template-code",
@@ -293,6 +320,63 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             false,
             "Inclusiones del servidor: <!--#exec",
             r"(?i)<!--\s{0,5}#\s{0,5}(?:exec|include|echo|config|printenv)\b",
+        ),
+        // --- Fallas conocidas, por lo que mandan
+        rule(
+            "react-flight",
+            Rce,
+            true,
+            "React2Shell: componentes de servidor de React y Next.js",
+            r#"\$[0-9a-fA-F]{1,6}:(?:[a-zA-Z0-9_]{1,30}:){0,4}(?:constructor|__proto__|prototype)\b|"status"\s{0,5}:\s{0,5}"resolved_model"|"_formData"\s{0,5}:\s{0,5}\{\s{0,5}"get"\s{0,5}:\s{0,5}"\$"#,
+        ),
+        rule(
+            "php-session-upload",
+            Rce,
+            false,
+            "PHP2Shell: sesión de PHP dentro de un formulario con archivos",
+            r"(?:^|\n)PHP_SESSION_UPLOAD_PROGRESS\s{0,3}\n|(?:\[[^\]\n]{0,40}\]){24}",
+        ),
+        rule(
+            "php-gadget",
+            Rce,
+            false,
+            "Fallas de PHP: ThinkPHP, PEAR, Laravel Ignition",
+            r"(?i)[\\/]think[\\/]\w{1,40}[\\/]invokefunction|\bfunction=call_user_func(?:_array)?\b|\+?\bconfig-create\b[ +]{1,3}/|MakeViewVariableOptionalSolution",
+        ),
+        rule(
+            "object-gadget",
+            Rce,
+            false,
+            "Objetos que corren código al abrirse: Fastjson, YAML, .NET",
+            r#"(?i)"@type"\s{0,5}:\s{0,5}"L?(?:com\.sun|com\.mchange|org\.apache|java|javax)\.|!!(?:javax?\.|com\.sun\.|python/(?:object|module|name))|!ruby/object|\bSystem\.Windows\.Data\.ObjectDataProvider\b|\bTypeConfuseDelegate\b"#,
+        ),
+        rule(
+            "text-lookup",
+            Rce,
+            true,
+            "Text4Shell: ${script:…}, ${dns:…}",
+            r"(?i)\$\{\s{0,5}(?:script:\w{1,20}:|dns:address\|?|url:UTF-?8:)",
+        ),
+        rule(
+            "node-code",
+            Rce,
+            false,
+            "Código de Node que abre programas",
+            r#"(?i)\bprocess\.mainModule\b|\bprocess\.binding\s{0,3}\(|\brequire\s{0,3}\(\s{0,3}['"](?:node:)?child_process['"]\s{0,3}\)\s{0,3}\.\s{0,3}(?:exec|spawn|fork)"#,
+        ),
+        rule(
+            "reverse-shell",
+            Rce,
+            false,
+            "Consola hacia afuera: /dev/tcp, mkfifo",
+            r"(?i)/dev/(?:tcp|udp)/[a-z0-9_.-]{1,60}/\d|\b(?:ba|z|da)?sh\s{1,5}-i\s{0,5}[>&0-9]{1,4}|\bmkfifo\s{1,5}/tmp/|\bnc(?:at)?\s{1,5}(?:-\w{1,5}\s{1,5}){0,3}-e\s{1,5}/bin/",
+        ),
+        rule(
+            "next-middleware",
+            Operator,
+            true,
+            "Saltarse el control de acceso de Next.js",
+            r"\b(?:src/)?middleware(?::(?:src/)?middleware){2,}|\bpages/_middleware\b",
         ),
         rule(
             "jndi",
@@ -413,6 +497,21 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             false,
             "Páginas metidas en un dato: data:text/html",
             r#"(?i)\bdata:(?:text/html|application/xhtml\+xml)\s{0,5}[;,]|<\s{0,5}base\s[^>]{0,80}\bhref\s{0,5}=|<\s{0,5}meta\s[^>]{0,80}http-equiv\s{0,5}=\s{0,5}["']?refresh"#,
+        ),
+        // --- Números disfrazados
+        rule(
+            "encoded-sql",
+            Sqli,
+            false,
+            "SQL en hexadecimal: OR 0x31=0x31",
+            r"(?i)\b(?:or|and|xor|having)[\s(]{1,10}0(?:x[0-9a-f]{1,64}|b[01]{1,64})\s{0,10}(?:=|<|>|like\b)|\b(?:concat(?:_ws)?|char|unhex|group_concat)\s{0,5}\(\s{0,5}0x[0-9a-f]",
+        ),
+        rule(
+            "encoded-number",
+            Encoded,
+            false,
+            "Un número en hexadecimal, binario u octal: 0x1F, 0b101",
+            &ENCODED,
         ),
         // --- Archivos que se suben
         file("file-virus", "Virus de prueba (EICAR)"),
@@ -644,6 +743,10 @@ pub fn default_mode(id: &str) -> Option<Mode> {
     if ["file-macro", "file-script", "file-zip"].contains(&id) {
         return Some(Mode::Monitor);
     }
+    // hay apps que los usan: colores, máscaras, contratos
+    if id == "encoded-number" {
+        return Some(Mode::Monitor);
+    }
     if let Some(rule) = find(id) {
         return Some(if rule.strict { Mode::Off } else { Mode::Block });
     }
@@ -718,7 +821,8 @@ fn decode(text: &str, plus: bool) -> String {
 fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
     RULES.iter().find_map(|rule| {
         let applies = match part {
-            Part::Path => rule.kind != Kind::Tool,
+            // `/color/0xff` es parte de la dirección, no un dato
+            Part::Path => !matches!(rule.kind, Kind::Tool | Kind::Encoded),
             Part::Agent => matches!(rule.kind, Kind::Tool | Kind::Rce),
             Part::Headers => IN_HEADERS.contains(&rule.id),
             Part::Query => !rule.path_only && rule.kind != Kind::Tool,

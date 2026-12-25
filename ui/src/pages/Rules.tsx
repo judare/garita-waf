@@ -7,6 +7,7 @@ import { RuleEditor } from './RuleEditor'
 import { country, kindName, number, plural } from '../format'
 import { act, Countries, Heading, Hint, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
+import { EXAMPLES } from '../examples'
 import { tr } from '../lang'
 
 /** Qué busca cada tipo, para quien no conoce los nombres. */
@@ -18,6 +19,7 @@ const ABOUT: Record<string, string> = {
   operator: tr('Meten operadores de Mongo o cambian objetos de JavaScript', 'Send Mongo operators or tamper with JavaScript objects'),
   xss: tr('Meten código para que corra en el navegador de otra persona', "Send code to run in someone else's browser"),
   tool: tr('Programas de ataque conocidos: sqlmap, nikto', 'Known attack tools: sqlmap, nikto'),
+  encoded: tr('Mandan un número como 0x1F o 0b101 para esconder su valor, en la URL o en los datos', 'Send a number as 0x1F or 0b101 to hide its value, in the URL or the data'),
   file: tr('Suben un programa o código, muchas veces como si fuera una foto. Se mira el nombre y el comienzo de cada archivo', 'Upload a program or code, often posing as a photo. The name and the start of each file are checked'),
 }
 /** Qué pasa con lo que se detecta. */
@@ -336,7 +338,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                 <Line
                   key={r.id}
                   title={r.about}
-                  detail={r.kind === 'file' ? tr('Bloquea la IP a los 10 en una hora', 'Blocks the IP after 10 in an hour') : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt}
+                  detail={<About id={r.id} blocks={r.kind === 'encoded' ? tr('Nunca bloquea la IP', 'Never blocks the IP') : r.kind === 'file' ? tr('Bloquea la IP a los 10 en una hora', 'Blocks the IP after 10 in an hour') : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} />}
                   count={r.count} onCount={() => find({ rule: r.id })}
                   end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
                 />
@@ -355,7 +357,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                   <Line
                     key={r.id}
                     title={r.about}
-                    detail={blocksAt}
+                    detail={<About id={r.id} blocks={blocksAt} />}
                     warning={r.uses?.length ? tr(`Tu app sí usa ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` y ${r.uses.length - 3} más` : ''}`, `Your app does use ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` and ${r.uses.length - 3} more` : ''}`) : undefined}
                     count={r.count} onCount={() => find({ rule: r.id })}
                     end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
@@ -368,6 +370,20 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
         </Sheet>
       )}
     </>
+  )
+}
+
+/** Lo que sale en la "i" de una regla. Una más nueva que el panel solo dice cuándo bloquea. */
+function About({ id, blocks }: { id: string; blocks: string }) {
+  const e = EXAMPLES[id]
+  if (!e) return blocks
+  return (
+    <span className="block py-0.5">
+      <span className="block">{e.what}</span>
+      {e.example && <code className="mt-2 block break-words rounded-[7px] bg-fill/[.07] px-2 py-1 font-mono text-[11.5px] leading-[17px] text-ink-2">{e.example}</code>}
+      {e.cve && <span className="mt-2 block whitespace-pre-line text-[12px] font-medium leading-[18px] text-warn">{e.cve}</span>}
+      <span className="mt-1.5 block text-[12px] leading-[18px] text-ink-3">{blocks}</span>
+    </span>
   )
 }
 
@@ -437,7 +453,7 @@ const Table = ({ title, hint, children }: { title: string; hint?: string; childr
 )
 
 /** Nombre a la izquierda, con su explicación en la "i"; a la derecha, cuántas veces saltó y qué se hace, siempre en la misma columna. */
-function Line(p: { icon?: string; title: string; detail?: string; warning?: string; more?: string; count?: number; onCount?: () => void; end: ReactNode; onOpen?: () => void }) {
+function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: string; more?: string; count?: number; onCount?: () => void; end: ReactNode; onOpen?: () => void }) {
   const last = p.title.lastIndexOf(' ') + 1
   return (
     <div className="flex items-center gap-x-3 border-b border-fill/[.07]">

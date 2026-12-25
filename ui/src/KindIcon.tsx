@@ -61,6 +61,8 @@ const ICONS: Record<string, ReactNode> = {
   ),
   // rayo
   flood: <path d="M11.2 2.5 4.3 11.4h5l-.7 6.1 7.1-8.9h-5.1z" />,
+  // numeral
+  encoded: <path d="M7.9 3.2 6.3 16.8M13.7 3.2l-1.6 13.6M3.4 7.4h13.8M2.8 12.6h13.8" />,
   // regla
   size: <path d="M2.6 6.6h14.8v6.8H2.6zM6 6.6v2.8M9 6.6v3.8M12 6.6v2.8M15 6.6v2.8" />,
   // a ver qué hay

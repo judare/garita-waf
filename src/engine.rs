@@ -1358,6 +1358,9 @@ impl Engine {
         let monitored = !policy.stops(mode, rule);
         let action = if monitored {
             Action::Monitored
+        } else if rule.kind == Kind::Encoded {
+            // es un dato mal escrito: se rechaza, pero no dice que la IP ataque
+            Action::Denied
         } else if self.strike(&r.app.id, client, from_body, rule.instant) {
             Action::Blocked
         } else {

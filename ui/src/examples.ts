@@ -1,0 +1,83 @@
+import { tr } from './lang'
+
+/** Lo que cuenta la "i" de cada regla: qué logra quien ataca, cómo se ve y la falla más conocida que lo usa. */
+export type Example = { what: string; example?: string; cve?: string }
+
+export const EXAMPLES: Record<string, Example> = {
+  // rutas
+  dotfile: { what: tr('Buscan contraseñas y llaves que quedaron publicadas con la app', 'They look for passwords and keys published with the app by mistake'), example: 'GET /.env' },
+  cms: { what: tr('Prueban si hay un WordPress viejo o con un complemento vulnerable', 'They check for an old WordPress or a vulnerable plugin'), example: 'GET /wp-login.php' },
+  'script-extension': { what: tr('Buscan páginas con fallas, o la puerta que dejó otro atacante', 'They look for vulnerable pages, or the backdoor another attacker left'), example: 'GET /shell.php', cve: 'CVE-2024-4577 · PHP-CGI' },
+  'leaked-file': { what: tr('Un respaldo olvidado trae toda la base de datos', 'A forgotten backup holds the whole database'), example: 'GET /backup.sql' },
+  'admin-panel': { what: tr('Entran a la base por un panel sin proteger', 'They reach the database through an unprotected panel'), example: 'GET /phpmyadmin/' },
+  'framework-debug': { what: tr('Las páginas de depuración muestran llaves, y algunas corren código', 'Debug pages show keys, and some run code'), example: 'GET /actuator/env', cve: 'CVE-2022-22947 · Spring Cloud Gateway' },
+  appliance: { what: tr('Prueban fallas de equipos de red en cualquier servidor', 'They try network device flaws on any server'), example: 'GET /remote/fgt_lang?lang=…', cve: 'CVE-2018-13379 · FortiOS' },
+  'strict-hidden': { what: tr('Cualquier nombre con punto adelante, no solo los conocidos', 'Any name starting with a dot, not only the known ones'), example: 'GET /.config-old/' },
+  'strict-files': { what: tr('Archivos que casi nunca se publican a propósito', 'Files that are almost never published on purpose'), example: 'GET /private.key' },
+  'strict-scripts': { what: tr('Páginas de lenguajes que tal vez tu app no usa', 'Pages in languages your app may not use'), example: 'GET /index.action', cve: 'CVE-2017-5638 · Struts' },
+  'strict-panels': { what: tr('Servicios internos que alguien pudo dejar abiertos', 'Internal services someone may have left open'), example: 'GET /solr/' },
+  // archivos del servidor
+  'dot-dot-slash': { what: tr('Suben de carpeta hasta leer archivos que no son de la app', 'They climb folders to read files outside the app'), example: '?file=../../../etc/hosts', cve: 'CVE-2021-41773 · Apache' },
+  'sensitive-file': { what: tr('Piden los archivos con que se prueba si la falla existe', 'They ask for the files used to test whether the flaw exists'), example: '?file=/etc/passwd' },
+  'null-byte': { what: tr('Corta el nombre del archivo para saltarse la revisión de la extensión', 'It cuts the file name short to get past the extension check'), example: 'a.php%00.jpg' },
+  'file-scheme': { what: tr('Hacen que el servidor abra archivos o servicios internos', 'They make the server open files or internal services'), example: 'php://filter/resource=index' },
+  'xml-entity': { what: tr('Un XML que, al abrirse, lee archivos del servidor', 'An XML that reads server files when opened'), example: '<!ENTITY x SYSTEM "file:///etc/hosts">' },
+  // operadores
+  'proto-pollution': { what: tr('Cambia todos los objetos de JavaScript a la vez, por ejemplo para volverse administrador', 'Changes every JavaScript object at once, for example to become an admin'), example: '{"__proto__":{"admin":true}}', cve: 'CVE-2019-10744 · Lodash' },
+  'nosql-operator': { what: tr('Convierte la contraseña en una condición que siempre se cumple', 'Turns the password into a condition that is always true'), example: '{"password":{"$ne":""}}' },
+  'ldap-xpath': { what: tr('Cierra el filtro y agrega otro que acepta a cualquiera', 'Closes the filter and adds one that accepts anyone'), example: '*)(uid=*' },
+  'header-injection': { what: tr('Un salto de línea para meter encabezados o cookies en la respuesta', 'A line break to slip headers or cookies into the response'), example: '%0d%0aSet-Cookie: a=1' },
+  'next-middleware': { what: tr('Un encabezado interno hace creer que el control de acceso ya se hizo', 'An internal header makes the app believe access was already checked'), example: 'x-middleware-subrequest: middleware:middleware:…', cve: 'CVE-2025-29927 · Next.js' },
+  // SQL
+  'union-select': { what: tr('Pega los datos de otra tabla a la respuesta', "Adds another table's data to the response"), example: "1' UNION SELECT email, password…" },
+  'quote-tautology': { what: tr('Una condición siempre cierta para entrar sin contraseña', 'An always-true condition to get in without a password'), example: "' OR '1'='1" },
+  'numeric-tautology': { what: tr('Lo mismo, donde se espera un número', 'The same, where a number is expected'), example: '5 OR 1=1' },
+  'quote-comment': { what: tr('Borra el resto de la consulta, como la revisión de la contraseña', 'Drops the rest of the query, such as the password check'), example: "admin'--" },
+  'stacked-query': { what: tr('Termina tu consulta y agrega otra', 'Ends your query and adds another one'), example: '1; DROP TABLE users' },
+  'time-based': { what: tr('Hace esperar a la base: si la respuesta tarda, la falla existe', 'Makes the database wait: if the answer is slow, the flaw exists'), example: '1 AND SLEEP(5)' },
+  'schema-probe': { what: tr('Pide los nombres de tus tablas para saber qué llevarse', 'Asks for your table names to know what to take'), example: '…FROM information_schema.tables' },
+  'sql-function': { what: tr('Lee o escribe archivos desde la base, o saca datos por los errores', 'Reads or writes files from the database, or gets data out through errors'), example: "LOAD_FILE('/etc/hosts')" },
+  subselect: { what: tr('Una consulta dentro de otra para sacar datos de a poco', 'A query inside another to take data bit by bit'), example: '(SELECT password FROM users LIMIT 1)' },
+  'sql-procedure': { what: tr('Pasa de la base al sistema operativo o a la red', 'Goes from the database to the operating system or the network'), example: "EXEC xp_cmdshell 'dir'" },
+  'having-probe': { what: tr('Los errores que causa muestran las columnas', 'The errors it causes reveal the columns'), example: "' HAVING 1=1--" },
+  'encoded-sql': { what: tr('Los números y textos van en hexadecimal para que no se reconozcan', 'Numbers and text go in hexadecimal so they are not recognized'), example: '1 OR 0x31=0x31' },
+  // ejecución remota
+  serialized: { what: tr('Un objeto que corre código cuando la app lo abre', 'An object that runs code when the app opens it'), example: 'O:8:"Gadget":1:{…}', cve: 'CVE-2015-4852 · WebLogic' },
+  expression: { what: tr('Java lee el dato como código', 'Java reads the value as code'), example: 'class.module.classLoader…', cve: 'CVE-2022-22965 · Spring4Shell' },
+  'template-code': { what: tr('La plantilla corre lo que venía como texto', 'The template runs what came as text'), example: '<%= system("id") %>', cve: 'CVE-2022-22954 · VMware' },
+  'server-include': { what: tr('El servidor web corre un comando al armar la página', 'The web server runs a command while building the page'), example: '<!--#exec cmd="id" -->' },
+  jndi: { what: tr('Basta con que Java lo escriba en un registro para que baje y corra código', 'Java only has to log it to download and run code'), example: '${jndi:ldap://…}', cve: 'CVE-2021-44228 · Log4Shell' },
+  'text-lookup': { what: tr('Una librería de textos de Java corre lo que va entre llaves', 'A Java text library runs what is between braces'), example: '${dns:address|…}', cve: 'CVE-2022-42889 · Text4Shell' },
+  'react-flight': { what: tr('Una referencia falsa que React convierte en código, sin haber iniciado sesión', 'A fake reference that React turns into code, with no login needed'), example: '"get":"$1:constructor:constructor"', cve: 'CVE-2025-55182 · React2Shell' },
+  'php-session-upload': { what: tr('Daña la memoria de PHP con un formulario con archivos. También frena campos anidados sin fin. La defensa completa es actualizar PHP', 'Corrupts PHP memory with a file upload form. Endlessly nested fields are caught too. The full fix is updating PHP'), example: 'name="PHP_SESSION_UPLOAD_PROGRESS"', cve: 'CVE-2026-109618, CVE-2026-109619 · PHP2Shell' },
+  'php-gadget': { what: tr('Llaman funciones internas de PHP desde la URL o el cuerpo', 'They call internal PHP functions from the URL or the body'), example: '?s=index/think\\app/invokefunction', cve: 'CVE-2018-20062 · ThinkPHP\nCVE-2021-3129 · Laravel Ignition' },
+  'object-gadget': { what: tr('El dato dice qué clase crear, y crearla corre código', 'The value says which class to create, and creating it runs code'), example: '{"@type":"com.sun…"}', cve: 'CVE-2022-25845 · Fastjson\nCVE-2022-1471 · SnakeYAML' },
+  'node-code': { what: tr('JavaScript que abre programas en el servidor. Si tu app recibe código a propósito, exceptúa esa ruta', 'JavaScript that opens programs on the server. If your app takes code on purpose, make an exception for that route'), example: "require('child_process').exec(…)" },
+  'reverse-shell': { what: tr('El servidor abre una consola hacia el equipo de quien ataca', "The server opens a console to the attacker's machine"), example: 'bash -i >& /dev/tcp/…' },
+  'shell-download': { what: tr('Baja un programa y lo deja corriendo, casi siempre para minar', 'Downloads a program and leaves it running, usually to mine'), example: '; curl http://…' },
+  'shell-exec': { what: tr('Agrega un comando al que ya corre la app', 'Adds a command to the one the app already runs'), example: '; /bin/sh -c id' },
+  'shell-probe': { what: tr('Comandos inofensivos para saber si la falla existe', 'Harmless commands to find out whether the flaw exists'), example: '; whoami' },
+  'php-code': { what: tr('Código PHP metido en un dato', 'PHP code placed in a value'), example: '<?php system($_GET[…]) ?>', cve: 'CVE-2017-9841 · PHPUnit' },
+  'template-probe': { what: tr('Si la respuesta trae 49, la plantilla corre lo que le manden', 'If the answer contains 49, the template runs whatever it is sent'), example: '{{7*7}}' },
+  'template-object': { what: tr('Llega de un texto a las funciones de Python del servidor', "Goes from a text to the server's Python functions"), example: "{{''.__class__.__mro__}}" },
+  shellshock: { what: tr('Bash corre lo que sigue después de la función', 'Bash runs what follows the function'), example: '() { :; }; …', cve: 'CVE-2014-6271 · Shellshock' },
+  'internal-address': { what: tr('Hacen que tu servidor pida las llaves de su cuenta en la nube', 'They make your server ask for the keys to its cloud account'), example: '?url=http://169.254.169.254/' },
+  // XSS
+  'script-tag': { what: tr('Corre en el navegador de quien vea ese texto y puede robar su sesión', 'Runs in the browser of whoever sees that text and can steal their session'), example: '<script>…</script>' },
+  'js-url': { what: tr('Un enlace que corre código al tocarlo', 'A link that runs code when clicked'), example: 'javascript:alert(1)' },
+  'event-handler': { what: tr('Una imagen rota que corre código', 'A broken image that runs code'), example: '<img src=x onerror=…>' },
+  'data-page': { what: tr('Una página completa dentro de un enlace, o que cambia a dónde van los demás', 'A whole page inside a link, or one that changes where the others go'), example: 'data:text/html,…' },
+  // archivos
+  'file-virus': { what: tr('El archivo con que se prueban los antivirus. No reconoce virus reales', 'The file used to test antivirus software. It does not recognize real viruses'), example: 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE' },
+  'file-program': { what: tr('Se mira cómo empieza el archivo, no lo que dice su nombre', 'It looks at how the file starts, not at its name'), example: tr('foto.jpg que empieza por MZ', 'photo.jpg starting with MZ') },
+  'file-webshell': { what: tr('Si queda en una carpeta pública, abrirla da control del servidor', 'If it lands in a public folder, opening it gives control of the server'), example: 'avatar.php', cve: 'CVE-2017-12615 · Tomcat' },
+  'file-disguise': { what: tr('Dice ser una imagen, pero el navegador la abre como página', 'It claims to be an image, but the browser opens it as a page'), example: tr('foto.png que empieza por <html>', 'photo.png starting with <html>') },
+  'file-svg': { what: tr('Un SVG puede traer JavaScript que corre al abrirlo', 'An SVG can carry JavaScript that runs when opened'), example: '<svg onload=…>' },
+  'file-macro': { what: tr('Una macro corre en el equipo de quien abra el documento', 'A macro runs on the computer of whoever opens the document'), example: 'factura.xlsm' },
+  'file-script': { what: tr('Programas en texto: peligrosos si alguien los abre', 'Programs as text: dangerous if someone opens them'), example: 'instalar.bat' },
+  'file-zip': { what: tr('Se leen los nombres de adentro que caben en el comienzo del archivo', 'It reads the names inside that fit in the start of the file'), example: 'fotos.zip → foto.exe' },
+  // otros
+  'encoded-number': { what: tr('Se convierten al llegar a la app y esconden un valor que otra revisión buscaba. Se rechaza sin bloquear la IP. Unos y ceros sin 0b son iguales a un entero: no se distinguen', 'They are converted by the app and hide a value another check was looking for. Rejected without blocking the IP. Ones and zeros without 0b look like an integer: they cannot be told apart'), example: '?id=0x1F  ·  {"id":"0b101"}' },
+  'strange-charset': { what: tr('El texto llega en letras que el WAF no lee, pero la app sí', 'The text arrives in letters the WAF cannot read but the app can'), example: 'charset=ibm037' },
+  'tool-user-agent': { what: tr('Programas para buscar fallas que dicen su nombre', 'Programs that look for flaws and say their name'), example: 'User-Agent: sqlmap/1.9' },
+}

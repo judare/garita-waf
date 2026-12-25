@@ -103,28 +103,95 @@ function done(e: Audited): string {
       return tr('Cambió el proyecto', 'Changed the project')
   }
 }
+type Change = Audited['changes'][number]
+type Move = 'add' | 'remove' | 'change'
+
+/** Lo que cuenta como que no había nada: también una regla apagada. */
+const nothing = (c: Change, v: unknown) => v === null || v === undefined || v === '' || v === false || (Array.isArray(v) && !v.length) || ((c.field === 'mode' || c.field === 'body') && v === 'off')
+const listed = (c: Change) => (Array.isArray(c.from) || Array.isArray(c.to) ? { from: (c.from ?? []) as unknown[], to: (c.to ?? []) as unknown[] } : null)
+/** ¿Se puso, se quitó o pasó de un valor a otro? `null` = no dice nada. */
+function moveOf(c: Change): Move | null {
+  const list = listed(c)
+  if (list) {
+    const [plus, less] = [list.to.some((x) => !list.from.includes(x)), list.from.some((x) => !list.to.includes(x))]
+    return plus && less ? 'change' : plus ? 'add' : less ? 'remove' : null
+  }
+  const [a, b] = [nothing(c, c.from), nothing(c, c.to)]
+  return a && b ? null : a ? 'add' : b ? 'remove' : 'change'
+}
+/** El de todo el cambio: si hay de varios, se movió. */
+function moveOfAll(e: Audited): Move {
+  const all = new Set(e.changes.map(moveOf).filter((m) => m !== null))
+  return all.size === 1 ? [...all][0]! : 'change'
+}
+
+const MOVES: Record<Move, { label: string; tone: string; path: string }> = {
+  add: { label: tr('Se puso', 'Added'), tone: 'bg-good/15 text-good', path: 'M8 4.2v7.6M4.2 8h7.6' },
+  remove: { label: tr('Se quitó', 'Removed'), tone: 'bg-bad/15 text-bad', path: 'M4.2 8h7.6' },
+  change: { label: tr('Cambió', 'Changed'), tone: 'bg-accent/15 text-accent', path: 'M4 6.1h7.6M9.7 4.1l2 2-2 2M12 10.1H4.4M6.3 8.1l-2 2 2 2' },
+}
+const Mark = ({ move, className = 'h-6 w-6' }: { move: Move; className?: string }) => (
+  <span title={MOVES[move].label} className={`grid shrink-0 place-items-center rounded-full ${MOVES[move].tone} ${className}`}>
+    <svg viewBox="0 0 16 16" aria-hidden className="h-[70%] w-[70%] fill-none stroke-current stroke-[1.6]" strokeLinecap="round" strokeLinejoin="round">
+      <path d={MOVES[move].path} />
+    </svg>
+    <span className="sr-only">{MOVES[move].label}</span>
+  </span>
+)
+
+const DOTS: Record<string, string> = { block: 'bg-good', monitor: 'bg-warn', off: 'bg-fill/30' }
+/** Un valor; los modos llevan su punto de siempre. */
+const Value = ({ c, v, old }: { c: Change; v: unknown; old?: boolean }) => (
+  <span className={old ? 'text-ink-4 line-through decoration-ink-4/60' : 'font-medium text-ink-2'}>
+    {(c.field === 'mode' || c.field === 'body') && DOTS[String(v)] && <i aria-hidden className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${DOTS[String(v)]}`} />}
+    {show(c.field, v)}
+  </span>
+)
+/** De un número se ve si subió o bajó. */
+const arrow = (c: Change) => (typeof c.from === 'number' && typeof c.to === 'number' && c.field !== 'until' ? (c.to > c.from ? '↑' : '↓') : '→')
+
 /** Lo que la frase ya dice. */
 const SAID = new Set(['blocked', 'trusted', 'out', 'rule'])
 const NEW = new Set(['code', 'name'])
-function summary(e: Audited): string {
-  if (/^(unblock|distrust|remove)/.test(e.action)) return ''
+function Changes({ e }: { e: Audited }) {
+  if (/^(unblock|distrust|remove)/.test(e.action)) return null
   const created = e.changes.every((c) => c.from === null)
-  return e.changes
-    .filter((c) => !SAID.has(c.field) && !(created && NEW.has(c.field)) && !((c.to === '' || c.to === null || c.to === false) && c.from === null))
-    .map((c) => {
-      const name = fieldName(e, c.field)
-      // un código no cabe en un renglón
-      if (c.field === 'code') return name
-      const added = c.from === null && (created || (c.field !== 'limit' && c.field !== 'mode'))
-      if (Array.isArray(c.from) && Array.isArray(c.to)) {
-        const [a, b] = [c.from as unknown[], c.to as unknown[]]
-        const plus = b.filter((x) => !a.includes(x)).map((x) => `+${show(c.field, [x])}`)
-        const less = a.filter((x) => !b.includes(x)).map((x) => `−${show(c.field, [x])}`)
-        return `${name}: ${[...plus, ...less].join(', ')}`
-      }
-      return added || e.action === 'block' || e.action === 'block-account' ? `${name}: ${show(c.field, c.to)}` : `${name}: ${show(c.field, c.from)} → ${show(c.field, c.to)}`
-    })
-    .join(' · ')
+  const list = e.changes.filter((c) => !SAID.has(c.field) && !(created && NEW.has(c.field)) && moveOf(c))
+  if (!list.length) return null
+  return (
+    <span className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[13px] text-ink-3">
+      {list.map((c) => {
+        const lists = listed(c)
+        const [plus, less] = lists ? [lists.to.filter((x) => !lists.from.includes(x)), lists.from.filter((x) => !lists.to.includes(x))] : [[], []]
+        return (
+          <span key={c.field} className="min-w-0 max-w-full truncate">
+            {fieldName(e, c.field)}
+            {/* un código no cabe en un renglón */}
+            {c.field !== 'code' && (
+              <>
+                {'  '}
+                {lists ? (
+                  <>
+                    {plus.length > 0 && <span className="pl-1 font-medium text-good">+ {show(c.field, plus)}</span>}
+                    {less.length > 0 && <span className="pl-1.5 text-bad line-through decoration-bad/50">{show(c.field, less)}</span>}
+                  </>
+                ) : (
+                  <>
+                    {!created && c.from !== null && (
+                      <>
+                        <Value c={c} v={c.from} old /> <span aria-hidden className="px-0.5">{arrow(c)}</span>{' '}
+                      </>
+                    )}
+                    <Value c={c} v={c.to} />
+                  </>
+                )}
+              </>
+            )}
+          </span>
+        )
+      })}
+    </span>
+  )
 }
 
 const via = (e: Audited) => (e.via === 'panel' ? tr('Panel', 'Panel') : e.via === 'cli' ? tr('Terminal del servidor', 'Server terminal') : e.via.startsWith('mcp:') ? tr(`Asistente «${e.via.slice(4)}»`, `Assistant “${e.via.slice(4)}”`) : '')
@@ -170,7 +237,7 @@ function Entries({ app }: { app: string }) {
     if (e.action === 'set-network') return e.target.replace(/^isp:/, '')
     if (e.action !== 'set-rule' && e.action !== 'set-amount') return e.target
     const rule = rules?.rules.find((r) => r.id === e.target)
-    return rule && rule.kind !== e.target ? `${kindName(rule.kind)}: ${rule.about}` : ruleName(e.target)
+    return rule && rule.kind !== e.target ? (kindName(rule.kind) === rule.kind ? rule.about : `${kindName(rule.kind)}: ${rule.about}`) : ruleName(e.target)
   }
   const loadMore = async () => {
     try {
@@ -210,17 +277,18 @@ function Entries({ app }: { app: string }) {
           <section key={day} className="mt-6">
             <h2 className="pb-2 text-[13px] font-semibold">{day}</h2>
             <List>
-              {list.map((e) => {
-                const text = summary(e)
-                return (
+              {list.map((e) => (
                   <button key={e.id} type="button" onClick={() => setOpen(e)} className="flex w-full items-start gap-x-5 border-b border-fill/[.07] py-3 text-left text-[14px] leading-5 transition-colors hover:bg-fill/[.04] max-sm:flex-col">
-                    <span className="min-w-0 flex-1 max-sm:w-full">
+                    <span className="flex min-w-0 flex-1 gap-3 max-sm:w-full">
+                      <Mark move={moveOfAll(e)} />
+                      <span className="min-w-0 flex-1 pt-0.5">
                       <span className="block truncate">
                         <span className="text-ink-2">{done(e)}</span> <b className="font-semibold">{target(e)}</b>
                       </span>
-                      {text && <span className="block truncate text-[13px] text-ink-3">{text}</span>}
+                      <Changes e={e} />
+                      </span>
                     </span>
-                    <span className="shrink-0 text-right text-[12.5px] text-ink-3 max-sm:text-left">
+                    <span className="shrink-0 text-right text-[12.5px] text-ink-3 max-sm:pl-9 max-sm:text-left">
                       <span className="block max-w-[260px] truncate text-ink-2">{who(e)}</span>
                       <span title={fullDate(e.at)}>
                         {via(e) && e.via !== 'panel' && `${via(e)} · `}
@@ -228,8 +296,7 @@ function Entries({ app }: { app: string }) {
                       </span>
                     </span>
                   </button>
-                )
-              })}
+              ))}
             </List>
           </section>
         ))}
@@ -268,18 +335,20 @@ function Detail({ e, target, onClose }: { e: Audited; target: string; onClose: (
       </dl>
       <div className="mt-6 space-y-5">
         {e.changes.map((c) => (
-          <Part key={c.field} label={fieldName(e, c.field)}>
+          <Part key={c.field} label={fieldName(e, c.field)} hint={moveOf(c) ? MOVES[moveOf(c)!].label.toLowerCase() : undefined}>
             <div className="space-y-1.5 text-[13.5px] leading-5">
               {c.from !== null && (
-                <div className="break-words rounded-[10px] bg-bad/[.08] px-3 py-2">
+                <div className="flex gap-2.5 rounded-[10px] bg-bad/[.08] px-3 py-2">
                   <span className="sr-only">{tr('Antes', 'Before')}: </span>
-                  {text(c.field, c.from)}
+                  <span aria-hidden className="font-semibold text-bad">−</span>
+                  <div className="min-w-0 flex-1 break-words text-ink-2">{text(c.field, c.from)}</div>
                 </div>
               )}
               {c.to !== null && (
-                <div className="break-words rounded-[10px] bg-good/[.1] px-3 py-2">
+                <div className="flex gap-2.5 rounded-[10px] bg-good/[.1] px-3 py-2">
                   <span className="sr-only">{tr('Después', 'After')}: </span>
-                  {text(c.field, c.to)}
+                  <span aria-hidden className="font-semibold text-good">+</span>
+                  <div className="min-w-0 flex-1 break-words">{text(c.field, c.to)}</div>
                 </div>
               )}
             </div>
