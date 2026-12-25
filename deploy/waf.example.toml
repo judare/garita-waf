@@ -1,0 +1,15 @@
+# Lo del servidor: /etc/waf/waf.toml. Se escribe una vez al instalar el WAF; un deploy no lo toca.
+# Los proyectos no van aquí: cada uno es un archivo en /etc/waf/apps/ (app.example.toml).
+proxy_listen = "127.0.0.1:4500"
+check_listen = "127.0.0.1:4501"
+data_dir = "/var/lib/waf"
+client_ip_header = "x-real-ip"
+# IP que nunca se bloquean: la del propio servidor
+trusted = []
+geo_db = "/opt/waf/city.mmdb"
+# dónde está el servidor en el mapa: [latitud, longitud]
+# location = [40.71, -74.01]
+
+# El panel. Lo pone install.sh con --url y --key; la llave va aparte, en /etc/waf/cloud.key (root, modo 600)
+# [cloud]
+# url = "https://dominio.com/garita"

@@ -1,0 +1,44 @@
+[Unit]
+Description=Garita: panel y cuentas
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/garita/garita-cloud /etc/garita/garita.toml
+# la llave de Resend, de root y modo 600
+LoadCredential=resend.key:/etc/garita/resend.key
+Restart=always
+RestartSec=1
+LimitNOFILE=65536
+MemoryMax=1G
+
+DynamicUser=yes
+User=garita
+StateDirectory=garita
+StateDirectoryMode=0700
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

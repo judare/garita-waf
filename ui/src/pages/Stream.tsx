@@ -1,0 +1,269 @@
+import { memo, useEffect, useState } from 'react'
+import { api, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
+import { download, isoDate } from '../csv'
+import { deviceName, country, fullDate, millis, number, TAGS, tagName } from '../format'
+import { AgentProps, act, Chip, choices, Download, Field, Flag, flagOf, FromProps, Ip, Mono, PageTitle, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { AccountSheet, accountOf } from './AccountSheet'
+import { RouteName } from './TrafficPage'
+import { LOCALE, tr } from '../lang'
+
+/** Las que se ven; el archivo las trae todas. */
+const KEEP = 1000
+const SHOW = [
+  ['all', tr('Todo', 'All')],
+  ['bad', tr('Ataques', 'Attacks')],
+  ['errors', tr('Errores', 'Errors')],
+] as const
+type Show = (typeof SHOW)[number][0]
+
+const FILTERS = [
+  ['ip', (v: string) => v],
+  ['customer', (v: string) => tr(`Cliente ${v}`, `Customer ${v}`)],
+  ['user', (v: string) => tr(`Usuario ${v}`, `User ${v}`)],
+  ['route', (v: string) => v],
+] as const
+
+/** Ni normal ni de confianza; una VPN que solo se registra es normal. */
+const isBad = (r: Live) => r.stopped || !['clean', 'trusted', 'origin'].includes(r.tag)
+
+/** Sin la cifra: es la del día, no la de lo que se busca aquí. */
+const names = (list?: Count[]) => list?.map(({ name }) => ({ name })) ?? []
+
+/** Cada solicitud apenas termina, con su etiqueta. */
+export function Stream({ app, find, wanted, onWanted }: {
+  app: string
+  find: (s: Partial<Search>) => void
+  wanted: Find
+  onWanted: (f: Find) => void
+}) {
+  const [playing, setPlaying] = useState(true)
+  const [list, setList] = useState<Live[] | null>(null)
+  const [fresh, setFresh] = useState(0)
+  const [q, setQ] = useState(wanted.q ?? '')
+  const show = (wanted.show ?? 'all') as Show
+  // busca al dejar de escribir
+  useEffect(() => {
+    if (q === (wanted.q ?? '')) return
+    const id = setTimeout(() => onWanted({ ...wanted, q }), 300)
+    return () => clearTimeout(id)
+  }, [q, wanted, onWanted])
+  // guarda la solicitud misma: sigue abierta aunque ya no esté entre las que se ven
+  const [open, setOpen] = useState<Live | null>(null)
+  const [times, setTimes] = useState<number[]>([])
+
+  const error = useStream(app, playing, (news, first) => {
+    setFresh(first ? Infinity : (news[0]?.id ?? Infinity))
+    setList((old) => [...news.toReversed(), ...(first ? [] : (old ?? []))].slice(0, KEEP))
+    const since = Date.now() - 60_000
+    setTimes((old) => [...(first ? [] : old), ...news.map((r) => r.at)].filter((t) => t > since))
+  }, wanted)
+  const shown = list ?? []
+  // para escoger: lo más común del día
+  const { value: day } = useLoad<TrafficDetail>('traffic', { app, hours: 24 }, false)
+  const filtered = !!(wanted.ip || wanted.cc || wanted.device || wanted.customer || wanted.user || wanted.route)
+  const save = async () => {
+    // lo que hay en pantalla son las últimas; el archivo trae todo lo que coincide
+    const { requests } = await api<{ requests: Live[] }>('stream', { app, after: 0, find: wanted, all: true })
+    download(
+      tr(`solicitudes-${app}`, `requests-${app}`),
+      [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Método', 'Method'), 'URL', tr('Respuesta', 'Response'), tr('Milisegundos', 'Milliseconds'), tr('Etiqueta', 'Tag'), tr('Regla', 'Rule'), tr('Coincidió', 'Matched'), tr('Rechazada', 'Rejected'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User')],
+      requests.toReversed().map((r) => [
+        isoDate(r.at), r.ip, r.place && country(r.place.cc), r.place?.city, r.isp, r.nets.join(' '), r.method, r.url, r.status, r.ms,
+        tagName(r), r.rule, r.sample, r.stopped ? tr('Sí', 'Yes') : 'No', r.agent,
+        r.who && (r.who.customerName ?? r.who.customerId), r.who && (r.who.userName ?? r.who.userId),
+      ]),
+    )
+    toast(tr(`${number(requests.length)} en el archivo`, `${number(requests.length)} in the file`))
+  }
+  const chips = FILTERS.filter(([key]) => wanted[key])
+
+  return (
+    <>
+      <PageTitle right={<Segmented label={tr('Mostrar', 'Show')} options={SHOW} value={show} onChange={(show) => onWanted({ ...wanted, show })} />}>Stream</PageTitle>
+      <div className="mt-4 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setPlaying(!playing)}
+          className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full bg-fill/[.09] px-3.5 text-[13px] font-medium transition-colors hover:bg-fill/[.14]"
+        >
+          <i
+            aria-hidden
+            className={`h-2 w-2 rounded-full ${error ? 'bg-bad' : playing ? 'animate-pulse bg-good' : 'bg-warn'}`}
+          />
+          {error ?? (playing ? tr('En vivo', 'Live') : tr('En pausa', 'Paused'))}
+        </button>
+        <span className="whitespace-nowrap text-[13px] text-ink-3">{number(times.length)}{tr(' por minuto', ' per minute')}</span>
+        <Field
+          type="search"
+          className="ml-auto w-52 text-right"
+          placeholder={tr('Buscar IP, URL o cuenta', 'Search IP, URL or account')}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <Download disabled={!shown.length} onClick={save} />
+      </div>
+      {(filtered || !!day?.clients.length) && (
+        <div className="-ml-2 mt-2 flex flex-wrap items-center gap-1.5">
+          {(wanted.cc || !!day?.countries.length) && (
+            <TextMenu
+              label={tr('País', 'Country')}
+              icon={flagOf}
+              always={!wanted.cc}
+              value={wanted.cc ?? ''}
+              options={choices(tr('Todos los países', 'All countries'), names(day?.countries), wanted.cc ?? '', country)}
+              onChange={(cc) => onWanted({ ...wanted, cc })}
+            />
+          )}
+          <TextMenu
+            label={tr('Desde qué', 'From what')}
+            always={!wanted.device}
+            value={wanted.device ?? ''}
+            options={choices(tr('Desde cualquiera', 'From anything'), names(day?.clients), wanted.device ?? '', deviceName)}
+            onChange={(device) => onWanted({ ...wanted, device })}
+          />
+          {chips.map(([key, label]) => (
+            <Chip key={key} on onClick={() => onWanted({ ...wanted, [key]: '' })}>
+              {label(wanted[key] ?? '')} ×
+            </Chip>
+          ))}
+          {filtered && <span className="pl-1.5 text-[13px] text-ink-3">{tr('En la última media hora o más', 'In the last half hour or more')}</span>}
+        </div>
+      )}
+      <div className="mt-3 border-t border-fill/[.09]">
+        {shown.map((r) => (
+          <Item key={r.id} r={r} fresh={r.id >= fresh} onOpen={setOpen} />
+        ))}
+      </div>
+      {shown.length === KEEP && (
+        <p className="py-5 text-center text-[13px] text-ink-3">{tr(`Las últimas ${number(KEEP)}. El archivo trae todas.`, `The last ${number(KEEP)}. The file has them all.`)}</p>
+      )}
+      {!shown.length && (
+        <Status loading={!list} error={null} empty={q || filtered || show !== 'all' ? tr('Nada coincide', 'No matches') : tr('Esperando solicitudes', 'Waiting for requests')} />
+      )}
+      {open && <RequestSheet r={open} app={app} onWanted={onWanted} find={find} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
+
+const Item = memo(function Item(p: {
+  r: Live
+  fresh: boolean
+  onOpen: (r: Live) => void
+}) {
+  const { r } = p
+  const tag = TAGS[r.tag]
+  const status = r.status ?? null
+  const bad = isBad(r)
+  return (
+    <div className={`border-b border-fill/[.06] ${p.fresh ? 'animate-fresh' : ''} ${bad ? 'bg-bad/[.06]' : ''}`}>
+      <button
+        type="button"
+        onClick={() => p.onOpen(r)}
+        className="grid w-full grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-x-4 px-2 py-2 text-left text-[13px] hover:bg-fill/[.03] focus-visible:outline-offset-[-2px] sm:grid-cols-[64px_minmax(0,1fr)_40px_60px_210px_116px]"
+      >
+        <span className="text-ink-4">{new Date(r.at).toLocaleTimeString(LOCALE, { hour12: false })}</span>
+        <span className="truncate" title={r.url}>
+          <RouteName route={`${r.method} ${r.url}`} />
+        </span>
+        <span
+          className={`text-right max-sm:hidden ${(status ?? 0) >= 500 ? 'text-bad' : (status ?? 0) >= 400 ? 'text-warn' : 'text-ink-3'}`}
+        >
+          {status ?? '—'}
+        </span>
+        <span className="text-right text-ink-3 max-sm:hidden">{millis(r.ms)}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-ink-2 max-sm:hidden" title={r.place ? country(r.place.cc) : undefined}>
+          {r.place && <Flag cc={r.place.cc} />}
+          <span className="min-w-0 flex-1">
+            {r.who && (
+              <span className="flex items-center gap-1.5">
+                <span className="truncate font-medium text-ink" title={whoName(r.who)}>{whoName(r.who)}</span>
+                <RiskChip risk={r.who.risk} />
+              </span>
+            )}
+            {r.ip ? <Ip ip={r.ip} nets={r.nets} agent={r.agent} /> : tr('IP oculta', 'Hidden IP')}
+          </span>
+        </span>
+        <span className={`flex min-w-0 items-center gap-1.5 ${tag.tone} ${bad ? 'font-semibold' : ''}`}>
+          <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${tag.dot}`} />
+          <span className="truncate">{tagName(r)}</span>
+        </span>
+      </button>
+    </div>
+  )
+})
+
+/** Todo lo que se sabe de una solicitud; también se abre desde el mapa. */
+export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => void; find: (s: Partial<Search>) => void; onClose: () => void }) {
+  const { r } = p
+  const tag = TAGS[r.tag]
+  const [open, setAccount] = useState(false)
+  const account = r.who ? accountOf(r.who) : null
+  return (
+    <Sheet
+      title={
+        <>
+          <span className={`flex items-center gap-2 text-[13px] font-medium ${tag.tone}`}>
+            <i aria-hidden className={`h-1.5 w-1.5 rounded-full ${tag.dot}`} />
+            {tagName(r)}
+          </span>
+          <h2 className="break-all pt-1 text-[15px] font-semibold leading-6">
+            <RouteName route={`${r.method} ${r.url}`} />
+          </h2>
+        </>
+      }
+      onClose={p.onClose}
+    >
+      <dl className="border-t border-fill/[.09]">
+        <Prop label={tr('Hora', 'Time')}>{fullDate(r.at)}</Prop>
+        <Prop label={tr('Respuesta', 'Response')}>{r.status ?? tr('La da nginx: el WAF no la ve', 'Given by nginx: the WAF does not see it')}</Prop>
+        {r.ms !== null && <Prop label={tr('Tiempo', 'Time')}>{millis(r.ms)}</Prop>}
+        <Prop label="IP">{r.ip ? <Ip ip={r.ip} nets={r.nets} /> : tr('No se guarda en este proyecto', 'Not kept on this project')}</Prop>
+        <FromProps o={r} />
+        <WhoProps who={r.who} />
+        {r.ip && <AgentProps agent={r.agent} />}
+        {r.rule && (
+          <Prop label={tr('Regla', 'Rule')}>
+            <Mono>{r.rule}</Mono>
+          </Prop>
+        )}
+        {r.sample && (
+          <Prop label={tr('Coincidió', 'Matched')}>
+            <Mono>{r.sample}</Mono>
+          </Prop>
+        )}
+        <Prop label={tr('El WAF', 'The WAF')}>{r.stopped ? tr('La rechazó', 'Rejected it') : r.rule ? tr('La dejó pasar y la registró', 'Let it in and logged it') : tr('La dejó pasar', 'Let it in')}</Prop>
+      </dl>
+      {r.ip && (
+        <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">
+          <TextButton tone="accent" onClick={() => (p.onWanted({ ip: r.ip }), p.onClose())}>
+            {tr('Todas las suyas', 'All its requests')}
+          </TextButton>
+          {account && (
+            <TextButton tone="accent" onClick={() => setAccount(true)}>
+              {tr('Ver o bloquear la cuenta', 'See or block the account')}
+            </TextButton>
+          )}
+          <TextButton onClick={() => p.find({ q: r.ip })}>
+            {tr('Sus ataques', 'Its attacks')}
+          </TextButton>
+          <TextButton
+            onClick={() => void act('trust', { app: p.app, ip: r.ip, note: tr('Desde Stream', 'From Stream') }, tr(`${r.ip} es de confianza`, `${r.ip} is trusted`))}
+          >
+            {tr('Es de confianza', 'Trust it')}
+          </TextButton>
+          <TextButton
+            tone="bad"
+            onClick={() =>
+              void act('block', { app: p.app, ip: r.ip, note: tr('Desde Stream', 'From Stream'), minutes: 10_080 }, tr(`${r.ip} bloqueada 7 días`, `${r.ip} blocked for 7 days`))
+            }
+          >
+            {tr('Bloquear 7 días', 'Block 7 days')}
+          </TextButton>
+        </div>
+      )}
+      {open && account && (
+        <AccountSheet app={p.app} account={account} onStream={(f) => (p.onWanted(f), p.onClose())} onClose={() => setAccount(false)} />
+      )}
+    </Sheet>
+  )
+}

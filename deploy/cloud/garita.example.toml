@@ -1,0 +1,14 @@
+# El cloud: /etc/garita/garita.toml
+listen = "127.0.0.1:4510"
+data_dir = "/var/lib/garita"
+# dónde se ve desde afuera, sin / al final. nginx le pasa esa carpeta (nginx.conf)
+url = "https://dominio.com/garita"
+client_ip_header = "x-real-ip"
+# ¿cualquiera puede crear una cuenta?
+signup = true
+agents_per_user = 5
+
+# Los códigos de las cuentas y los avisos, con Resend. La llave va aparte, en /etc/garita/resend.key (root, modo 600).
+# Sin esto no hay avisos, y las cuentas entran sin confirmar el correo: ponlo antes de abrir el registro.
+[mail]
+from = "Garita <garita@dominio.com>"

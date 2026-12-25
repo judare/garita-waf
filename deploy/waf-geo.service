@@ -1,0 +1,17 @@
+[Unit]
+Description=WAF: ubicación y proveedor de las IP (DB-IP City Lite y ASN Lite, CC BY 4.0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# el WAF las vuelve a abrir solo cuando cambian; un archivo incompleto no reemplaza al bueno
+ExecStart=/bin/bash -euo pipefail -c 'get() { \
+    curl -fsS --retry 3 https://download.db-ip.com/free/dbip-$$1-lite-$$(date +%%Y-%%m).mmdb.gz | gunzip > /opt/waf/$$1.tmp; \
+    [ $$(stat -c %%s /opt/waf/$$1.tmp) -gt $$2 ]; chmod 644 /opt/waf/$$1.tmp; mv /opt/waf/$$1.tmp /opt/waf/$$1.mmdb; }; \
+  get city 50000000; get asn 3000000'
+ProtectSystem=strict
+ReadWritePaths=/opt/waf
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

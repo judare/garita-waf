@@ -1,0 +1,156 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/logo-claro.svg">
+    <img src="docs/img/logo-oscuro.svg" width="96" alt="Garita logo">
+  </picture>
+</p>
+
+<h1 align="center">Garita WAF</h1>
+
+A WAF for your apps. A *garita* is the sentry box on a fortress wall: it stands between nginx and your apps, checks every request, rejects attacks and blocks IPs. Your server runs a single Rust binary, with no database; the panel (React) lives apart, in the cloud, and keeps nothing from your projects.
+
+```
+APIs             nginx → WAF :4500 → app        (HTTP, streaming and WebSocket)
+Static sites     nginx ⇢ WAF :4501 (allowed?) → files
+Panel            browser → cloud ⇠ waf connect ⇢ WAF   (your server opens the connection)
+```
+
+If the WAF goes down, nginx goes straight to the app: you lose the protection, not the service.
+
+<img src="docs/img/map.webp" alt="Traffic: a globe with requests as they arrive and, in gray, the countries that are not let in">
+
+| Attacks | What that IP did before |
+| --- | --- |
+| <img src="docs/img/attacks.webp" alt="Attacks by day, with who, when and the result"> | <img src="docs/img/detail.webp" alt="Detail of an attack, with the earlier requests from the same IP"> |
+| **Overview** | **Routes** |
+| <img src="docs/img/overview.webp" alt="Requests, stopped, errors and times over the last 24 hours"> | <img src="docs/img/routes.webp" alt="Routes learned from traffic, by folder"> |
+
+<sub>Made-up data: the IPs are reserved for documentation.</sub>
+
+## Install
+
+On a Linux server with systemd (x86_64 or ARM) and nginx:
+
+1. In the panel, create your account and **Add server**: it gives you a key and the line to install.
+2. Run it on the server:
+
+```sh
+curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh | sudo bash -s -- --url https://example.com/garita --key gk_…
+```
+
+It downloads the latest release, verifies its checksum, starts it and connects it. Running it again (no options needed) updates it; if the new version does not start, the previous one comes back. Without `--url` and `--key` it protects just the same, with no panel. Server settings (its place on the map, trusted IPs) go in `/etc/waf/waf.toml`.
+
+## What it does
+
+- **Rules** (`src/rules.rs`): path scanning, SQL injection, remote execution, path traversal, NoSQL operators, XSS and attack tools. The unmistakable (`/.env`, `/wp-login.php`) blocks the IP the first time; the doubtful is rejected, and blocks after 3 in an hour or whatever the project sets. Rules › Path scanning has a **strict level** (any hidden file, `.yml`, `.log`, `.key`, `/solr`…), off by default, which warns you if the app does use one, and the project's **trap paths**: whoever asks for one is blocked at once.
+- **Blocks**: one day the first time, one more day per repeat, seven at most. Never forever on its own: there are more people behind an IP. From the panel you can.
+- **Flooding**: going over the limit per minute slows the IP down for 10 minutes (429).
+- **Guessing**: 20 different routes that do not exist within 5 minutes, making up more than half of what it asks for, slow the IP down for 10 minutes. It catches `ffuf` even disguised as a browser. Images on a page do not count, nor do single items under a folder that does respond.
+- **Body**: it reads the first 1 MB of JSON, forms (with files too, without looking at the files), XML and text, compressed or in UTF-16 (`src/body.rs`). By default it only logs. When set to block it rejects; the IP only falls after 10 in an hour, because people do paste code into chats.
+- **Modes** per project, rule and route, from the panel: block, log only (it passes, but shows in Attacks) or do not check.
+- **Tor and VPN**: public lists in `/opt/waf/lists`, refreshed every 6 hours (`waf-lists.timer`). Tor is rejected; VPN is only logged until the project says otherwise, because many real people browse that way. They never block the IP.
+- **Countries**: off until the project chooses which ones stay out, or which are the only ones allowed. An IP with no known country passes.
+- **Providers**: a project can leave out an internet provider, an ASN or a VPN, from Rules or from an attack; it first tells you how many people came through it in 24 h. It recognizes iCloud Private Relay, Cloudflare WARP, NordVPN, Mullvad, Private Internet Access and IVPN, which publish their networks; for the rest it only knows they are a VPN. iCloud Private Relay is ordinary people with an iPhone or a Mac.
+- **Bots** (`src/bots.rs`): automated browsers, anyone posing as Google or Bing (checked against their official ranges), crawlers and programs. By default it only logs. The doubtful is never blocked. A fully disguised automated browser does not show in the headers.
+- **Custom rules** (`src/scripts.rs`): with conditions or in JavaScript, with `request` (path, query, headers, body, country, VPN, Tor, bot) and `block`, `ban` and `log`. How to write them, for a person or an agent: [`docs/custom-rules.md`](docs/custom-rules.md). They run in QuickJS with no network or disk, with 10 ms and 16 MB per request; if one fails, the request passes and the panel says so.
+- **Accounts** (`src/identity.rs`): optional. With `[identity]` in its file, the WAF asks a route of the app who each token belongs to: the customer, the user and their risk show in Stream, Attacks and Traffic, each account has its own page (IPs, routes, countries) and can be blocked whatever IP it uses. Depending on what the app sends, more rules turn on (high risk, two countries, many IPs) and so do conditions for custom rules. How to build that route: [`docs/identity.md`](docs/identity.md).
+- **One at a time** (`Engine::turn`): against race conditions. On the routes you choose, a user cannot send another request until the app answers the previous one, from any IP. Off by default.
+- **Alerts** (`src/alerts.rs`): an email when there is a new attack, and another if the server goes 5 minutes without connecting. They go to the account's email. They say what happened and in which project; the IP and the path are only seen in the panel.
+- **AI assistants** (MCP): Claude Code, Cursor or any other MCP client can look up attacks, try and create rules, and block, with a key that only reads or also makes changes: [`docs/mcp.md`](docs/mcp.md) (in Spanish).
+- **Turn routes off**: a route or folder that is off answers 503 without reaching the app, for everyone and in any mode.
+- **Error pages**: nginx's are never seen; the WAF serves its own (`src/page.html`, or JSON if it is not a browser).
+- **Routes**: learned from traffic (`GET /v1/users/:id`). Each one, or a group (`POST /v1/auth/*`), can have a limit per minute, who gets in, a mode and what not to check. The panel shows them by folder. The most specific wins; what it does not say is inherited from its folder, and what is not checked adds up. Exceptions go here, not in the project's file.
+- **Groups** (in Trust): named IPs and ranges. A route can let in only certain groups; their requests are still checked. A fully trusted one enters any route unchecked. With `[identity]` you can also trust a user or a customer.
+- **Scope**: rules and routes belong to each project. An automatic block applies to all of them; a manual one or a trusted IP, to the project, unless "In all" is checked.
+- **Traffic and Stream**: statuses and times only where the WAF is the proxy; for a static site it sees the request, not the response. Keys and free text are hidden in URLs.
+- **Map**: location and internet provider come from DB-IP (City Lite and ASN Lite) on the server; no IP goes to an outside service. They update every month (`waf-geo.timer`). The background does come from OpenFreeMap, and the sea depth from NOAA's ETOPO1 (`ui/sea.py`). Click a country to see who comes from it, and block it or let it in.
+- **Folder and private**: a project can be just a folder of a domain (`example.com/shop`). With `private = true` it protects the same but does not store IP, location, browser or query; only an IP that ends up blocked.
+- **Activity**: every request of the last half hour stays in memory, attack or not, to search in Stream (longer with little traffic: up to 10,000 per project; with a lot, the cap of 200,000 across all of them rules). A normal restart keeps them.
+- **Audit** (`src/activity.rs`): each attack is stored with what that IP had been doing in every project (its last 500 requests, or 5,000 if it was blocked; without the body) in `/var/lib/waf/activity`, for 30 days and up to 200 MB; if they do not fit, blocks are the last to be deleted. You see it when you open an attack or a block. There is none for a `private` project.
+- Attacks do not store the URL query or the body; only the piece that matched (120 characters). Activity does keep the URL, with keys and free text hidden. 30 days of history.
+
+| File | What |
+| --- | --- |
+| `src/engine.rs` | Decides whether it passes |
+| `src/proxy.rs` | Proxy and nginx check |
+| `src/store.rs` | Memory and its copy on disk (`/var/lib/waf`) |
+| `src/stats.rs` | Traffic, errors, routes and what is coming in (Stream) |
+| `src/activity.rs` | What an attacking IP had been doing |
+| `src/scripts.rs` | Custom rules in JavaScript |
+| `src/identity.rs` | Asks the app who each session belongs to |
+| `src/accounts.rs` | What each account has done in 30 days |
+| `src/alerts.rs` | Which attacks to alert about |
+| `src/bots.rs` | Recognizes bots |
+| `src/body.rs` | Leaves the body as the app will read it |
+| `src/lists.rs` | Networks of Tor, VPNs, Google and Bing |
+| `src/geo.rs` | Where an IP is and who provides its internet |
+| `src/admin.rs` | What the panel sees and changes; only answers on a local socket |
+| `src/link.rs` | `waf connect`: the connection to the cloud |
+| `src/cloud/` | The cloud: accounts, keys, agent connections and MCP |
+| `ui/` | Panel; its build goes inside the cloud binary |
+
+## Add a project
+
+The WAF knows nobody: each project brings its own file, which lives in **its** repo and is installed to `/etc/waf/apps/<id>.toml`. Deploying the WAF does not touch your projects.
+
+1. Copy `deploy/app.example.toml` to the project's repo as `<id>.toml`, starting with `mode = "monitor"`.
+2. Look for false positives in its real traffic: `zcat -f access.log* | waf replay /etc/waf/waf.toml`. Whatever answered 2xx and is not a scanner needs an exception in Routes.
+3. On the server, `curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh | sudo bash -s -- <id>.toml`: installs the WAF if missing, checks the config, restarts and, if something fails, rolls back. With the WAF already installed it is the same as `sudo /opt/waf/project.sh <id>.toml`, and from your computer, `WAF_SSH="ssh …" deploy/project.sh <id>.toml`. To remove it: `project.sh --remove <id>`.
+   - **App on another machine**: `upstream = "10.0.0.5:5000"` (the IP, not a name). `project.sh` opens only that IP to the service. Traffic between the two is unencrypted HTTP: use a private network or a tunnel (WireGuard), and on that machine open the port only to this server's IP, or people could get in without going through the WAF.
+4. In nginx:
+   - **API**: copy `deploy/nginx/app-upstream.example.conf` to `conf.d/` with your names (the WAF first, the app as `backup`) and point `proxy_pass` there with `Host`, `X-Real-IP` and `X-Forwarded-For`.
+   - **Static**: `include snippets/waf-check.conf;` in its `server`.
+   - **Both**: `include snippets/waf-error-page.conf;` in its `server`, so the WAF shows the errors. A `location` with its own `error_page` also includes `waf-errors.conf`.
+5. Watch Attacks for a while and switch it to "Block" in the panel, or remove `mode` from the file.
+
+What you change in the panel wins over the file and is stored in `/var/lib/waf`, on the server.
+
+## The agent and the cloud
+
+Two binaries from the same repo. The release only ships the agent.
+
+- **The agent** (`waf`) decides on its own. Everything it knows (attacks, traffic, sessions, settings, rules) stays on its server. If the cloud goes down, it protects just the same.
+- **Its connection** (`waf connect`, `waf-cloud.service`): the WAF serves anyone, so it does not reach the internet. This other process does: it holds the key, opens **one** connection to the cloud and answers through it what the panel asks. No ports are opened on the server.
+- **The cloud** (`garita-cloud`, `src/cloud`): keeps in `users.json` the accounts, the name of each server, when it was last seen and the hash of its key. Nothing from your projects: that goes through its memory to whoever is looking at it and is never written. Whoever runs the cloud can change the agents' settings: use one you trust, or your own.
+- **The browser** keeps the last thing it showed (IndexedDB) to open instantly while fresh data arrives. It is erased when you sign out.
+- **Accounts**: the email is confirmed with a code, passwords have 10 characters or more, and you can require a second step (TOTP, with 10 backup codes). Sessions last 7 days.
+
+Your own cloud:
+
+1. `WAF_SSH="ssh …" deploy/cloud/deploy.sh`. The first time it leaves `/etc/garita/garita.toml` for you to fill in.
+2. Your Resend key, in `/etc/garita/resend.key` (owned by root, mode 600). The domain in `from` must be verified there.
+3. `deploy/cloud/nginx.conf` in the `server` of its domain, and `sudo systemctl enable --now garita-cloud`.
+4. Once your account exists, `signup = false` if you do not want anyone else to sign up.
+
+## Development
+
+The panel is in English and Spanish. Code comments and script messages are in Spanish.
+
+```sh
+cargo test                                             # the agent
+cargo build && node test/proxy.mjs target/debug/waf
+node test/attacks.mjs target/debug/waf                 # attacks and real use: no real request may fall
+cd ui && pnpm install && pnpm build && cd ..           # the cloud needs ui/dist
+cargo test --features cloud
+cargo build --features cloud && node test/cloud.mjs target/debug/waf target/debug/garita-cloud
+node test/mcp.mjs target/debug/waf target/debug/garita-cloud
+pnpm -C ui dev                                         # panel on :5190, against the cloud on :4510 or WAF_API in ui/.env.local
+node test/lang.mjs                                     # everything the server says has its English translation
+waf rule rule.js < cases.jsonl                         # a custom rule
+WAF_SSH="ssh -i key.pem user@server" deploy/deploy.sh         # the agent
+WAF_SSH="ssh -i key.pem user@server" deploy/cloud/deploy.sh   # the cloud
+```
+
+To build for the server from a Mac: `rustup target add x86_64-unknown-linux-musl` (and `aarch64-…` for ARM; it links with Rust's `rust-lld`) and `brew install zig` (it compiles the C parts: QuickJS and ring).
+
+A deploy waits up to 30 s for ongoing responses to finish; an open WebSocket (a call) does get cut.
+
+To publish a version: push the tag and run `deploy/release.sh v1.2.3`. It builds the agent for x86_64 and ARM, and creates the release with what the installer downloads.
+
+## Not there yet
+
+- State shared between several instances (today it is the memory and disk of a single machine).
+
+## License
+
+[MIT](LICENSE)

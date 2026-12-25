@@ -1,0 +1,44 @@
+[Unit]
+Description=WAF: conexión con su panel
+After=network-online.target waf.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/waf/waf connect /etc/waf/waf.toml
+LoadCredential=cloud.key:/etc/waf/cloud.key
+Restart=always
+RestartSec=5
+MemoryMax=256M
+
+# El mismo usuario del WAF, que sigue sin salir a internet: este sí sale, pero no atiende a nadie ni abre puertos
+DynamicUser=yes
+User=waf
+StateDirectory=waf
+StateDirectoryMode=0700
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SocketBindDeny=any
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

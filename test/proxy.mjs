@@ -1,0 +1,419 @@
+// Prueba del proxy con un servidor real detrás: `node test/proxy.mjs <binario>`. Usa puertos propios y una carpeta temporal.
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.title = "waf-test";
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+// la ruta de identidad de la app
+const asked = [];
+let identityDown = false;
+// cuántas atiende la app a la vez en /pagar
+let running = 0, most = 0;
+const PEOPLE = {
+  ana: { userId: 1, userName: "Ana", customerId: "c1", customerName: "Tienda Uno", role: "admin", extra: { plan: "pro" }, ttlSeconds: 1 },
+  mora: { userId: 2, customerId: "c2", block: "Suspendida" },
+  rica: { userId: 5, userName: "Rica", customerId: "c5", risk: "high", riskReasons: ["nueva"], staff: false },
+  viajera: { userId: 6, customerId: "c6" },
+  vieja: { userId: 4, customerId: "c4", block: "Cerrada", ttlSeconds: 1 },
+  tope: { userId: 3, customerId: "c3", limitPerMinute: 3 },
+};
+async function whoIs(req, res) {
+  let text = "";
+  for await (const p of req) text += p;
+  const sent = JSON.parse(text);
+  asked.push({ ...sent, secret: req.headers["x-waf-secret"], host: req.headers.host });
+  await new Promise((r) => setTimeout(r, sent.token === "lento" ? 1500 : 30));
+  if (identityDown) return res.writeHead(500).end();
+  const who = PEOPLE[sent.token] ?? (sent.token === "lento" ? PEOPLE.ana : null);
+  res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, data: who ? { found: true, ...who } : { found: false } }));
+}
+const app = http.createServer(async (req, res) => {
+  req.on("error", () => {});
+  if (req.url === "/stream") {
+    res.writeHead(200, { "content-type": "application/x-ndjson" });
+    for (let i = 0; i < 4; i++) (res.write(`${i}\n`), await new Promise((r) => setTimeout(r, 150)));
+    return res.end();
+  }
+  if (req.url === "/interna/quien") return whoIs(req, res);
+  if (req.url.startsWith("/pagar")) (running++, most = Math.max(most, running), await new Promise((r) => setTimeout(r, 400)), running--);
+  // quien cortó ya no espera respuesta
+  if (req.destroyed) return;
+  const parts = [];
+  for await (const p of req) parts.push(p);
+  const body = Buffer.concat(parts);
+  res.writeHead(req.url === "/404" ? 404 : 200, [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"], ["content-type", "application/json"]]);
+  res.end(JSON.stringify({ method: req.method, url: req.url, headers: req.headers, size: body.length, sha: sha(body) }));
+});
+app.on("upgrade", (req, socket) => {
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  socket.on("data", (d) => socket.write(`eco:${d}`));
+  socket.on("error", () => {});
+});
+await new Promise((r) => app.listen(5601, "127.0.0.1", r));
+
+const dir = mkdtempSync(join(tmpdir(), "waf-"));
+writeFileSync(join(dir, "waf.toml"), `proxy_listen="127.0.0.1:5600"\ncheck_listen="127.0.0.1:5602"\ndata_dir="${dir}/data"\nlists="${dir}"\n[cloud]\nurl="http://127.0.0.1:1"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5601"\n[[apps]]\nid="down"\nname="Caído"\nhosts=["down.co"]\nupstream="127.0.0.1:5699"\n[[apps]]\nid="who"\nname="Con cuentas"\nhosts=["*.who.co", "who.co"]\nupstream="127.0.0.1:5601"\n[apps.identity]\npath="/interna/quien"\ntoken=["bearer","cookie:sid"]\ntimeout_ms=400\n`);
+writeFileSync(join(dir, "tor.txt"), "66.6.6.6\n");
+writeFileSync(join(dir, "vpn-nord.txt"), "79.1.1.0/24\n");
+const waf = spawn(process.argv[2], [join(dir, "waf.toml")], { stdio: "inherit" });
+process.on("exit", () => waf.kill());
+// hasta que abra el puerto: con la máquina ocupada tarda más
+const open = () => new Promise((done) => net.connect(5600, "127.0.0.1").on("connect", function () { this.destroy(); done(true); }).on("error", () => done(false)));
+for (let i = 0; i < 100 && waf.exitCode === null && !(await open()); i++) await new Promise((r) => setTimeout(r, 100));
+await new Promise((r) => setTimeout(r, 200));
+if (waf.exitCode !== null) throw new Error("El WAF no arrancó");
+
+const call = (path, { method = "GET", headers = {}, body, ip = "8.8.8.8", port = 5600, socketPath, host = "a.co", agent } = {}) =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ ...(socketPath ? { socketPath } : { port, host: "127.0.0.1" }), path, method, agent, headers: { host, "x-real-ip": ip, "x-forwarded-for": `1.1.1.1, ${ip}`, ...headers } }, (res) => {
+      const chunks = [], at = [];
+      res.on("data", (d) => (chunks.push(d), at.push(Date.now())));
+      res.on("end", () => { const text = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode, headers: res.headers, text, json: () => JSON.parse(text), at }); });
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    if (Array.isArray(body)) { for (const b of body) req.write(b); req.end(); } else req.end(body);
+  });
+let failed = 0;
+const ok = (name, pass, extra = "") => { if (!pass) failed++; console.log(pass ? "ok  " : "FALLA", name, pass ? "" : extra); };
+
+try {
+  let r = await call("/x?y=1&z=%C3%B1", { headers: { authorization: "Bearer x", connection: "upgrade" } });
+  ok("pasa intacta", r.status === 200 && r.json().url === "/x?y=1&z=%C3%B1" && r.json().headers.authorization === "Bearer x", r.text);
+  ok("Host y X-Forwarded-For iguales", r.json().headers.host === "a.co" && r.json().headers["x-forwarded-for"] === "1.1.1.1, 8.8.8.8", r.text);
+  ok("dos Set-Cookie", r.headers["set-cookie"]?.length === 2);
+  ok("el estado del upstream", (await call("/404")).status === 404);
+  for (const [name, size, type] of [["pequeño", 900, "application/json"], ["justo en el tope", 65536, "application/json"], ["300 KB de texto", 300_000, "text/plain"], ["20 MB binario", 20_000_000, "application/octet-stream"]]) {
+    const body = type === "application/octet-stream" ? randomBytes(size) : Buffer.from("a".repeat(size));
+    r = await call("/up", { method: "POST", body, headers: { "content-type": type, "content-length": size } });
+    ok(`cuerpo ${name}`, r.json().sha === sha(body) && r.json().headers["content-length"] === String(size), r.text.slice(0, 300));
+  }
+  const parts = Array.from({ length: 30 }, (_, i) => Buffer.from(String(i).repeat(5000)));
+  r = await call("/up", { method: "POST", body: parts, headers: { "content-type": "application/json" } });
+  ok("cuerpo en trozos", r.json().sha === sha(Buffer.concat(parts)), r.text.slice(0, 300));
+  r = await call("/up", { method: "DELETE" });
+  ok("DELETE sin cuerpo", r.json().method === "DELETE");
+  r = await call("/stream");
+  ok("streaming sin acumular", r.at.at(-1) - r.at[0] > 300, String(r.at));
+
+  const ws = await new Promise((resolve) => {
+    const s = net.connect(5600, "127.0.0.1", () => s.write("GET /ws HTTP/1.1\r\nHost: a.co\r\nX-Real-IP: 8.8.8.8\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+    let text = "", sent = false;
+    s.on("data", (d) => { text += d; if (!sent && text.includes("\r\n\r\n")) (sent = true, s.write("hola")); if (text.includes("eco:hola")) (s.destroy(), resolve(text)); });
+    setTimeout(() => resolve(text), 2000);
+  });
+  ok("WebSocket", ws.startsWith("HTTP/1.1 101") && ws.includes("eco:hola"), ws);
+
+  ok("dominio ajeno", (await call("/", { host: "otro.co" })).status === 404);
+  ok("upstream caído", (await call("/", { host: "down.co" })).status === 502);
+  r = await call("/q", { method: "POST", body: '{"sql":"1 union select 2"}', headers: { "content-type": "application/json" }, ip: "7.7.7.7" });
+  ok("cuerpo sospechoso solo se anota", r.status === 200);
+  ok("ataque rechazado", (await call("/.env", { ip: "6.6.6.6" })).status === 403);
+  ok("y su IP bloqueada", (await call("/", { ip: "6.6.6.6" })).status === 403);
+  const check = (uri, ip) => call("/", { port: 5602, ip, headers: { "x-original-uri": uri, "x-original-method": "GET" } }).then((x) => x.status);
+  ok("consulta de nginx", (await check("/", "5.5.5.5")) === 204 && (await check("/", "6.6.6.6")) === 403 && (await check("/.git/config", "5.5.5.5")) === 403);
+
+  const as = (token, { ip = "31.1.1.1", path = "/x", headers } = {}) => call(path, { host: "who.co", ip, headers: headers ?? { authorization: `Bearer ${token}` } });
+  ok("sin token no pregunta", (await as("", { headers: {} })).status === 200 && !asked.length);
+  const many = await Promise.all(Array.from({ length: 10 }, () => as("ana")));
+  ok("10 a la vez, una sola pregunta", many.every((x) => x.status === 200) && asked.length === 1, String(asked.length));
+  const secret = readFileSync(join(dir, "data/identity/who.key"), "utf8").trim();
+  ok("pregunta con token, IP y secreto", asked[0].token === "ana" && asked[0].ip === "31.1.1.1" && asked[0].secret === secret && secret.length === 64 && asked[0].host === "who.co" && asked[0].vpn === false, JSON.stringify(asked[0]));
+  await as("ana", { ip: "31.1.1.2" });
+  ok("otra IP se pregunta aparte", asked.length === 2);
+  ok("token en una cookie", (await as("", { headers: { cookie: "a=1; sid=mora" } })).status === 403);
+  ok("cuenta que la app no deja entrar", (await as("mora", { ip: "31.1.1.3" })).status === 403 && (await as("ana", { ip: "31.1.1.3" })).status === 200);
+  const top = [];
+  for (let i = 0; i < 4; i++) top.push((await as("tope", { ip: `31.2.1.${i}` })).status);
+  ok("límite de la cuenta, sumando sus IP", top.join() === "200,200,200,429", top.join());
+  const before0 = asked.length;
+  ok("token inválido sigue a la app, y se pregunta una vez", (await as("nadie")).status === 200 && (await as("nadie")).status === 200 && asked.length === before0 + 1);
+  const outside = await Promise.all(["/interna/quien", "/INTERNA//quien/", "/interna/%71uien?x=1"].map((path) => as("ana", { path }).then((x) => x.status)));
+  ok("la ruta no existe desde afuera", outside.join() === "404,404,404" && asked.length === before0 + 1, outside.join());
+  const slow = Date.now();
+  ok("si se demora, pasa sin saber", (await as("lento")).status === 200 && Date.now() - slow < 900);
+  ok("la que va a vencer", (await as("vieja")).status === 403);
+  const before1 = asked.length;
+  await call("/.env", { host: "who.co", ip: "31.9.9.9", headers: {} });
+  await as("ana", { ip: "31.9.9.9" });
+  ok("de una IP bloqueada no se pregunta", asked.length === before1);
+  identityDown = true;
+  for (let i = 0; i < 6; i++) await as(`t${i}`);
+  ok("con la ruta caída todo pasa y deja de insistir", asked.length === before1 + 3 && (await as("t9")).status === 200, String(asked.length - before1));
+  await new Promise((r) => setTimeout(r, 1100));
+  ok("vencida y sin poder preguntar, vale lo último", (await as("vieja")).status === 403 && asked.length === before1 + 3);
+  identityDown = false;
+
+  // el panel no tiene puerto: solo entra el mismo usuario de esta máquina, y de ahí lo lleva `waf connect` (test/cloud.mjs)
+  const socketPath = join(dir, "data/panel.sock"), token = "";
+  const api = (action, data) => call(`/${action}`, { socketPath, method: "POST", body: JSON.stringify({ app: "a", ...data }), headers: { "x-client": "8.8.8.8" } });
+  ok("el panel solo para su usuario", (statSync(socketPath).mode & 0o777) === 0o600);
+  {
+    ok("ve los ataques", (await api("events", {}, token)).json().events.length === 3);
+    const mineOf = async (action, data) => (await api(action, { app: "who", ...data }, token)).json();
+    const live0 = (await mineOf("stream", { after: 0, find: { customer: "c1" } })).requests;
+    ok("Stream dice de quién es", live0.length > 10 && live0.every((x) => x.who.customerName === "Tienda Uno"), JSON.stringify(live0[0]));
+    const kept = (await mineOf("events", { kind: "identity" })).events;
+    ok("Ataques también, y se busca por cliente", kept.some((x) => x.sample === "Suspendida" && x.who.customerId === "c2") && (await mineOf("events", { q: "c3" })).events.length === 1, JSON.stringify(kept));
+    ok("el panel avisa que la ruta falla", (await mineOf("apps", {})).apps.find((x) => x.id === "who").identity.failing === true);
+    ok("la regla Cuentas solo donde hay", (await mineOf("rules", {})).rules.some((x) => x.id === "identity") && !(await api("rules", {}, token)).json().rules.some((x) => x.id === "identity"));
+    ok("la ficha de un usuario: IP, rutas y cliente", await (async () => {
+      const a = await mineOf("account", { by: "user", id: "1" });
+      return a.who.userName === "Ana" && a.ips.length >= 3 && a.ips[0].nets && a.routes.some((x) => x.name === "GET /x") && a.customers[0].id === "c1" && a.requests > 10;
+    })());
+    const rows = await mineOf("accounts", { by: "customer", q: "tienda" });
+    ok("lista de cuentas con búsqueda", rows.total === 1 && rows.accounts[0].id === "c1" && rows.accounts[0].users === 1, JSON.stringify(rows));
+    ok("Stream de un usuario", (await mineOf("stream", { after: 0, find: { user: "3" } })).requests.length === 4);
+    const ids = async () => (await mineOf("rules", {})).rules.filter((x) => x.kind === "identity").map((x) => x.id);
+    ok("sin riesgo en las respuestas no hay regla de riesgo", !(await ids()).includes("account-risk") && (await ids()).includes("account-ips"), String(await ids()));
+    await api("set-custom", { app: "who", name: "Pro", code: "if (request.user?.extra.plan === 'pro' && request.session === 'valid') return block(request.user.customerId)", conditions: null, mode: "block" }, token);
+    // espera a que vuelva a preguntar tras las fallas
+    await new Promise((r) => setTimeout(r, 10500));
+    ok("reglas propias con la cuenta", (await as("ana", { ip: "31.1.1.7" })).status === 403 && (await as("nadie", { ip: "31.1.1.7" })).status === 200);
+    const set = (id, mode) => api("set-rule", { app: "who", id, mode }, token);
+    ok("riesgo alto: primero solo registra", (await as("rica", { ip: "31.3.1.1" })).status === 200 && (await ids()).includes("account-risk") && (await mineOf("events", { q: "rica" })).events[0].rule === "account-risk");
+    ok("los datos que manda la app quedan para las condiciones", (await mineOf("rules", {})).fields.includes("extra.plan") && (await mineOf("rules", {})).fields.includes("staff"));
+    await set("account-risk", "block");
+    ok("y rechaza si se pide", (await as("rica", { ip: "31.3.1.1" })).status === 403);
+    await set("account-risk", "off");
+    await set("account-ips", "block");
+    const from = [];
+    for (let i = 1; i <= 11; i++) from.push((await as("viajera", { ip: `31.4.1.${i}` })).status);
+    ok("un usuario desde muchas IP", from.slice(0, 10).every((x) => x === 200) && from[10] === 403, from.join());
+    await set("account-ips", "off");
+    const shut = (by, id, ips) => api("block-account", { app: "who", by, id, name: "Rica", minutes: 60, ips }, token).then((x) => x.status);
+    ok("solo donde hay cuentas", (await api("block-account", { by: "user", id: "5", minutes: 60, ips: true }, token)).status === 400);
+    const anon = (ip) => as("", { ip, headers: {} }).then((x) => x.status);
+    await shut("user", "5", false);
+    ok("cuenta bloqueada: no entra por ninguna IP, y la IP sí", (await as("rica", { ip: "31.3.1.2" })).status === 403 && (await as("rica", { ip: "31.3.1.3" })).status === 403 && (await anon("31.3.1.2")) === 200);
+    await shut("customer", "c5", true);
+    ok("por cliente y con sus IP: cae cada una donde aparezca", (await as("rica", { ip: "31.3.1.4" })).status === 403 && (await anon("31.3.1.4")) === 403 && (await anon("31.3.1.5")) === 200);
+    ok("esa IP sigue entrando a los demás proyectos", (await call("/", { ip: "31.3.1.4" })).status === 200);
+    ok("la ficha muestra los dos bloqueos", (await mineOf("account", { by: "user", id: "5" })).blocks.length === 2 && (await mineOf("accounts", { by: "customer" })).accounts[0].blocked);
+    await api("unblock-account", { app: "who", by: "customer", id: "c5" }, token);
+    ok("dejarla entrar levanta sus IP, no el otro bloqueo", (await anon("31.3.1.4")) === 200 && (await as("rica", { ip: "31.3.1.4" })).status === 403);
+    await api("unblock-account", { app: "who", by: "user", id: "5" }, token);
+    ok("y al quitar los dos, entra", (await as("rica", { ip: "31.3.1.4" })).status === 200);
+    const send = (token, ip, path = "/pagar", method = "POST") => call(path, { host: "who.co", ip, method, headers: { authorization: `Bearer ${token}` } }).then((x) => x.status);
+    const burst = () => Promise.all([1, 2, 3, 4, 5].map((i) => send("ana", `31.6.1.${i}`)));
+    // la identidad ya en memoria: que lleguen de verdad a la vez
+    const warm = () => Promise.all([1, 2, 3, 4, 5].map((i) => as("ana", { ip: `31.6.1.${i}` })));
+    await api("remove-custom", { app: "who", id: (await mineOf("rules", {})).custom[0].id }, token);
+    const one = { limit: null, access: "all", off: false, groups: [], mode: null, body: null, skip: [], single: true };
+    const allPass = async (name) => (await warm(), (most = 0), ok(name, (await burst()).every((x) => x === 200) && most > 1, String(most)));
+    ok("a la vez: viene apagada", (await mineOf("rules", {})).rules.find((x) => x.id === "account-race").mode === "off");
+    await api("set-route", { app: "who", route: "POST /pagar", settings: one }, token);
+    await allPass("a la vez: apagada no hace nada, ni en la ruta elegida");
+    await set("account-race", "monitor");
+    await allPass("en solo registrar pasa");
+    ok("y queda en Ataques", (await mineOf("events", { q: "ana" })).events.some((x) => x.rule === "account-race"));
+    await set("account-race", "block");
+    await warm();
+    most = 0;
+    const raced = await burst();
+    ok("a la vez: entra una sola, desde cualquier IP", most === 1 && raced.filter((x) => x === 200).length === 1 && raced.filter((x) => x === 429).length === 4, `${most} ${raced}`);
+    ok("apenas termina, entra la siguiente", (await send("ana", "31.6.1.2")) === 200 && (await send("ana", "31.6.1.3")) === 200);
+    ok("otra persona, otra ruta y leer no esperan", (await Promise.all([send("ana", "31.6.1.1"), send("viajera", "31.6.1.1"), send("ana", "31.6.1.1", "/pagar/otro"), send("ana", "31.6.1.2", "/pagar/otro"), send("ana", "31.6.1.1", "/pagar", "GET"), send("ana", "31.6.1.2", "/pagar", "GET")])).every((x) => x === 200));
+    await new Promise((done) => {
+      const req = http.request({ port: 5600, host: "127.0.0.1", path: "/pagar", method: "POST", headers: { host: "who.co", "x-real-ip": "31.6.1.1", authorization: "Bearer ana" } });
+      req.on("error", done).end();
+      setTimeout(() => req.destroy(new Error("corta")), 100);
+    });
+    ok("cortar antes de la respuesta no suelta el turno", (await send("ana", "31.6.1.2")) === 429);
+    await api("set-route", { app: "who", route: "POST /pagar", settings: null }, token);
+    ok("sin rutas elegidas no vale en ninguna", (await Promise.all([1, 2, 3].map((i) => send("viajera", `31.6.2.${i}`)))).every((x) => x === 200));
+    await set("account-race", "off");
+
+    const trust = (action, by, id) => api(action, { app: "who", by, id, name: "Rica" }, token).then((x) => x.status);
+    const inject = (tok, ip, method = "GET") => call("/x?q=1%20union%20select%202", { host: "who.co", ip, method, headers: { authorization: `Bearer ${tok}` } }).then((x) => x.status);
+    const amount = (id, n) => api("set-amount", { app: "who", id, amount: n }, token).then((x) => x.status);
+    ok("número por fuera de lo posible, o de una regla que no cuenta", (await amount("account-ips", 0)) === 400 && (await amount("account-risk", 5)) === 400);
+    const rowOf = async (id) => (await mineOf("rules", {})).rules.find((x) => x.id === id);
+    ok("una regla que cuenta trae su número normal", (await rowOf("account-ips")).amount.value === 10);
+    await amount("account-ips", 2);
+    await set("account-ips", "block");
+    const seen3 = [];
+    for (const i of [1, 2, 3]) seen3.push((await call("/x", { host: "who.co", ip: `31.6.9.${i}`, headers: { authorization: "Bearer viajera" } })).status);
+    ok("cambiar el número cambia cuándo actúa", seen3.at(-1) === 403 && (await rowOf("account-ips")).amount.value === 2, seen3.join());
+    const hits = (await mineOf("events", { rule: "account-ips" })).events;
+    ok("Ataques de una sola regla", hits.length > 0 && hits.every((x) => x.rule === "account-ips"));
+    ok("la misma cuenta desde varias IP es un solo registro", hits.filter((x) => x.who.userId === hits[0].who.userId).length === 1, String(hits.length));
+    await set("account-ips", "off");
+    await amount("account-ips", null);
+    ok("sin número vuelve al normal", (await rowOf("account-ips")).amount.value === 10);
+
+    await trust("trust-account", "customer", "c5");
+    ok("cliente de confianza: no se revisa, los demás sí", (await inject("rica", "31.7.1.1")) === 200 && (await inject("viajera", "31.7.1.2")) === 403);
+    ok("entra aunque su IP esté bloqueada; sin su sesión no", (await call("/.env", { host: "who.co", ip: "31.7.1.3" })).status === 403 && (await as("rica", { ip: "31.7.1.3" })).status === 200 && (await as("viajera", { ip: "31.7.1.3" })).status === 403);
+    await api("set-route", { app: "who", route: "* /cerrada", settings: { ...one, single: false, access: "trusted" } }, token);
+    ok("no abre una ruta que es solo de grupos", (await as("rica", { ip: "31.7.1.1", path: "/cerrada" })).status === 403);
+    ok("sale en Confianza y en su ficha", (await mineOf("trusted", {})).accounts[0].id === "c5" && (await mineOf("account", { by: "user", id: "5" })).trusts.length === 1);
+    await shut("user", "5", false);
+    ok("un usuario bloqueado de un cliente de confianza no entra", (await as("rica", { ip: "31.7.1.1" })).status === 403);
+    await trust("trust-account", "user", "5");
+    ok("confiar en él lo deja entrar", (await as("rica", { ip: "31.7.1.1" })).status === 200);
+    await trust("distrust-account", "user", "5");
+    await trust("distrust-account", "customer", "c5");
+    ok("y sin confianza se revisa otra vez", (await inject("rica", "31.7.1.4")) === 403);
+
+    const strictAll = async (m) => { for (const x of (await mineOf("rules", {})).rules.filter((x) => x.strict)) await set(x.id, m); };
+    const ask = (path, ip) => call(path, { host: "who.co", ip }).then((x) => x.status);
+    ok("nivel exigente: viene apagado", (await ask("/private.key", "31.9.1.1")) === 200);
+    ok("avisa que la app sí usa esa ruta", (await mineOf("rules", {})).rules.find((x) => x.id === "strict-files").uses.includes("/private.key"));
+    await strictAll("block");
+    ok("exigente: rechaza sin bloquear a la primera", (await ask("/server.log", "31.9.1.2")) === 403 && (await ask("/x", "31.9.1.2")) === 200 && (await ask("/.well-known/x", "31.9.1.2")) === 200);
+    await amount("strikes", 1);
+    ok("con 1 ataque bloquea la IP", (await ask("/solr/", "31.9.1.3")) === 403 && (await ask("/x", "31.9.1.3")) === 403);
+    await amount("strikes", null);
+    await strictAll("off");
+    const traps = (list) => api("set-traps", { app: "who", traps: list }, token).then((x) => x.status);
+    ok("trampa mal escrita, o que la app usa", (await traps(["admin"])) === 400 && (await traps(["/*"])) === 400 && (await traps(["/private.key"])) === 409);
+    await traps(["/api/admin/export", "/Viejo/*", ""]);
+    ok("trampa: queda bloqueado a la primera", (await ask("/viejo/a", "31.9.1.4")) === 403 && (await ask("/x", "31.9.1.4")) === 403 && (await ask("/viejos", "31.9.1.5")) === 200);
+    await traps([]);
+
+    ok("avisos apagados: no hay nada", !existsSync(join(dir, "data/outbox")) && !(await mineOf("alerts", {})).on);
+    await api("set-alerts", { on: true, all: false, off: ["down"] });
+    await call("/.env", { host: "who.co", ip: "31.8.1.1" });
+    await inject("nadie", "31.8.1.2");
+    await inject("nadie", "31.8.1.3");
+    await new Promise((r) => setTimeout(r, 5500));
+    const waiting = readdirSync(join(dir, "data/outbox"));
+    const said = readFileSync(join(dir, "data/outbox", waiting[0]), "utf8"), { lines, more } = JSON.parse(said);
+    ok("avisa del ataque, no del escaneo, y sin decir de dónde", waiting.length === 1 && lines.length === 1 && lines[0].app === "who" && lines[0].count === 2 && more === 0 && !/31\.8|union|\//.test(said), said);
+    await api("set-alerts", { on: false, all: false, off: [] });
+
+    await set("account-tokens", "block");
+    const guess = [];
+    for (let i = 0; i < 21; i++) guess.push((await as(`x${i}`, { ip: "31.5.1.1" })).status);
+    ok("probar tokens la deja por fuera, y repetir uno vencido no", guess[18] === 200 && guess[19] === 403 && guess[20] === 403 && (await Promise.all(Array.from({ length: 30 }, () => as("nadie", { ip: "31.5.1.2" })))).every((x) => x.status === 200), guess.join());
+    const events = async (find) => (await api("events", find, token)).json().events;
+    ok("filtros de Ataques", (await events({ action: "monitored" })).length === 1 && (await events({ kind: "probe", hours: 1 })).length === 2 && (await events({ net: "tor" })).length === 0 && (await events({ cc: "CO" })).length === 0);
+    const { kind, action } = (await api("events", { kind: "sqli" }, token)).json().counts;
+    ok("conteo de cada filtro", kind.find((x) => x.name === "probe")?.count === 2 && action.map((x) => `${x.name}${x.count}`).join() === "monitored1", JSON.stringify({ kind, action }));
+    await new Promise((r) => setTimeout(r, 5500));
+    const [hit] = await events({ q: "6.6.6.6" });
+    const past = (await api("activity", { ip: "6.6.6.6", at: hit.at }, token)).json().activity;
+    ok("guarda lo que hizo antes del bloqueo", past?.kept === true && past.total === 1 && past.requests[0].url === "/.env" && past.requests[0].app === "a", JSON.stringify(past));
+    const free = (await api("activity", { ip: "7.7.7.7", at: Date.now() }, token)).json().activity;
+    ok("sin bloqueo también", free?.total === 1, JSON.stringify(free));
+    await api("trust", { ip: "6.6.6.6", note: "prueba" }, token);
+    ok("confiar desbloquea", (await call("/", { ip: "6.6.6.6" })).status === 200);
+    ok("no bloquea la propia IP", (await api("block", { ip: "8.8.8.8" }, token)).status === 409);
+    r = (await api("traffic", { hours: 1 }, token)).json();
+    ok("cuenta respuestas", r.status[0] > 5 && r.requests > r.stopped && r.routes.some((x) => x.route === "POST /up"), JSON.stringify(r).slice(0, 300));
+    r = (await api("stream", { after: 0 }, token)).json().requests;
+    ok("stream con etiquetas", r.some((x) => x.tag === "attack" && x.kind === "probe") && r.some((x) => x.tag === "blocked") && r.some((x) => x.tag === "clean" && x.status === 200));
+    await api("set-route", { route: "get /poca/*", settings: { limit: 2, access: "all", mode: null, body: null, skip: [] } }, token);
+    const codes = [];
+    for (let i = 0; i < 3; i++) codes.push((await call("/poca/x", { ip: "4.4.4.4" })).status);
+    ok("límite por ruta", codes.join() === "200,200,429" && (await call("/", { ip: "4.4.4.4" })).status === 200, codes.join());
+    const marked = async (route) => (await api("routes", {}, token)).json().routes.find((x) => x.route === route)?.settings ?? null;
+    const plain = { skip: [], body: null, mode: null, groups: [], off: false, access: "all", limit: null };
+    await api("set-route", { route: "GET /normal", settings: { ...plain, limit: 9 } }, token);
+    const withLimit = await marked("GET /normal");
+    await api("set-route", { route: "GET /normal", settings: plain }, token);
+    ok("una ruta con todo normal no queda con ajustes", withLimit?.limit === 9 && (await marked("GET /normal")) === null);
+    ok("ruta mal escrita", (await api("set-route", { route: "hola", settings: null }, token)).status === 400);
+    ok("Tor no entra", (await call("/", { ip: "66.6.6.6" })).status === 403);
+    const live = (await api("stream", { after: 0 }, token)).json().requests;
+    ok("etiqueta de Tor", live.some((x) => x.ip === "66.6.6.6" && x.nets[0] === "tor") && live.some((x) => x.ip !== "66.6.6.6" && !x.nets.length));
+    await api("set-rule", { id: "tor", mode: "off" }, token);
+    ok("Tor apagado sí", (await call("/", { ip: "66.6.6.6" })).status === 200);
+    r = (await api("rules", {}, token)).json().rules;
+    ok("límite y orígenes en reglas", r[0].limit === 1200 && r.some((x) => x.id === "tor" && x.mode === "off" && x.size === 1) && r.some((x) => x.id === "vpn" && x.mode === "monitor"));
+    await api("set-app", { id: "a", flood_per_minute: 900 }, token);
+    ok("cambiar solo el límite", (await api("rules", {}, token)).json().rules[0].limit === 900);
+    ok("ruta con id", (await api("set-route", { route: "/cosas/12/*", settings: { limit: null, access: "all", mode: null, body: null, skip: ["vpn"] } }, token)).json().route === "* /cosas/:id/*");
+    const group = (await api("set-group", { name: "Oficina", full: false, all: false, members: [{ ip: "44.1.0.0/16", note: "Sede" }] }, token)).json().id;
+    ok("grupo mal escrito", (await api("set-group", { name: "X", full: false, all: false, members: [{ ip: "hola" }] }, token)).status === 400);
+    const only = { limit: null, access: "trusted", groups: [group], mode: null, body: null, skip: [] };
+    ok("grupo que no existe", (await api("set-route", { route: "/admin/*", settings: { ...only, groups: ["nada"] } }, token)).status === 400);
+    await api("set-route", { route: "/admin/*", settings: only }, token);
+    ok("solo entra el grupo", (await call("/admin/x", { ip: "44.1.2.3" })).status === 200 && (await call("/admin/x", { ip: "45.1.2.3" })).status === 403);
+    ok("uso del grupo", (await api("trusted", {}, token)).json().groups[0].routes === 1);
+    await api("remove-group", { id: group }, token);
+    ok("sin grupo, sigue cerrada", (await call("/admin/x", { ip: "44.1.2.3" })).status === 403);
+    const mine = (code, extra = {}) => api("set-custom", { name: "Mía", code, conditions: null, mode: "block", ...extra }, token).then((x) => x.json());
+    ok("regla mal escrita", (await mine("return (")).fault?.line === 1);
+    const custom = (await mine("if (request.data?.monto > 9 && request.headers['x-canal'] === 'web') return block('monto ' + request.data.monto)")).id;
+    const pay = (monto, canal = "web") => call("/pagos", { method: "POST", ip: "77.1.1.1", body: JSON.stringify({ monto }), headers: { "content-type": "application/json", "x-canal": canal } }).then((x) => x.status);
+    ok("regla propia con cuerpo y encabezado", (await pay(10)) === 403 && (await pay(1)) === 200 && (await pay(10, "app")) === 200);
+    ok("queda en Ataques", (await api("events", { kind: "custom" }, token)).json().events[0]?.sample === "monto 10");
+    await mine("while (true) {}", { id: custom });
+    const before = Date.now();
+    ok("una que no termina no tumba nada", (await call("/", { ip: "77.1.1.2" })).status === 200 && Date.now() - before < 500);
+    ok("y se avisa", (await api("rules", {}, token)).json().custom[0].failing.count === 1);
+    const tried = (await api("try-custom", { code: "return request.path === '/pagos'" }, token)).json();
+    ok("probar una regla", tried.count === 3 && tried.total > 3, JSON.stringify(tried).slice(0, 200));
+    await api("remove-custom", { id: custom }, token);
+    ok("sin países por defecto", (await api("rules", {}, token)).json().rules.find((x) => x.id === "country").mode === "off");
+    const cc = (code, out) => api("set-country", { cc: code, out }, token);
+    const chosen = async () => { const r = (await api("rules", {}, token)).json(); return `${r.countries} ${r.countries_only} ${r.rules.find((x) => x.id === "country").mode}`; };
+    ok("bloquear un país desde el mapa", (await cc("CU", true)).status === 200 && (await chosen()) === "CU false block");
+    ok("el panel dice que no entra, y otro sí", (await api("country", { cc: "CU" }, token)).json().out === true && (await api("country", { cc: "CO" }, token)).json().out === false);
+    await cc("CU", false);
+    ok("y dejarlo entrar", (await chosen()) === " false block");
+    await api("set-app", { id: "a", countries: ["CO", "MX"], countries_only: true }, token);
+    await cc("CO", true);
+    ok("con «únicos que entran», bloquear lo saca de la lista", (await chosen()) === "MX true block" && (await api("country", { cc: "CO" }, token)).json().out === true);
+    ok("el último no se puede sacar: entrarían todos", (await cc("MX", true)).status === 409 && (await chosen()) === "MX true block");
+    await cc("AR", false);
+    ok("dejar entrar lo suma", (await chosen()) === "AR,MX true block");
+    await api("set-rule", { id: "country", mode: "off" }, token);
+    ok("con la regla apagada y lista guardada, no toca nada", (await cc("CU", true)).status === 409 && (await chosen()) === "AR,MX true off");
+    await api("set-app", { id: "a", countries: [], countries_only: false }, token);
+    const nord = () => call("/", { ip: "79.1.1.9" }).then((x) => x.status);
+    ok("sin proveedores elegidos, pasa", (await nord()) === 200);
+    ok("un proveedor que no existe no se guarda", (await api("set-network", { id: "vpn-otra", out: true }, token)).status === 400 && (await api("set-network", { id: "ASx", out: true }, token)).status === 400);
+    await api("set-network", { id: "vpn-nord", out: true }, token);
+    ok("VPN elegida: no entra, y las demás sí", (await nord()) === 403 && (await call("/", { ip: "79.1.2.9" })).status === 200);
+    ok("queda en Ataques con su nombre", (await api("events", { kind: "network" }, token)).json().events[0]?.sample === "NordVPN");
+    ok("y sale primero entre los elegidos", (await api("networks", {}, token)).json().networks[0].out === true);
+    await api("set-rule", { id: "network", mode: "monitor" }, token);
+    ok("solo registrar: entra", (await nord()) === 200);
+    await api("set-rule", { id: "network", mode: "block" }, token);
+    await api("set-network", { id: "vpn-nord", out: false }, token);
+    ok("al quitarla, entra", (await nord()) === 200);
+    const robot = () => call("/", { ip: "78.1.1.1", headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36" } }).then((x) => x.status);
+    ok("bots: solo registra", (await robot()) === 200 && (await api("events", { kind: "bot" }, token)).json().events[0]?.rule === "bot-automated");
+    await api("set-rule", { id: "bot-automated", mode: "block" }, token);
+    ok("bots: bloquea si se pide", (await robot()) === 403);
+    await api("set-rule", { id: "bot-odd", mode: "block" }, token);
+    const odd = await call("/", { ip: "78.1.1.2", headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36" } });
+    ok("el dudoso nunca se bloquea", odd.status === 200);
+    await api("set-route", { route: "* /reporte", settings: { ...only, access: "all", groups: [], off: true } }, token);
+    r = await call("/reporte", { ip: "77.1.1.3", headers: { accept: "text/html" } });
+    ok("ruta apagada", r.status === 503 && r.text.includes("No disponible por ahora"), r.text.slice(0, 200));
+    ok("apagada en un sitio estático", (await check("/reporte", "77.1.1.3")) === 401);
+    ok("las demás siguen", (await call("/reportes", { ip: "77.1.1.3" })).status === 200);
+    for (let i = 0; i < 25; i++) await call(`/404?${i}`, { ip: "79.1.1.1" });
+    ok("fallar en una misma ruta no frena", (await call("/", { ip: "79.1.1.1" })).status === 200);
+    const found = async (find) => (await api("stream", { after: 0, find }, token)).json().requests;
+    ok("filtros del Stream", (await found({ ip: "78.1.1.2" })).length === 1 && (await found({ route: "POST /pagos" })).length === 3 && (await found({ show: "errors" })).every((x) => x.status >= 400));
+    r = await call("/_waf_error/404", { port: 5602, headers: { accept: "text/html" } });
+    ok("página de error propia", r.status === 200 && r.text.includes("Esta página no existe"));
+  }
+
+  const keep = new http.Agent({ keepAlive: true, maxSockets: 50 });
+  const t = Date.now(), n = 5000;
+  const out = await Promise.all(Array.from({ length: 50 }, async (_, k) => { let bad = 0; for (let i = 0; i < n / 50; i++) bad += (await call("/x", { agent: keep, ip: `10.0.${k}.1` })).status !== 200; return bad; }));
+  ok(`${n} solicitudes a la vez (${Math.round((n / (Date.now() - t)) * 1000)}/s)`, out.every((b) => !b), String(out));
+  keep.destroy();
+  const last = call("/stream");
+  await new Promise((r) => setTimeout(r, 150));
+  waf.kill("SIGTERM");
+  ok("apagar no corta una respuesta", (await last.catch(() => ({}))).text === "0\n1\n2\n3\n");
+  ok("y deja de recibir", await call("/").then(() => false, () => true));
+} finally {
+  waf.kill();
+  app.closeAllConnections();
+  app.close();
+}
+console.log(failed ? `${failed} fallas` : "todo bien");
+process.exit(failed ? 1 : 0);

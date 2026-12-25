@@ -1,0 +1,620 @@
+//! Lo que el WAF recuerda. En memoria, con copia en disco: `state.json` (bloqueos, confianza, ajustes, sesiones y
+//! tráfico por hora) y `events.jsonl` (los ataques, uno por línea). Sin base de datos: un WAF no puede depender de otra
+//! pieza para arrancar.
+
+use crate::{
+    accounts::By,
+    activity::Audit,
+    alerts::{self, News},
+    config::Mode,
+    identity::Who,
+    ip,
+    rules::{Kind, Part},
+};
+use ipnet::IpNet;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const MINUTE: u64 = 60_000;
+pub const HOUR: u64 = 60 * MINUTE;
+pub const DAY: u64 = 24 * HOUR;
+const KEEP: u64 = 30 * DAY;
+const MAX_EVENTS: usize = 50_000;
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Qué se hizo con lo detectado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    /// Rechazada y la IP quedó bloqueada
+    Blocked,
+    /// Rechazada; la IP suma un intento
+    Denied,
+    /// Pasó: el proyecto, el cuerpo o la regla están en "solo registrar"
+    Monitored,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Event {
+    pub id: u64,
+    pub at: u64,
+    pub app: String,
+    pub ip: String,
+    pub method: String,
+    /// Sin la consulta: puede traer datos personales o llaves
+    pub path: String,
+    pub agent: String,
+    pub rule: String,
+    pub kind: String,
+    #[serde(rename = "where")]
+    pub part: String,
+    pub sample: String,
+    pub action: Action,
+    /// De quién era la sesión, si se sabe
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<Arc<Who>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Block {
+    pub net: IpNet,
+    pub rule: String,
+    pub kind: String,
+    /// El proyecto donde pasó
+    pub app: String,
+    /// Dónde no puede entrar; `None` = en ninguno
+    #[serde(default)]
+    pub scope: Option<String>,
+    pub detail: String,
+    pub at: u64,
+    /// `None` = hasta que alguien lo quite
+    pub until: Option<u64>,
+    /// Peticiones rechazadas desde el bloqueo
+    #[serde(default)]
+    pub hits: u64,
+    /// La cuenta bloqueada que la usaba: al dejarla entrar, la IP también
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// Un usuario o un cliente que no entra a un proyecto, use la IP que use.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountBlock {
+    pub app: String,
+    pub by: By,
+    pub id: String,
+    pub name: Option<String>,
+    pub note: String,
+    pub at: u64,
+    /// `None` = hasta que alguien lo quite
+    pub until: Option<u64>,
+    /// También se bloquea en el proyecto cada IP desde donde aparezca
+    pub ips: bool,
+    #[serde(default)]
+    pub hits: u64,
+}
+
+impl AccountBlock {
+    pub fn key(by: By, id: &str) -> String {
+        match by {
+            By::User => format!("user {id}"),
+            By::Customer => format!("customer {id}"),
+        }
+    }
+
+    fn is(&self, app: &str, by: By, id: &str) -> bool {
+        self.app == app && self.by == by && self.id == id
+    }
+}
+
+/// Un usuario o un cliente que no se revisa ni se bloquea en un proyecto, use la IP que use.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountTrust {
+    pub app: String,
+    pub by: By,
+    pub id: String,
+    pub name: Option<String>,
+    pub note: String,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Trusted {
+    pub net: IpNet,
+    /// Dónde es de confianza; `None` = en todos
+    #[serde(default)]
+    pub scope: Option<String>,
+    pub note: String,
+    pub at: u64,
+}
+
+/// IP y redes con nombre: "Oficina". Sirve para dejar entrar solo a su gente a una ruta.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    /// Dónde se puede usar; `None` = en todos los proyectos
+    pub scope: Option<String>,
+    /// Confianza total: entra a todo y no se revisa ni se bloquea. Si no, solo cuenta en las rutas que lo piden
+    pub full: bool,
+    pub members: Vec<Member>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Member {
+    pub net: IpNet,
+    pub note: String,
+}
+
+impl Group {
+    pub fn serves(&self, app: &str) -> bool {
+        self.scope.as_deref().is_none_or(|s| s == app)
+    }
+
+    fn has(&self, client: &IpNet) -> bool {
+        self.members.iter().any(|m| m.net.contains(client))
+    }
+}
+
+/// Lo que se cambia desde el panel por encima de `waf.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub mode: Option<Mode>,
+    pub body: Option<Mode>,
+    pub flood_per_minute: Option<u32>,
+    /// Reglas cambiadas; las demás, como en `rules::default_mode`
+    pub rules: HashMap<String, Mode>,
+    /// Desde cuánto actúan las de `rules::AMOUNTS`, si se cambió
+    pub amounts: HashMap<String, u32>,
+    /// Rutas falsas: quien pida una queda bloqueado (`rules::trapped`)
+    pub traps: Vec<String>,
+    /// `POST /v1/auth/*` → lo especial de esa ruta
+    pub routes: BTreeMap<String, RouteSettings>,
+    pub custom: Vec<Custom>,
+    /// Países de la regla `rules::COUNTRY`: los que no entran o, con `countries_only`, los únicos que entran
+    pub countries: Vec<String>,
+    pub countries_only: bool,
+    /// Los que no entran por la regla `rules::NETWORK`: `isp:Comcast Cable`, `AS7922` o `vpn-nord`
+    pub networks: Vec<String>,
+    /// Qué datos de la cuenta ha mandado la app (`identity::Account::fields`)
+    pub fields: BTreeSet<String>,
+}
+
+/// Una regla escrita en el panel (`scripts.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Custom {
+    pub id: String,
+    pub name: String,
+    pub code: String,
+    /// Las condiciones de donde el panel sacó el código; `null` si se escribió a mano
+    pub conditions: serde_json::Value,
+    pub mode: Mode,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    #[default]
+    All,
+    /// Solo los grupos de `RouteSettings::groups` y quien tenga confianza total
+    Trusted,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RouteSettings {
+    /// Peticiones por minuto de una IP a esta ruta
+    pub limit: Option<u32>,
+    pub access: Access,
+    /// Apagada: nadie entra, ni los de confianza, y la app no se entera
+    pub off: bool,
+    /// Ids de los grupos que entran con `Access::Trusted`
+    pub groups: Vec<String>,
+    /// `None` = como el proyecto
+    pub mode: Option<Mode>,
+    pub body: Option<Mode>,
+    /// Lo que no se le revisa (`rules::skippable`)
+    pub skip: Vec<String>,
+    /// Aquí vale la regla `rules::RACE`: una a la vez por usuario
+    pub single: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Traffic {
+    pub requests: u64,
+    pub stopped: u64,
+    pub attacks: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub blocks: Vec<Block>,
+    pub accounts: Vec<AccountBlock>,
+    pub trusted_accounts: Vec<AccountTrust>,
+    pub alerts: alerts::Settings,
+    pub trusted: Vec<Trusted>,
+    pub groups: Vec<Group>,
+    pub apps: HashMap<String, AppSettings>,
+    /// Bloqueos previos de cada red: el siguiente dura más
+    pub incidences: HashMap<String, (u32, u64)>,
+    /// hora → proyecto → tráfico
+    pub traffic: BTreeMap<u64, HashMap<String, Traffic>>,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    pub state: State,
+    /// Las redes de un solo cliente, para no recorrer la lista en cada petición
+    single: HashMap<IpNet, Vec<usize>>,
+    /// Hay redes bloqueadas
+    ranges: bool,
+    pub events: VecDeque<Event>,
+    /// Eventos sin escribir a disco
+    pending: Vec<Event>,
+    /// Ataques y bloqueos cuya actividad falta guardar (`activity.rs`)
+    audits: Vec<Audit>,
+    /// Ataques por avisar (`alerts.rs`)
+    pub news: News,
+    next_id: u64,
+    dirty: bool,
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let state = match fs::read(dir.join("state.json")) {
+            // un estado ilegible detiene el arranque: seguir borraría los bloqueos (nginx deja pasar mientras tanto)
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("state.json: {e}"))?,
+            Err(_) => State::default(),
+        };
+        let since = now().saturating_sub(KEEP);
+        let text = fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
+        let mut events: VecDeque<Event> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Event>(l).ok())
+            .filter(|e| e.at >= since)
+            .collect();
+        while events.len() > MAX_EVENTS {
+            events.pop_front();
+        }
+        let next_id = events.back().map_or(1, |e| e.id + 1);
+        let news = News::known(events.iter());
+        let mut store = Self {
+            news,
+            dir: dir.into(),
+            state,
+            single: HashMap::new(),
+            ranges: false,
+            events,
+            pending: vec![],
+            audits: vec![],
+            next_id,
+            dirty: true,
+        };
+        store.compact().map_err(|e| e.to_string())?;
+        store.sweep();
+        Ok(store)
+    }
+
+    fn reindex(&mut self) {
+        self.dirty = true;
+        self.single.clear();
+        self.ranges = false;
+        for (i, b) in self.state.blocks.iter().enumerate() {
+            if ip::is_single(&b.net) {
+                self.single.entry(b.net).or_default().push(i);
+            } else {
+                self.ranges = true;
+            }
+        }
+    }
+
+    /// Quita lo vencido. Cada minuto.
+    pub fn sweep(&mut self) {
+        let (now, s) = (now(), &mut self.state);
+        s.blocks.retain(|b| b.until.is_none_or(|u| u > now));
+        s.accounts.retain(|b| b.until.is_none_or(|u| u > now));
+        self.news.sweep(now);
+        // con todo como el proyecto no es un ajuste: el panel la marcaría sin tener nada
+        for own in s.apps.values_mut() {
+            own.routes.retain(|_, r| *r != RouteSettings::default());
+        }
+        s.incidences.retain(|_, (_, last)| now - *last < KEEP);
+        s.traffic = s.traffic.split_off(&(now.saturating_sub(KEEP) / HOUR));
+        while self.events.front().is_some_and(|e| now - e.at > KEEP) {
+            self.events.pop_front();
+        }
+        self.reindex();
+    }
+
+    pub fn block_of(&mut self, client: &IpNet, app: &str) -> Option<&mut Block> {
+        let now = now();
+        let applies = |b: &Block| {
+            b.until.is_none_or(|u| u > now) && b.scope.as_deref().is_none_or(|s| s == app)
+        };
+        let blocks = &mut self.state.blocks;
+        let single = self.single.get(client).into_iter().flatten();
+        let mut found = single.copied().find(|i| applies(&blocks[*i]));
+        if found.is_none() && self.ranges {
+            found = blocks
+                .iter()
+                .position(|b| !ip::is_single(&b.net) && b.net.contains(client) && applies(b));
+        }
+        blocks.get_mut(found?)
+    }
+
+    /// El bloqueo de la cuenta, por su usuario o por su cliente.
+    pub fn account_block(&mut self, app: &str, who: &Who) -> Option<&mut AccountBlock> {
+        let now = now();
+        let accounts = self.state.accounts.iter_mut();
+        accounts
+            .filter(|b| {
+                b.app == app && b.by.id(who) == Some(&b.id) && b.until.is_none_or(|u| u > now)
+            })
+            // con su usuario y su cliente bloqueados manda el que también cierra las IP
+            .max_by_key(|b| b.ips)
+    }
+
+    pub fn block_account(&mut self, block: AccountBlock) {
+        self.state
+            .accounts
+            .retain(|b| !b.is(&block.app, block.by, &block.id));
+        self.distrust_account(&block.app, block.by, &block.id);
+        self.state.accounts.push(block);
+        self.dirty = true;
+    }
+
+    /// Confiar también la deja entrar si estaba bloqueada.
+    pub fn trust_account(&mut self, trust: AccountTrust) {
+        self.unblock_account(&trust.app, trust.by, &trust.id);
+        self.distrust_account(&trust.app, trust.by, &trust.id);
+        self.state.trusted_accounts.push(trust);
+    }
+
+    pub fn distrust_account(&mut self, app: &str, by: By, id: &str) {
+        self.state
+            .trusted_accounts
+            .retain(|t| t.app != app || t.by != by || t.id != id);
+        self.dirty = true;
+    }
+
+    /// ¿Hay cuentas de confianza en el proyecto?
+    pub fn trusts_accounts(&self, app: &str) -> bool {
+        self.state.trusted_accounts.iter().any(|t| t.app == app)
+    }
+
+    /// Un usuario bloqueado no entra aunque su cliente sea de confianza.
+    pub fn is_trusted_account(&mut self, app: &str, who: &Who) -> bool {
+        let mut mine = self.state.trusted_accounts.iter();
+        mine.any(|t| t.app == app && t.by.id(who) == Some(&t.id))
+            && self.account_block(app, who).is_none()
+    }
+
+    /// Y las IP que cayeron por ella.
+    pub fn unblock_account(&mut self, app: &str, by: By, id: &str) {
+        self.state.accounts.retain(|b| !b.is(app, by, id));
+        let key = AccountBlock::key(by, id);
+        self.state.blocks.retain(|b| {
+            b.scope.as_deref() != Some(app) || b.account.as_deref() != Some(key.as_str())
+        });
+        self.reindex();
+    }
+
+    /// Anota los datos que manda la app. Casi siempre ya estaban.
+    pub fn learn(&mut self, app: &str, fields: &[String]) {
+        let known = self.state.apps.get(app).map(|o| &o.fields);
+        if fields
+            .iter()
+            .all(|f| known.is_some_and(|k| k.contains(f) || k.len() >= 100))
+        {
+            return;
+        }
+        let own = self.state.apps.entry(app.into()).or_default();
+        own.fields.extend(fields.iter().cloned());
+        self.dirty = true;
+    }
+
+    pub fn is_trusted(&self, client: &IpNet, app: &str) -> bool {
+        self.state
+            .trusted
+            .iter()
+            .any(|t| t.net.contains(client) && t.scope.as_deref().is_none_or(|s| s == app))
+            || self
+                .state
+                .groups
+                .iter()
+                .any(|g| g.full && g.serves(app) && g.has(client))
+    }
+
+    /// ¿Está en alguno de estos grupos?
+    pub fn in_groups(&self, client: &IpNet, app: &str, ids: &[String]) -> bool {
+        self.state
+            .groups
+            .iter()
+            .any(|g| ids.contains(&g.id) && g.serves(app) && g.has(client))
+    }
+
+    /// Las rutas que lo pedían quedan solo para los demás grupos: nunca se abren a todos.
+    pub fn remove_group(&mut self, id: &str) {
+        self.state.groups.retain(|g| g.id != id);
+        for own in self.state.apps.values_mut() {
+            for route in own.routes.values_mut() {
+                route.groups.retain(|g| g != id);
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn block(&mut self, block: Block) {
+        self.audits.push(Audit {
+            net: block.net,
+            at: block.at,
+            block: true,
+        });
+        self.state
+            .blocks
+            .retain(|b| b.net != block.net || b.scope != block.scope);
+        self.state.blocks.push(block);
+        self.reindex();
+    }
+
+    /// Quita lo que no la deja entrar a `app`.
+    pub fn unblock(&mut self, net: &IpNet, app: &str) -> bool {
+        let before = self.state.blocks.len();
+        self.state
+            .blocks
+            .retain(|b| b.net != *net || b.scope.as_deref().is_some_and(|s| s != app));
+        self.reindex();
+        before != self.state.blocks.len()
+    }
+
+    /// Confiar también levanta lo que la tenga bloqueada en el mismo alcance.
+    pub fn trust(&mut self, net: IpNet, scope: Option<String>, note: String) {
+        self.state
+            .trusted
+            .retain(|t| t.net != net || t.scope != scope);
+        self.state
+            .blocks
+            .retain(|b| !net.contains(&b.net) || (scope.is_some() && b.scope != scope));
+        self.state.trusted.push(Trusted {
+            net,
+            scope,
+            note,
+            at: now(),
+        });
+        self.reindex();
+    }
+
+    pub fn distrust(&mut self, net: &IpNet, app: &str) {
+        self.state
+            .trusted
+            .retain(|t| t.net != *net || t.scope.as_deref().is_some_and(|s| s != app));
+        self.dirty = true;
+    }
+
+    /// Un bloqueo automático dura un día más por cada uno anterior en 30 días, hasta una semana. Nunca para siempre:
+    /// detrás de una IP de celular o de oficina hay más gente.
+    pub fn next_ban(&mut self, net: &IpNet) -> u64 {
+        let entry = self
+            .state
+            .incidences
+            .entry(net.to_string())
+            .or_insert((0, 0));
+        *entry = (entry.0 + 1, now());
+        self.dirty = true;
+        DAY * u64::from(entry.0.min(7))
+    }
+
+    pub fn count(&mut self, app: &str, stopped: bool, attack: bool) {
+        let hour = self.state.traffic.entry(now() / HOUR).or_default();
+        if !hour.contains_key(app) {
+            hour.insert(app.into(), Traffic::default());
+        }
+        if let Some(t) = hour.get_mut(app) {
+            t.requests += 1;
+            t.stopped += u64::from(stopped);
+            t.attacks += u64::from(attack);
+        }
+        self.dirty = true;
+    }
+
+    pub fn push(&mut self, mut event: Event) {
+        event.id = self.next_id;
+        self.next_id += 1;
+        self.news.add(&self.state.alerts, &event);
+        if self.events.len() >= MAX_EVENTS {
+            self.events.pop_front();
+        }
+        if let Some(net) = ip::parse_net(&event.ip) {
+            self.audits.push(Audit {
+                net,
+                at: event.at,
+                block: false,
+            });
+        }
+        self.pending.push(event.clone());
+        self.events.push_back(event);
+    }
+
+    pub fn take_audits(&mut self) -> Vec<Audit> {
+        std::mem::take(&mut self.audits)
+    }
+
+    pub fn touch(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Lo que falta escribir: se arma con el candado y se escribe sin él.
+    pub fn take_unsaved(&mut self) -> Unsaved {
+        let state = std::mem::take(&mut self.dirty)
+            .then(|| serde_json::to_vec(&self.state).unwrap_or_default());
+        Unsaved {
+            dir: self.dir.clone(),
+            state,
+            events: std::mem::take(&mut self.pending),
+        }
+    }
+
+    /// Reescribe los eventos sin los vencidos (al arrancar).
+    fn compact(&self) -> std::io::Result<()> {
+        let lines: String = self.events.iter().map(|e| line(e)).collect();
+        replace(&self.dir.join("events.jsonl"), lines.as_bytes())
+    }
+}
+
+pub struct Unsaved {
+    dir: PathBuf,
+    state: Option<Vec<u8>>,
+    events: Vec<Event>,
+}
+
+impl Unsaved {
+    pub fn save(self) -> std::io::Result<()> {
+        if let Some(state) = self.state.filter(|s| !s.is_empty()) {
+            replace(&self.dir.join("state.json"), &state)?;
+        }
+        if !self.events.is_empty() {
+            let lines: String = self.events.iter().map(line).collect();
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join("events.jsonl"))?;
+            file.write_all(lines.as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
+fn line(event: &Event) -> String {
+    serde_json::to_string(event).unwrap_or_default() + "\n"
+}
+
+/// Escribe al lado y renombra: un corte a mitad no deja el archivo roto.
+pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = path.with_extension("tmp");
+    fs::write(&temp, bytes)?;
+    fs::rename(temp, path)
+}
+
+pub fn kind_name(kind: Kind) -> String {
+    format!("{kind:?}").to_lowercase()
+}
+
+pub fn part_name(part: Part) -> String {
+    format!("{part:?}").to_lowercase()
+}

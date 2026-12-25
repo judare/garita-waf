@@ -1,0 +1,812 @@
+//! Qué es un ataque. Patrones de alta señal, probados contra tráfico real y llevados
+//! a `regex`, que corre en tiempo lineal: ningún texto puede colgarlo.
+
+use crate::{bots, config::Mode};
+use hyper::HeaderMap;
+use percent_encoding::percent_decode_str;
+use regex::Regex;
+use serde::Serialize;
+use std::sync::LazyLock;
+
+const CRLF: &str = "header-injection";
+/// Lo que se busca en los demás encabezados: ahí solo cabe lo que no puede ser otra cosa.
+const IN_HEADERS: [&str; 5] = [
+    "jndi",
+    "shell-download",
+    "shell-exec",
+    "shellshock",
+    "strange-charset",
+];
+
+/// El cuerpo se revisa hasta aquí; lo que sigue pasa sin revisar.
+pub const MAX_BODY: usize = 1024 * 1024;
+const MAX_SAMPLE: usize = 120;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Probe,
+    Sqli,
+    Rce,
+    Traversal,
+    Operator,
+    Xss,
+    Tool,
+}
+
+pub struct Rule {
+    pub id: &'static str,
+    pub kind: Kind,
+    /// Inconfundible: a la primera se bloquea la IP. Las demás necesitan varias (`engine::STRIKES`)
+    pub instant: bool,
+    pub about: &'static str,
+    /// Del nivel exigente: apagada hasta que el proyecto la prenda, porque alguna app sí sirve rutas así
+    pub strict: bool,
+    /// Solo la ruta: un campo que menciona `wp-admin` no es un ataque
+    path_only: bool,
+    re: Regex,
+}
+
+fn rule(id: &'static str, kind: Kind, instant: bool, about: &'static str, re: &str) -> Rule {
+    let path_only = kind == Kind::Probe;
+    Rule {
+        id,
+        kind,
+        instant,
+        about,
+        strict: false,
+        path_only,
+        re: Regex::new(re).expect(id),
+    }
+}
+
+fn strict(id: &'static str, about: &'static str, re: &str) -> Rule {
+    Rule {
+        strict: true,
+        ..rule(id, Kind::Probe, false, about, re)
+    }
+}
+
+pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
+    use Kind::*;
+    vec![
+        // --- Escaneo de rutas: productos y archivos que ningún proyecto nuestro sirve
+        rule(
+            "dotfile",
+            Probe,
+            true,
+            "Archivos ocultos: .env, .git, .aws",
+            r"(?i)/\.(?:env(?:rc)?|git|svn|hg|aws|ssh|docker|kube|vscode|idea|ds_store|htaccess|htpasswd|npmrc|bash_history|config|circleci|github|gitlab|terraform|azure|s3cfg|netrc|pgpass)(?:[/._-]|$)",
+        ),
+        rule(
+            "cms",
+            Probe,
+            true,
+            "WordPress, Joomla, Drupal, Magento",
+            r"(?i)/(?:wp-admin|wp-login|wp-content|wp-includes|wp-json|wp-config|xmlrpc\.php|joomla|administrator/index|drupal|sites/default|magento|typo3|umbraco|bitrix)(?:[/._-]|$)",
+        ),
+        rule(
+            "script-extension",
+            Probe,
+            true,
+            "Páginas PHP, ASP, JSP o CGI",
+            r"(?i)\.(?:php\d?|phtml|aspx?|ashx|asmx|jspx?|cgi|cfm)(?:/|$)",
+        ),
+        rule(
+            "leaked-file",
+            Probe,
+            true,
+            "Respaldos, llaves y configuraciones olvidadas",
+            r"(?i)/(?:id_rsa|id_dsa|id_ed25519|web\.config|docker-compose\.ya?ml|composer\.(?:json|lock)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|appsettings\.json|database\.yml|settings\.py|(?:backup|dump|database|db|www|site|public_html)\.(?:sql|zip|tar|tgz|gz|rar|7z|bak))(?:/|$)|\.(?:sql\.gz|sqlite3?|bak|ppk|p12|pfx|swp)$",
+        ),
+        rule(
+            "admin-panel",
+            Probe,
+            true,
+            "Paneles de bases de datos y hosting",
+            r"(?i)/(?:phpmyadmin|pma|myadmin|mysqladmin|adminer|phppgadmin|pgadmin|cpanel|whm|plesk|webmin|vtigercrm|elfinder|kcfinder|ckfinder|fckeditor)(?:[/._-]|$)",
+        ),
+        rule(
+            "framework-debug",
+            Probe,
+            true,
+            "Consolas y depuración de frameworks",
+            r"(?i)/(?:actuator|jolokia|jmx-console|web-console|manager/html|host-manager|axis2|struts|solr/admin|_ignition|telescope/requests|_profiler|_debugbar|vendor/phpunit|phpunit|storage/logs|debug/default|server-status|server-info|phpinfo|elmah|druid/index|nacos|hudson|_cat/indices|containers/json)(?:[/._-]|$)",
+        ),
+        rule(
+            "appliance",
+            Probe,
+            true,
+            "VPN, routers y servidores de correo",
+            r"(?i)/(?:remote/(?:login|fgt_lang)|dana-na|\+CSCOE\+|global-protect|sslvpn|owa/auth|ecp/|autodiscover|GponForm|boaform|HNAP1|setup\.cgi|goform|cgi-bin|tmui|mgmt/tm|nmaplowercheck|evox)(?:[/._-]|$|\w)",
+        ),
+        strict(
+            "strict-hidden",
+            "Cualquier archivo o carpeta que empiece por punto",
+            r"(?i)/\.[\w-][\w.-]{0,63}(?:/|$)",
+        ),
+        strict(
+            "strict-files",
+            "Configuraciones, registros, llaves y comprimidos: .yml, .log, .key, .zip",
+            r"(?i)\.(?:sql|sqlite3?|db|bak|backup|old|orig|save|swp|tar|tgz|gz|7z|rar|zip|pem|key|ppk|p12|pfx|ini|log|conf|cfg|ya?ml|toml|properties)(?:/|$)|/(?:dockerfile|package-lock\.json|yarn\.lock|config\.json)(?:/|$)",
+        ),
+        strict(
+            "strict-scripts",
+            "Programas y páginas de otros lenguajes: .sh, .py, .pl, .do, .action",
+            r"(?i)\.(?:sh|bash|bat|ps1|py|pl|rb|do|action|axd|jsf|env)(?:/|$)",
+        ),
+        strict(
+            "strict-panels",
+            "Paneles y servicios: Solr, Jenkins, WordPress, GraphiQL, Elasticsearch",
+            r"(?i)/(?:solr|jenkins|wordpress|administrator|dbadmin|sqladmin|webadmin|filemanager|tinymce/plugins|console/login|invoker|telescope|horizon/api|__debug__|graphiql|_nodes|_cluster|metrics/v1|script/text|ghost/api|downloader|vpn/index|mapi|ews|reportserver|hsqldb)(?:[/._-]|$)",
+        ),
+        // la busca `trapped`: sus rutas las pone cada proyecto
+        rule(TRAP, Probe, true, "Tus rutas trampa", r"[^\s\S]"),
+        // --- Salir de la carpeta
+        rule(
+            "dot-dot-slash",
+            Traversal,
+            false,
+            "../ para salir de la carpeta",
+            r#"(?:^|[/\\"'=\s])\.\.[/\\]"#,
+        ),
+        rule(
+            "sensitive-file",
+            Traversal,
+            true,
+            "Archivos del sistema: /etc/passwd",
+            r"(?i)/etc/(?:passwd|shadow|group)\b|/proc/self/|\b(?:win|boot)\.ini\b",
+        ),
+        rule("null-byte", Traversal, false, "Byte nulo", r"\x00|\\u0000"),
+        // --- Operadores
+        rule(
+            "proto-pollution",
+            Operator,
+            true,
+            "__proto__ para alterar objetos",
+            r#"__proto__|\bconstructor\]?\[prototype\]|\bconstructor\.prototype\.\w{1,40}=|"constructor"\s{0,10}:\s{0,10}\{\s{0,10}"prototype""#,
+        ),
+        rule(
+            "nosql-operator",
+            Operator,
+            false,
+            "Operadores de Mongo: $ne, $where",
+            r#""\$(?:where|ne|eq|gte?|lte?|n?in|regex|exists|or|and|not|nor|expr|function|elemMatch)"\s{0,10}:|\[\$(?:where|ne|eq|gte?|lte?|n?in|regex|exists|or|and|not|nor|expr|function|elemMatch)\]"#,
+        ),
+        // --- SQL
+        rule(
+            "union-select",
+            Sqli,
+            true,
+            "UNION SELECT",
+            r"(?i)\bunion(?:\s{1,10}(?:all|distinct))?[\s(/*]{1,20}select\b",
+        ),
+        rule(
+            "quote-tautology",
+            Sqli,
+            false,
+            "' OR '1'='1",
+            r#"(?i)['"]\s{0,10}\)?\s{0,10}(?:(?:or|and)\s{1,10}|(?:\|\||&&)\s{0,10})\(?\s{0,10}['"]?\w{0,20}['"]?\s{0,10}(?:=|like\b|[<>]\s{0,5}\d)|['"]\s{0,10}\)?\s{0,10}(?:or|\|\|)\s{0,10}(?:true|\d{1,9})\s{0,10}(?:--|#|/\*)"#,
+        ),
+        rule(
+            "numeric-tautology",
+            Sqli,
+            false,
+            "OR 1=1",
+            r"(?i)\b(?:or|and)\s{1,10}(\d{1,10})\s{0,10}=\s{0,10}(\d{1,10})\b",
+        ),
+        rule(
+            "quote-comment",
+            Sqli,
+            false,
+            "Comilla y comentario: admin'--",
+            r#"(?i)'\s{0,10}\){0,3}\s{0,10};?\s{0,10}(?:--\s{0,3}-?\s{0,3}(?:$|["'&}\r\n])|/\*)|['")]\s{1,10}(?:order|group)\s{1,10}by\s{1,10}\d{1,3}\b"#,
+        ),
+        rule(
+            "stacked-query",
+            Sqli,
+            true,
+            "Otra sentencia tras ;",
+            r"(?i);\s{0,10}(?:(?:drop|truncate|alter)\s{1,10}(?:table|database|schema)\b|delete\s{1,10}from\b|insert\s{1,10}into\b|update\s{1,10}\w{1,64}\s{1,10}set\b|exec(?:ute)?\s{0,10}\(|shutdown\b)",
+        ),
+        rule(
+            "time-based",
+            Sqli,
+            true,
+            "SLEEP, BENCHMARK, WAITFOR",
+            r#"(?i)(?:[-+*/=|,('")]|\b(?:and|or|select|union|when|then|else|by|xor|not)\b)\s{0,10}\(?\s{0,10}(?:pg_)?sleep\s{0,10}\(\s{0,10}[\d(@]|\bbenchmark\s{0,10}\(\s{0,10}\d{3,}|\bwaitfor\s{1,10}delay\s{1,10}'"#,
+        ),
+        rule(
+            "schema-probe",
+            Sqli,
+            true,
+            "Catálogo de la base: information_schema",
+            r"(?i)\binformation_schema\b|\bpg_catalog\b|\bsysobjects\b|\bsqlite_master\b|\bmysql\.user\b|@@(?:version|datadir|hostname)\b",
+        ),
+        rule(
+            "sql-function",
+            Sqli,
+            true,
+            "EXTRACTVALUE, LOAD_FILE, INTO OUTFILE",
+            r"(?i)\b(?:extractvalue|updatexml|load_file)\s{0,10}\(|\binto\s{1,10}(?:out|dump)file\b",
+        ),
+        rule(
+            "subselect",
+            Sqli,
+            false,
+            "Subconsulta (SELECT … FROM",
+            r"(?i)\(\s{0,10}select\b[^)]{1,200}?\bfrom\b",
+        ),
+        // --- Ejecución remota
+        rule(
+            "jndi",
+            Rce,
+            true,
+            "Log4Shell: ${jndi:…}",
+            r"(?i)\$\{\s{0,5}(?:jndi|\$\{[^}]{0,30}\}\s{0,5}ndi|j\$\{|\$\{(?:::-|lower:|upper:|env:))",
+        ),
+        rule(
+            "shell-download",
+            Rce,
+            true,
+            "wget o curl tras un separador",
+            r"(?i)(?:[;|`&]|\$\()\s{0,10}(?:wget|curl|tftp|nc|ncat|busybox)\s{1,10}(?:-[a-z]{1,4}\s{1,10}){0,3}(?:https?://|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})",
+        ),
+        rule(
+            "shell-exec",
+            Rce,
+            true,
+            "Un shell tras un separador",
+            r"(?i)(?:[;|`]|\$\(|&&)\s{0,10}(?:/bin/(?:ba)?sh|/usr/bin/(?:env|python3?|perl)|cmd(?:\.exe)?\s{1,10}/c|powershell(?:\.exe)?\s)",
+        ),
+        rule(
+            "php-code",
+            Rce,
+            true,
+            "Código PHP",
+            r"(?i)<\?php\b|\b(?:eval|assert|system|passthru|shell_exec)\s{0,5}\(\s{0,5}(?:base64_decode|\$_(?:GET|POST|REQUEST|COOKIE))|allow_url_include|auto_prepend_file",
+        ),
+        rule(
+            "template-probe",
+            Rce,
+            true,
+            "Plantillas: {{7*7}}",
+            r"(?:\{\{|\$\{|#\{)\s{0,5}\d{1,4}\s{0,5}\*\s{0,5}\d{1,4}\s{0,5}\}",
+        ),
+        rule(
+            "shell-probe",
+            Rce,
+            false,
+            "Comandos de prueba: ;whoami, $(id)",
+            r"(?i)(?:[;|`]|&&|\$\()\s{0,10}(?:whoami|uname(?:\s{1,5}-a)?|ifconfig|ping\s{1,5}-[cn]\s{0,5}\d{1,4}\s{1,5}\S{1,80}|cat\s{1,5}/\S{1,80}|nslookup\s{1,5}\S{1,80})\s{0,10}(?:$|[;|`)&#\n])|\$\(\s{0,5}id\s{0,5}\)|\$\{IFS\}",
+        ),
+        rule(
+            "shellshock",
+            Rce,
+            true,
+            "Shellshock: () { :; };",
+            r"\(\)\s{0,5}\{\s{0,5}[:_]\w{0,10}\s{0,5};",
+        ),
+        rule(
+            "template-object",
+            Rce,
+            false,
+            "Objetos de Python en plantillas",
+            r"__(?:globals|builtins|subclasses|mro|import)__|\{\{[^{}]{0,80}(?:\.__class__|\bconfig\.items|\bself\._|request\.application)|<%=\s{0,5}\d{1,4}\s{0,5}\*",
+        ),
+        rule(
+            "internal-address",
+            Rce,
+            false,
+            "Datos internos de la nube: 169.254.169.254",
+            r"(?i)169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|://(?:2852039166|0xa9fea9fe)\b",
+        ),
+        rule(
+            "file-scheme",
+            Traversal,
+            false,
+            "php://, gopher://, file:///etc",
+            r"(?i)\b(?:php|phar|expect|gopher|dict)://|\bfile:/{1,3}(?:etc|proc|root|var|home)/",
+        ),
+        rule(
+            "xml-entity",
+            Traversal,
+            true,
+            "XXE: entidades de XML que leen archivos",
+            r"(?i)<!entity\b[^>]{1,200}\bsystem\b",
+        ),
+        rule(
+            CRLF,
+            Operator,
+            true,
+            "Encabezados metidos en la dirección",
+            r"(?i)[\r\n]\s{0,5}(?:set-cookie|location|content-(?:type|length)|transfer-encoding|x-[a-z-]{1,40})\s{0,5}:",
+        ),
+        rule(
+            "strange-charset",
+            Tool,
+            false,
+            "Letras de otra época para esconder el texto: IBM037, UTF-7",
+            r#"(?i)\bcharset\s{0,5}=\s{0,5}"?(?:ibm-?\d|cp-?(?:037|500|1047|1140)\b|x-ebcdic|utf-?7\b)"#,
+        ),
+        // --- XSS
+        rule(
+            "script-tag",
+            Xss,
+            false,
+            "<script>, <iframe>",
+            r"(?i)<\s{0,5}(?:script|iframe|object|embed)\b",
+        ),
+        rule(
+            "js-url",
+            Xss,
+            false,
+            "javascript:",
+            r"(?i)\bjavascript\s{0,5}:",
+        ),
+        rule(
+            "event-handler",
+            Xss,
+            false,
+            "onerror=, onload=",
+            r#"(?i)\bon(?:error|load|mouseover|focus|click|toggle|animationstart|pointerenter)\s{0,10}=|<[a-z][^<>]{0,200}[\s/"']on[a-z]{4,20}\s{0,10}="#,
+        ),
+        // --- Herramientas que se anuncian
+        rule(
+            "tool-user-agent",
+            Tool,
+            true,
+            "sqlmap, nuclei, ffuf, nikto, Artex…",
+            r"(?i)sqlmap|artex-assessment|fuzz faster|projectdiscovery|kiterunner|dirsearch|katana/|jwt_?tool|dalfox|x8/|whatweb|wapiti|burpcollaborator|\bbbot/|havij|sqlninja|jsql|nikto|acunetix|nessus|openvas|wpscan|joomscan|nuclei|zgrab|masscan|dirbuster|gobuster|feroxbuster|ffuf|wfuzz|nmap scripting|w3af|arachni|netsparker|appscan|commix|xsstrike|l9explore|l9tcpid|libredtail",
+        ),
+    ]
+});
+
+/// Los encabezados, menos los que ya se revisan aparte y las credenciales.
+pub fn inspect_headers(
+    headers: &HeaderMap,
+    allowed: &dyn Fn(&'static Rule) -> bool,
+) -> Option<Hit> {
+    let mut all = String::new();
+    for (name, value) in headers {
+        if !matches!(name.as_str(), "user-agent" | "authorization" | "cookie") {
+            all.push_str(&String::from_utf8_lossy(value.as_bytes()));
+            all.push('\n');
+        }
+    }
+    scan(&all, Part::Headers, allowed)
+}
+
+/// Una ruta que no existe y que el proyecto puso para atrapar a quien la busque.
+pub const TRAP: &str = "trap";
+
+/// Como se guardan y se comparan: sin mayúsculas ni `/` al final.
+pub fn trap_path(path: &str) -> String {
+    path.trim_end_matches('/').to_lowercase()
+}
+
+/// `/viejo/*` es todo lo que cuelga de `/viejo`, y ella misma.
+pub fn covers(trap: &str, path: &str) -> bool {
+    match trap.strip_suffix("/*") {
+        Some(folder) => {
+            let rest = path.strip_prefix(folder);
+            rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        }
+        None => path == trap,
+    }
+}
+
+pub fn trapped(uri: &str, traps: &[String]) -> Option<Hit> {
+    if traps.is_empty() {
+        return None;
+    }
+    let path = decode(uri.split('?').next().unwrap_or(""), false).replace('\\', "/");
+    let path = trap_path(&path);
+    traps.iter().find(|t| covers(t, &path)).map(|t| Hit {
+        rule: find(TRAP).expect("está en la lista"),
+        part: Part::Path,
+        sample: t.clone(),
+    })
+}
+
+/// ¿Cae esta ruta en esta regla? Para saber si una que la app sí usa quedaría por fuera.
+pub fn hits_path(rule: &'static Rule, path: &str) -> bool {
+    scan(path, Part::Path, &|r| r.id == rule.id).is_some()
+}
+
+/// El motor anota estos por su cuenta; no son patrones.
+pub const FLOOD: &str = "flood";
+/// Pedir a ciegas rutas que no existen (`Engine::wandered`).
+pub const SCAN: &str = "scan";
+/// Bloqueo por país. Apagado hasta que el proyecto lo pida.
+pub const COUNTRY: &str = "country";
+/// Bloqueo por proveedor de internet, ASN o VPN. Sin ninguno elegido no hace nada.
+pub const NETWORK: &str = "network";
+/// Tipo de las reglas propias (`scripts.rs`).
+pub const CUSTOM: &str = "custom";
+/// Lo que la app pide de una cuenta: no dejarla entrar o su límite por minuto (`identity.rs`)
+pub const IDENTITY: &str = "identity";
+/// Una cuenta bloqueada a mano desde el panel
+pub const ACCOUNT: &str = "account";
+pub const RISK: &str = "account-risk";
+pub const TOKENS: &str = "account-tokens";
+pub const IPS: &str = "account-ips";
+pub const COUNTRIES: &str = "account-countries";
+
+/// Una regla que necesita saber de quién es la sesión. Solo existe donde la app manda el dato que usa.
+pub struct AccountRule {
+    pub id: &'static str,
+    /// Uno de los campos de `identity::Account::fields`; vacío = basta con `[identity]`
+    pub needs: &'static [&'static str],
+    pub about: &'static str,
+    pub detail: &'static str,
+    pub mode: Mode,
+}
+
+/// Un usuario con dos solicitudes iguales a la vez (condición de carrera).
+pub const RACE: &str = "account-race";
+
+pub static ACCOUNTS: [AccountRule; 6] = [
+    AccountRule {
+        id: IDENTITY,
+        needs: &["block", "limitPerMinute"],
+        about: "Lo que pide tu app",
+        detail: "Las cuentas que no deja entrar, y su límite por minuto",
+        mode: Mode::Block,
+    },
+    AccountRule {
+        id: RISK,
+        needs: &["risk"],
+        about: "Riesgo alto",
+        detail: "Cuentas que tu app marca con riesgo alto",
+        mode: Mode::Monitor,
+    },
+    AccountRule {
+        id: COUNTRIES,
+        needs: &["userId"],
+        about: "Un usuario en varios países",
+        detail: "Tantos países en menos de una hora, sin contar VPN: puede ser una sesión robada",
+        mode: Mode::Monitor,
+    },
+    AccountRule {
+        id: IPS,
+        needs: &["userId"],
+        about: "Un usuario desde muchas IP",
+        detail: "Más de tantas IP en una hora. Una integración también puede hacerlo",
+        mode: Mode::Monitor,
+    },
+    AccountRule {
+        id: RACE,
+        needs: &["userId"],
+        about: "Solicitudes a la vez",
+        detail: "Condiciones de carrera: en las rutas que elijas, un usuario no puede mandar otra hasta que termine la anterior, desde cualquier IP",
+        // solo vale en las rutas con `RouteSettings::single`
+        mode: Mode::Off,
+    },
+    AccountRule {
+        id: TOKENS,
+        needs: &[],
+        about: "Probar tokens",
+        detail: "Tantos distintos que no abren sesión en 5 minutos: queda por fuera 10 minutos",
+        mode: Mode::Monitor,
+    },
+];
+pub const MANUAL: &str = "manual";
+
+/// Las reglas que cuentan algo: desde cuánto actúan si nadie lo cambia en el panel, y hasta dónde se puede cambiar.
+pub struct Amount {
+    pub id: &'static str,
+    pub normal: u32,
+    pub min: u32,
+    pub max: u32,
+}
+const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
+    Amount {
+        id,
+        normal,
+        min,
+        max,
+    }
+}
+/// Cuántos ataques dudosos de una IP en una hora la bloquean. Los del cuerpo van aparte (`engine::BODY_STRIKES`).
+pub const STRIKES: &str = "strikes";
+pub static AMOUNTS: [Amount; 5] = [
+    amount(STRIKES, 3, 1, 20),
+    amount(SCAN, 20, 5, 500),
+    amount(COUNTRIES, 2, 2, 20),
+    amount(IPS, 10, 1, 200),
+    amount(TOKENS, 20, 3, 500),
+];
+
+pub fn amount_of(id: &str) -> Option<&'static Amount> {
+    AMOUNTS.iter().find(|a| a.id == id)
+}
+
+/// De dónde llega la petición, con lo que se hace si nadie dice otra cosa (`lists.rs`).
+pub struct Origin {
+    pub id: &'static str,
+    pub about: &'static str,
+    pub mode: Mode,
+}
+pub const ORIGINS: [Origin; 2] = [
+    Origin {
+        id: "tor",
+        about: "Red Tor",
+        mode: Mode::Block,
+    },
+    // mucha gente navega con VPN sin mala intención: rechazarla es decisión de cada proyecto
+    Origin {
+        id: "vpn",
+        about: "VPN conocidas",
+        mode: Mode::Monitor,
+    },
+];
+
+/// Cómo está una regla mientras no se cambie en el panel. `None` = no existe.
+pub fn default_mode(id: &str) -> Option<Mode> {
+    if id == COUNTRY {
+        return Some(Mode::Off);
+    }
+    if [FLOOD, SCAN, NETWORK].contains(&id) {
+        return Some(Mode::Block);
+    }
+    if let Some(rule) = find(id) {
+        return Some(if rule.strict { Mode::Off } else { Mode::Block });
+    }
+    if let Some(rule) = ACCOUNTS.iter().find(|r| r.id == id) {
+        return Some(rule.mode);
+    }
+    let bot = || bots::get(id).map(|b| b.mode);
+    ORIGINS
+        .iter()
+        .find(|o| o.id == id)
+        .map(|o| o.mode)
+        .or_else(bot)
+}
+
+/// Lo que se le puede dejar de revisar a una ruta: un tipo de ataque, un origen o el límite general.
+pub fn skippable(kind: &str) -> bool {
+    [FLOOD, SCAN, COUNTRY, NETWORK, CUSTOM, IDENTITY, bots::KIND].contains(&kind)
+        || ORIGINS.iter().any(|o| o.id == kind)
+        || RULES
+            .iter()
+            .any(|r| crate::store::kind_name(r.kind) == kind)
+}
+
+pub fn find(id: &str) -> Option<&'static Rule> {
+    RULES.iter().find(|r| r.id == id)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Path,
+    Query,
+    Agent,
+    Headers,
+    Body,
+}
+
+pub struct Hit {
+    pub rule: &'static Rule,
+    pub part: Part,
+    /// El texto que coincidió, recortado: lo que se ve en el panel
+    pub sample: String,
+}
+
+/// Hasta dos veces (doble codificación) y con `\` como `/`.
+fn decode(text: &str, plus: bool) -> String {
+    let mut out = if plus {
+        text.replace('+', " ")
+    } else {
+        text.to_string()
+    };
+    for _ in 0..2 {
+        if !out.contains('%') {
+            break;
+        }
+        out = percent_decode_str(&out).decode_utf8_lossy().into_owned();
+    }
+    out
+}
+
+fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
+    RULES.iter().find_map(|rule| {
+        let applies = match part {
+            Part::Path => rule.kind != Kind::Tool,
+            Part::Agent => matches!(rule.kind, Kind::Tool | Kind::Rce),
+            Part::Headers => IN_HEADERS.contains(&rule.id),
+            Part::Query => !rule.path_only && rule.kind != Kind::Tool,
+            // quien pega una respuesta HTTP en un texto no está metiendo encabezados
+            Part::Body => !rule.path_only && rule.kind != Kind::Tool && rule.id != CRLF,
+        };
+        if !applies || !allowed(rule) {
+            return None;
+        }
+        // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
+        let found = if rule.id == "numeric-tautology" {
+            rule.re
+                .captures_iter(text)
+                .find(|c| c[1] == c[2])
+                .map(|c| c.get(0).unwrap())
+        } else {
+            // `/.well-known/` es de certificados y apps, no algo escondido
+            let mut all = rule.re.find_iter(text);
+            all.find(|m| !m.as_str().starts_with("/.well-known"))
+        }?;
+        let sample = found
+            .as_str()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_SAMPLE)
+            .collect();
+        Some(Hit { rule, part, sample })
+    })
+}
+
+/// Lo primero sospechoso en la ruta, la consulta o el `User-Agent`.
+pub fn inspect(uri: &str, agent: &str, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
+    let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+    scan(agent, Part::Agent, allowed)
+        .or_else(|| scan(&decode(path, false).replace('\\', "/"), Part::Path, allowed))
+        .or_else(|| deep(&decode(query, true), Part::Query, allowed))
+}
+
+/// El texto que ya dejó limpio `body.rs`.
+pub fn inspect_body(
+    text: &str,
+    form: bool,
+    allowed: &dyn Fn(&'static Rule) -> bool,
+) -> Option<Hit> {
+    if form {
+        deep(&decode(text, true), Part::Body, allowed)
+    } else {
+        deep(text, Part::Body, allowed)
+    }
+}
+
+/// `UNION/**/SELECT` y `/*!50000UNION*/` son SQL igual: si hay comentarios se mira también sin ellos.
+fn deep(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"/\*(?:[^!*][^*]{0,200})?\*/|/\*!\d{0,6}|\*/").expect("expresión válida")
+    });
+    scan(text, part, allowed).or_else(|| {
+        let plain = text
+            .contains("/*")
+            .then(|| COMMENT.replace_all(text, " "))?;
+        scan(&plain, part, &|r| r.kind == Kind::Sqli && allowed(r))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(uri: &str) -> Option<&'static str> {
+        inspect(uri, "Mozilla/5.0", &|r| !r.strict).map(|h| h.rule.id)
+    }
+
+    #[test]
+    fn detecta_ataques_en_la_url() {
+        for (uri, rule) in [
+            ("/.env", "dotfile"),
+            ("/api/.env.production", "dotfile"),
+            ("/.git/config", "dotfile"),
+            ("/wp-login.php", "cms"),
+            ("/info.php", "script-extension"),
+            ("/backup.sql", "leaked-file"),
+            ("/cgi-bin/luci", "appliance"),
+            ("/a/%2e%2e%2f%2e%2e%2fetc/x", "dot-dot-slash"),
+            ("/x?f=/etc/passwd", "sensitive-file"),
+            ("/x?id=1%27+OR+%271%27=%271", "quote-tautology"),
+            ("/x?id=1+union+all+select+1", "union-select"),
+            ("/x?id=1%2520union%2520select%25201", "union-select"),
+            ("/x?id=5+and+7=7", "numeric-tautology"),
+            ("/x?u[$ne]=1", "nosql-operator"),
+            ("/x?q=${jndi:ldap://a}", "jndi"),
+            ("/x?q=%3Cscript%3E", "script-tag"),
+        ] {
+            assert_eq!(hit(uri), Some(rule), "{uri}");
+        }
+    }
+
+    #[test]
+    fn deja_pasar_lo_normal() {
+        for uri in [
+            "/",
+            "/api/execute/2/select.count.sum.transactions.tree",
+            "/api/execute/4/bloqueos.lista.negra",
+            "/assets/Select-B_GRzGaH.js",
+            "/.well-known/security.txt",
+            "/.well-known/oauth-authorization-server",
+            "/v1/auth/google/callback?state=st_9f&code=4/0AX4",
+            "/x?q=union+de+trabajadores&n=1",
+            "/x?q=rock+and+2=3",
+            "/docs/environments",
+            "/help/como-conectar-wordpress",
+            "/blog?title=select+a+plan+from+the+list",
+        ] {
+            assert_eq!(hit(uri), None, "{uri}");
+        }
+    }
+
+    #[test]
+    fn nivel_exigente() {
+        let strict = |uri: &str| inspect(uri, "x", &|r| r.strict).map(|h| h.rule.id);
+        for (uri, rule) in [
+            ("/.foo", "strict-hidden"),
+            ("/a/.config-x/b", "strict-hidden"),
+            ("/config.yaml", "strict-files"),
+            ("/db.tar.gz", "strict-files"),
+            ("/config.json", "strict-files"),
+            ("/private.key", "strict-files"),
+            ("/manage.py", "strict-scripts"),
+            ("/index.action", "strict-scripts"),
+            ("/solr/", "strict-panels"),
+            ("/jenkins/login", "strict-panels"),
+        ] {
+            assert_eq!(strict(uri), Some(rule), "{uri}");
+            assert_eq!(default_mode(rule), Some(Mode::Off));
+        }
+        for uri in [
+            "/.well-known/acme-challenge/abc",
+            "/.well-known/assetlinks.json",
+            "/api/v1/files/get?f=.env",
+            "/v1/keys",
+            "/v1/logs/list",
+            "/sitemap.xml",
+            "/robots.txt",
+            "/assets/app.js",
+            "/v1/users/ana.perez",
+            "/news/create",
+            "/administradores",
+        ] {
+            assert_eq!(strict(uri), None, "{uri}");
+        }
+    }
+
+    #[test]
+    fn rutas_trampa() {
+        let traps = ["/api/v1/admin/export".to_string(), "/viejo/*".into()];
+        let hit = |uri: &str| trapped(uri, &traps).is_some();
+        assert!(hit("/api/v1/admin/export?x=1") && hit("/API/v1/admin/export/"));
+        assert!(hit("/viejo") && hit("/viejo/a/b") && hit("/vie%6ao/a"));
+        assert!(!hit("/api/v1/admin/exports") && !hit("/viejos/a") && !hit("/x?u=/viejo"));
+        assert!(trapped("/viejo", &[]).is_none());
+    }
+
+    #[test]
+    fn herramientas_y_cuerpos() {
+        assert_eq!(
+            inspect("/", "sqlmap/1.7", &|_| true).unwrap().rule.id,
+            "tool-user-agent"
+        );
+        assert!(inspect("/", "curl/8.5.0", &|_| true).is_none());
+        let body = |b: &str, form| inspect_body(b, form, &|_| true).map(|h| h.rule.id);
+        assert_eq!(
+            body(r#"{"a":"x" OR "1"="1"}"#, false),
+            Some("quote-tautology")
+        );
+        assert_eq!(body("q=%3Cscript%3E", true), Some("script-tag"));
+        assert_eq!(body(r#"{"note":"mira /wp-admin y .env"}"#, false), None);
+    }
+
+    /// `cargo test --release -- --ignored --nocapture cuanto`
+    #[test]
+    #[ignore]
+    fn cuanto_tarda() {
+        let line = r#"{"nombre":"Ana O'Brien","nota":"select a plan; (a|b) and c = 2 \u00f1 /* x */","id":123456789},"#;
+        let text = line.repeat(1024 * 1024 / line.len());
+        for size in [64, 256, 1024] {
+            let part = &text[..text.floor_char_boundary(size * 1024)];
+            let at = std::time::Instant::now();
+            let hit = inspect_body(part, false, &|_| true).map(|h| h.rule.id);
+            println!("{size} KB: {:?} {hit:?}", at.elapsed());
+        }
+    }
+
+    #[test]
+    fn respeta_las_reglas_apagadas() {
+        assert!(inspect("/.env", "x", &|r| !r.strict && r.id != "dotfile").is_none());
+    }
+}

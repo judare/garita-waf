@@ -1,0 +1,468 @@
+import { useState, type ReactNode } from 'react'
+import { api, type Custom, type Mode, type Project, type Rule, type Rules as Data, type Search } from '../api'
+import { Networks } from './Networks'
+import { Single } from './Single'
+import { RuleEditor } from './RuleEditor'
+import { country, kindName, number, plural } from '../format'
+import { act, Countries, Heading, Hint, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
+import { KindIcon } from '../KindIcon'
+import { tr } from '../lang'
+
+/** Qué busca cada tipo, para quien no conoce los nombres. */
+const ABOUT: Record<string, string> = {
+  probe: tr('Buscan archivos y paneles olvidados: .env, WordPress, respaldos', 'Look for forgotten files and panels: .env, WordPress, backups'),
+  sqli: tr('Meten SQL en un dato para leer o cambiar la base', 'Put SQL in a value to read or change the database'),
+  rce: tr('Meten comandos para que el servidor los corra', 'Send commands for the server to run'),
+  traversal: tr('Piden archivos por fuera de la app: ../../etc/passwd', 'Ask for files outside the app: ../../etc/passwd'),
+  operator: tr('Meten operadores de Mongo o cambian objetos de JavaScript', 'Send Mongo operators or tamper with JavaScript objects'),
+  xss: tr('Meten código para que corra en el navegador de otra persona', "Send code to run in someone else's browser"),
+  tool: tr('Programas de ataque conocidos: sqlmap, nikto', 'Known attack tools: sqlmap, nikto'),
+}
+/** Qué pasa con lo que se detecta. */
+const MEANS: Record<Mode, string> = {
+  block: tr('se rechaza', 'rejected'),
+  monitor: tr('pasa y queda en Ataques', 'gets in and shows in Attacks'),
+  off: tr('no se revisa', 'not checked'),
+}
+
+export function Rules({ project: p, reload: reloadProject, find }: { project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
+  const app = p.id
+  const { value, error, reload } = useLoad<Data>('rules', { app })
+  const [editing, setEditing] = useState<Custom | 'new' | null>(null)
+  const [choosing, setChoosing] = useState(false)
+  const [networks, setNetworks] = useState(false)
+  const [single, setSingle] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+  const rules = value?.rules ?? []
+  const general = rules.filter((r) => ['flood', 'scan', 'country', 'network', 'origin'].includes(r.kind))
+  const bots = rules.filter((r) => r.kind === 'bot')
+  // salen solas cuando la app manda el dato que cada una necesita
+  const accounts = rules.filter((r) => r.kind === 'identity')
+  const kinds = [...new Set(rules.filter((r) => !general.includes(r) && !bots.includes(r) && !accounts.includes(r)).map((r) => r.kind))]
+
+  const setPart = async (change: { mode?: Mode; body?: Mode }) => {
+    await act('set-app', { id: app, ...change }, tr('Guardado', 'Saved'))
+    await reloadProject()
+  }
+  const setLimit = async (n: number | null) => {
+    await act('set-app', { id: app, flood_per_minute: n }, tr('Límite actualizado', 'Limit updated'))
+    await reload()
+  }
+  const setCountries = async (change: { countries?: string[]; countries_only?: boolean }) => {
+    await act('set-app', { id: app, ...change }, tr('Guardado', 'Saved'))
+    await reload()
+  }
+  const setCustom = async (c: Custom, mode: Mode) => {
+    await act('set-custom', { app, ...c, mode }, tr('Guardado', 'Saved'))
+    await reload()
+  }
+  const setAmount = async (r: Pick<Rule, 'id'>, amount: number | null) => {
+    await act('set-amount', { app, id: r.id, amount }, tr('Guardado', 'Saved'))
+    await reload()
+  }
+  const amount = (r: Pick<Rule, 'id' | 'about' | 'amount'>) =>
+    r.amount && (
+      <NumberField
+        key={r.amount.value}
+        label={tr(`Cuántos: ${r.about}`, `How many: ${r.about}`)}
+        value={r.amount.value}
+        min={r.amount.min}
+        max={r.amount.max}
+        // vacío vuelve al normal
+        placeholder={String(r.amount.normal)}
+        className="!w-[72px]"
+        onSave={(n) => void setAmount(r, n)}
+      />
+    )
+  const setTraps = async (text: string) => {
+    if (await act('set-traps', { app, traps: text.split('\n') }, tr('Guardado', 'Saved'))) await reload()
+  }
+  const setRules = async (list: Rule[], mode: Mode) => {
+    const save = async () => {
+      for (const r of list) await api('set-rule', { app, id: r.id, mode })
+    }
+    await saving(save, tr('Guardado', 'Saved'))
+    await reload()
+  }
+  if (!value)
+    return (
+      <>
+        <PageTitle>{tr('Reglas', 'Rules')}</PageTitle>
+        <Status loading error={error} empty={null} />
+      </>
+    )
+  const body = p.mode === 'off' ? 'off' : p.body
+  const strict = rules.filter((r) => r.kind === open && r.strict)
+  const blocksAt =
+    value.strikes.value === 1
+      ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time')
+      : tr(`Bloquea la IP a las ${value.strikes.value} en una hora`, `Blocks the IP after ${value.strikes.value} in an hour`)
+  return (
+    <>
+      <PageTitle
+        right={
+          <TextButton tone="accent" onClick={() => setEditing('new')}>
+            {tr('Crear regla', 'New rule')}
+          </TextButton>
+        }
+      >
+        {tr('Reglas', 'Rules')}
+      </PageTitle>
+
+      <Table
+        title={tr('Tuyas', 'Yours')}
+        hint={tr('Con condiciones, o en JavaScript con todo lo de la solicitud: ruta, encabezados, cuerpo, país, VPN.', 'With conditions, or in JavaScript with everything in the request: path, headers, body, country, VPN.')}
+      >
+        {value.custom.map((c) => (
+          <Line
+            key={c.id}
+            icon="custom"
+            title={c.name}
+            detail={c.conditions ? tr('Con condiciones', 'With conditions') : 'JavaScript'}
+            warning={c.failing ? tr(`Falló ${plural(c.failing.count, 'vez', 'veces')}${c.failing.line ? `, línea ${c.failing.line}` : ''}: ${c.failing.message}`, `Failed ${plural(c.failing.count, 'time', 'times')}${c.failing.line ? `, line ${c.failing.line}` : ''}: ${c.failing.message}`) : undefined}
+            count={c.count}
+            onCount={() => find({ rule: c.name })}
+            onOpen={() => setEditing(c)}
+            end={<ModeMenu label={c.name} value={c.mode} onChange={(m) => void setCustom(c, m)} />}
+          />
+        ))}
+        {!value.custom.length && (
+          <p className="border-b border-fill/[.07] py-3.5 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>
+        )}
+      </Table>
+
+      <Table title="General">
+        <Line
+          icon="url"
+          title={tr('Ataques en la dirección', 'Attacks in the URL')}
+          detail={tr(`La URL y el navegador: ${MEANS[p.mode]}`, `The URL and the browser: ${MEANS[p.mode]}`)}
+          end={<ModeMenu label={tr('Ataques en la dirección', 'Attacks in the URL')} value={p.mode} onChange={(mode) => void setPart({ mode })} />}
+        />
+        {p.proxied && (
+          <Line
+            icon="body"
+            title={tr('Ataques en los datos enviados', 'Attacks in the data sent')}
+            detail={tr(`Formularios y JSON: ${MEANS[body]}`, `Forms and JSON: ${MEANS[body]}`)}
+            end={<ModeMenu label={tr('Ataques en los datos enviados', 'Attacks in the data sent')} value={body} onChange={(mode) => void setPart({ body: mode })} />}
+          />
+        )}
+        {general.map((r) => r.kind === 'country' ? (
+          <Line
+            key={r.id}
+            icon="country"
+            title={r.about}
+            detail={describe(value)}
+            more={tr('Elegir', 'Choose')}
+            onOpen={() => setChoosing(true)}
+            count={r.count} onCount={() => find({ rule: r.id })}
+            end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (m !== 'off' && !value.countries.length ? setChoosing(true) : void setRules([r], m))} />}
+          />
+        ) : r.kind === 'network' ? (
+          <Line
+            key={r.id}
+            icon="network"
+            title={r.about}
+            detail={value.networks.length ? tr(`No entran: ${named(value.networks)}`, `Blocked: ${named(value.networks)}`) : tr('También por ASN o por VPN. Ninguno elegido', 'Also by ASN or VPN. None chosen')}
+            more={tr('Elegir', 'Choose')}
+            onOpen={() => setNetworks(true)}
+            count={r.count} onCount={() => find({ rule: r.id })}
+            end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
+          />
+        ) : (
+          <Line
+            key={r.id}
+            // Tor y VPN son del mismo tipo: los distingue su id
+            icon={r.kind === 'origin' ? r.id : r.kind}
+            title={r.about}
+            detail={
+              r.detail ??
+              (r.limit !== undefined
+                ? tr('Quien se pasa queda por fuera 10 minutos', 'Whoever goes over is kept out for 10 minutes')
+                : r.size
+                  ? tr(`${plural(r.size, 'red conocida', 'redes conocidas')}: ${MEANS[r.mode]}`, `${plural(r.size, 'known network', 'known networks')}: ${MEANS[r.mode]}`)
+                  : undefined)
+            }
+            warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
+            count={r.count} onCount={() => find({ rule: r.id })}
+            end={
+              <>
+                {r.limit !== undefined && (
+                  <NumberField
+                    key={r.limit}
+                    label={r.about}
+                    value={r.limit}
+                    min={30}
+                    className="!w-[72px]"
+                    onSave={(n) => void setLimit(n)}
+                  />
+                )}
+                {amount(r)}
+                <ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />
+              </>
+            }
+          />
+        ))}
+      </Table>
+
+      {accounts.length > 0 && (
+        <Table title={tr('Cuentas', 'Accounts')}>
+          {accounts.map((r) => r.id === 'account-race' ? (
+            <Line
+              key={r.id}
+              icon="identity"
+              title={r.about}
+              detail={r.detail}
+              more={value.single.length ? plural(value.single.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
+              onOpen={() => setSingle(true)}
+              count={r.count} onCount={() => find({ rule: r.id })}
+              end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (m !== 'off' && !value.single.length ? setSingle(true) : void setRules([r], m))} />}
+            />
+          ) : (
+            <Line key={r.id} icon="identity" title={r.about} detail={r.detail} count={r.count} onCount={() => find({ rule: r.id })} end={<>{amount(r)}<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} /></>} />
+          ))}
+        </Table>
+      )}
+
+      <Table title="Bots">
+        {bots.map((r) => (
+          <Line
+            key={r.id}
+            icon="bot"
+            title={r.about}
+            detail={r.detail}
+            count={r.count} onCount={() => find({ rule: r.id })}
+            end={
+              <ModeMenu
+                label={r.about}
+                value={r.mode}
+                options={r.sure ? MODES : MODES.filter(([m]) => m !== 'block')}
+                onChange={(m) => void setRules([r], m)}
+              />
+            }
+          />
+        ))}
+      </Table>
+
+      <Table title={tr('Tipos de ataque', 'Attack types')}>
+        <Line
+          icon="strikes"
+          title={tr('Ataques antes de bloquear la IP', 'Attacks before blocking the IP')}
+          detail={tr('En una hora, los dudosos: cada uno se rechaza igual. Lo inconfundible bloquea a la primera, y lo que llega en los datos enviados, a las 10', 'Within an hour, the doubtful ones: each is rejected anyway. The unmistakable blocks the first time, and what comes in the data sent, after 10')}
+          end={<>{amount({ id: 'strikes', about: tr('Ataques antes de bloquear la IP', 'Attacks before blocking the IP'), amount: value.strikes })}<span className="w-[126px] max-sm:hidden" /></>}
+        />
+        {kinds.map((kind) => {
+          // el nivel exigente se prende adentro: aquí se quedaría encendido sin querer
+          const own = rules.filter((r) => r.kind === kind && !r.strict)
+          const extra = rules.filter((r) => r.kind === kind && r.strict)
+          return (
+            <Line
+              key={kind}
+              icon={kind}
+              title={kindName(kind)}
+              detail={ABOUT[kind]}
+              more={extra.some((r) => r.mode !== 'off') ? tr('Exigente', 'Strict') : plural(own.filter((r) => r.id !== 'trap').length, tr('regla', 'rule'), tr('reglas', 'rules'))}
+              count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
+              onCount={() => find({ kind })}
+              onOpen={() => setOpen(kind)}
+              end={<ModeMenu label={kindName(kind)} value={shared(own)} onChange={(m) => void setRules(m === 'off' ? [...own, ...extra] : own, m)} />}
+            />
+          )
+        })}
+      </Table>
+      <p className="mt-4 text-[13px] text-ink-3">{tr('Para una sola carpeta o ruta, cámbialo en Rutas.', 'For a single folder or route, change it in Routes.')}</p>
+
+      {editing && (
+        <RuleEditor app={app} fields={value.fields} rule={editing === 'new' ? null : editing} onDone={() => void reload()} onClose={() => setEditing(null)} />
+      )}
+      {choosing && (
+        <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Países', 'Countries')}</h2>} onClose={() => setChoosing(false)}>
+          <div className="space-y-6">
+            <Part label={tr('Los que elijas', 'The ones you choose')}>
+              <Segmented
+                small
+                label={tr('Los que elijas', 'The ones you choose')}
+                options={[['no', tr('No entran', 'Blocked')], ['only', tr('Son los únicos que entran', 'The only ones allowed')]]}
+                value={value.countries_only ? 'only' : 'no'}
+                onChange={(v) => void setCountries({ countries_only: v === 'only' })}
+              />
+            </Part>
+            <Part label={tr('Países', 'Countries')}>
+              <Countries value={value.countries} onChange={(countries) => void setCountries({ countries })} />
+            </Part>
+            <Part label={tr('Estado', 'Status')}>
+              <Segmented
+                small
+                label={tr('Estado', 'Status')}
+                options={MODES}
+                value={rules.find((r) => r.kind === 'country')?.mode ?? 'off'}
+                onChange={(m) => void setRules(rules.filter((r) => r.kind === 'country'), m)}
+              />
+            </Part>
+            <p className="text-[13px] leading-5 text-ink-3">
+              {value.countries_only && !value.countries.includes('US')
+                ? tr('Google y otros buscadores llegan desde Estados Unidos: quedarían por fuera.', 'Google and other search engines come from the United States: they would be kept out.')
+                : tr('Una IP sin país conocido siempre pasa. La gente de confianza también.', 'An IP with no known country always gets in. So do trusted people.')}
+            </p>
+          </div>
+        </Sheet>
+      )}
+      {single && (
+        <Single
+          app={app}
+          mode={rules.find((r) => r.id === 'account-race')?.mode ?? 'off'}
+          onMode={(m) => void setRules(rules.filter((r) => r.id === 'account-race'), m)}
+          onChange={() => void reload()}
+          onClose={() => setSingle(false)}
+        />
+      )}
+      {networks && <Networks app={app} onChange={() => void reload()} onClose={() => setNetworks(false)} />}
+      {open && (
+        <Sheet
+          title={
+            <>
+              <h2 className="text-[20px] font-bold tracking-[-0.02em]">{kindName(open)}</h2>
+              <p className="pt-1 text-[13px] leading-5 text-ink-3">{ABOUT[open]}</p>
+            </>
+          }
+          onClose={() => setOpen(null)}
+        >
+          <div className="border-t border-fill/[.09]">
+            {rules
+              .filter((r) => r.kind === open && !r.strict && r.id !== 'trap')
+              .map((r) => (
+                <Line
+                  key={r.id}
+                  title={r.about}
+                  detail={r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt}
+                  count={r.count} onCount={() => find({ rule: r.id })}
+                  end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
+                />
+              ))}
+          </div>
+          {strict.length > 0 && (
+            <div className="mt-7">
+              <Part label={tr('Nivel exigente', 'Strict level')}>
+                <Segmented small label={tr('Nivel exigente', 'Strict level')} options={shared(strict) ? MODES : [['', tr('Varios', 'Mixed')], ...MODES]} value={shared(strict) ?? ''} onChange={(m) => m && void setRules(strict, m as Mode)} />
+                <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
+                  {tr('Rutas que casi siempre son un escaneo, pero que alguna app sí usa. Empieza en "Solo registrar" y míralas en Ataques antes de bloquear.', 'Paths that are almost always a scan, but that some apps do use. Start with "Log only" and check them in Attacks before blocking.')}
+                </p>
+              </Part>
+              <div className="mt-3 border-t border-fill/[.09]">
+                {strict.map((r) => (
+                  <Line
+                    key={r.id}
+                    title={r.about}
+                    detail={blocksAt}
+                    warning={r.uses?.length ? tr(`Tu app sí usa ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` y ${r.uses.length - 3} más` : ''}`, `Your app does use ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` and ${r.uses.length - 3} more` : ''}`) : undefined}
+                    count={r.count} onCount={() => find({ rule: r.id })}
+                    end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
+                  />
+                ))}
+              </div>
+              <Traps key={value.traps.join('\n')} start={value.traps} rule={rules.find((r) => r.id === 'trap')} onSave={(t) => void setTraps(t)} onCount={() => find({ rule: 'trap' })} />
+            </div>
+          )}
+        </Sheet>
+      )}
+    </>
+  )
+}
+
+/** Rutas falsas del proyecto: quien pida una queda bloqueado a la primera. */
+function Traps({ start, rule, onSave, onCount }: { start: string[]; rule?: Rule; onSave: (text: string) => void; onCount: () => void }) {
+  const [text, setText] = useState(start.join('\n'))
+  return (
+    <form className="mt-7" onSubmit={(e) => (e.preventDefault(), onSave(text))}>
+      <Part label={tr('Tus rutas trampa', 'Your trap routes')} hint={tr('una por línea', 'one per line')}>
+        <textarea
+          aria-label={tr('Tus rutas trampa', 'Your trap routes')}
+          rows={4}
+          spellCheck={false}
+          autoCapitalize="off"
+          placeholder={tr('/api/v1/admin/export\n/viejo/*', '/api/v1/admin/export\n/old/*')}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          className="block w-full resize-y rounded-[12px] bg-fill/[.06] px-3.5 py-3 font-mono text-[13px] leading-6 outline-none placeholder:text-ink-4 focus:bg-fill/[.09]"
+        />
+        <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
+          {tr('Rutas que no existen y que nadie normal pide. Quien entre a una queda bloqueado a la primera, en todos los proyectos. No las enlaces en tu página: los buscadores las seguirían.', 'Routes that do not exist and no ordinary person asks for. Whoever opens one is blocked the first time, on all projects. Do not link them on your page: search engines would follow them.')}
+        </p>
+      </Part>
+      <div className="-ml-2.5 flex items-center pt-1">
+        <TextButton submit tone="accent" disabled={text === start.join('\n')}>{tr('Guardar', 'Save')}</TextButton>
+        {!!rule?.count && <TextButton onClick={onCount}>{tr(`Ver quién cayó (${number(rule.count)})`, `See who fell for it (${number(rule.count)})`)}</TextButton>}
+      </div>
+    </form>
+  )
+}
+
+function describe({ countries: list, countries_only }: Data) {
+  if (!list.length) return tr('Ninguno elegido', 'None chosen')
+  const names = list.slice(0, 4).map(country).join(', ') + (list.length > 4 ? tr(` y ${list.length - 4} más`, ` and ${list.length - 4} more`) : '')
+  return tr(`${countries_only ? 'Solo entran' : 'No entran'}: ${names}`, `${countries_only ? 'Only allowed' : 'Blocked'}: ${names}`)
+}
+
+const VPNS: Record<string, string> = { 'vpn-icloud': 'iCloud Private Relay', 'vpn-warp': 'Cloudflare WARP', 'vpn-nord': 'NordVPN', 'vpn-mullvad': 'Mullvad', 'vpn-pia': 'Private Internet Access', 'vpn-ivpn': 'IVPN' }
+const named = (ids: string[]) =>
+  ids.slice(0, 3).map((id) => VPNS[id] ?? id.replace('isp:', '')).join(', ') + (ids.length > 3 ? tr(` y ${ids.length - 3} más`, ` and ${ids.length - 3} more`) : '')
+
+/** El modo que comparten; `null` si hay de varios. */
+const shared = (list: Rule[]) => (list.every((r) => r.mode === list[0]?.mode) ? (list[0]?.mode ?? null) : null)
+
+const TONES: Record<Mode, string> = { block: 'bg-good', monitor: 'bg-warn', off: 'bg-fill/25' }
+
+const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode) => void; options?: readonly (readonly [Mode, string])[] }) => (
+  <span className="flex w-[126px] items-center max-sm:w-auto">
+    <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.value ? TONES[p.value] : 'bg-accent'}`} />
+    <TextMenu
+      label={p.label}
+      options={p.options ?? (p.value ? MODES : [['', tr('Varios', 'Mixed')], ...MODES])}
+      value={p.value ?? ''}
+      onChange={(m) => m && p.onChange(m as Mode)}
+    />
+  </span>
+)
+
+const Table = ({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) => (
+  <section className="mt-9">
+    <div className="flex items-center gap-0.5">
+      <Heading>{title}</Heading>
+      {hint && <Hint label={title}>{hint}</Hint>}
+    </div>
+    <div className="mt-2 border-t border-fill/[.09]">{children}</div>
+  </section>
+)
+
+/** Nombre a la izquierda, con su explicación en la "i"; a la derecha, cuántas veces saltó y qué se hace, siempre en la misma columna. */
+function Line(p: { icon?: string; title: string; detail?: string; warning?: string; more?: string; count?: number; onCount?: () => void; end: ReactNode; onOpen?: () => void }) {
+  const last = p.title.lastIndexOf(' ') + 1
+  return (
+    <div className="flex items-center gap-x-3 border-b border-fill/[.07]">
+      {p.icon && <KindIcon kind={p.icon} className="h-[19px] w-[19px]" />}
+      <div className="relative min-w-0 flex-1 py-3">
+        {/* cubre toda la fila; la "i" queda encima */}
+        {p.onOpen && <button type="button" aria-label={tr(`Ver las reglas de ${p.title}`, `See the rules of ${p.title}`)} onClick={p.onOpen} className="peer absolute inset-0 rounded-md" />}
+        <div className="pointer-events-none relative text-[15px] leading-6 tracking-[-0.01em] transition-opacity peer-hover:opacity-70">
+          {p.title.slice(0, last)}
+          {/* pegada a la última palabra: nunca queda sola en otra línea */}
+          <span className="whitespace-nowrap">
+            {p.title.slice(last)}
+            {p.detail && (
+              <span className="pointer-events-auto pl-0.5">
+                <Hint label={p.title}>{p.detail}</Hint>
+              </span>
+            )}
+          </span>
+          {p.more && <span className="whitespace-nowrap pl-1.5 text-[13px] text-accent">{p.more} ›</span>}
+        </div>
+        {p.warning && <span className="pointer-events-none relative block truncate text-[13px] leading-5 text-warn">{p.warning}</span>}
+      </div>
+      {!!p.count && (
+        <button type="button" title={tr('Ver cuáles', 'See which ones')} onClick={p.onCount} className="whitespace-nowrap py-2 text-[13px] text-ink-3 transition-colors hover:text-accent hover:underline focus-visible:text-accent max-sm:hidden">
+          {tr(`${number(p.count)} ${p.count === 1 ? 'vez' : 'veces'}`, `${plural(p.count, 'time', 'times')}`)}
+        </button>
+      )}
+      <span className="flex shrink-0 items-center">{p.end}</span>
+    </div>
+  )
+}

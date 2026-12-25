@@ -1,0 +1,30 @@
+[Unit]
+Description=WAF: listas de Tor (torproject.org), VPN (X4BNet/lists_vpn y lo que publica cada una) y buscadores (Google y Bing)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# el WAF las vuelve a leer solo cuando cambian; una descarga fallida o incompleta deja la anterior
+ExecStart=/bin/bash -euo pipefail -c 'cd /opt/waf/lists; vpn=https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn; \
+  put() { [ $$(wc -l < $$1.tmp) -gt $$2 ]; chmod 644 $$1.tmp; mv $$1.tmp $$1.txt; }; \
+  curl -fsS --retry 3 -m 60 $$vpn/ipv4.txt $$vpn/ipv6.txt > vpn.tmp; put vpn 3000; \
+  curl -fsS --retry 3 -m 60 https://check.torproject.org/torbulkexitlist > tor.tmp; put tor 300; \
+  nets() { grep -oE "ipv[46]Prefix[^,}]+" | grep -oE "[0-9a-f.:]+/[0-9]+"; }; \
+  curl -fsSL --retry 3 -m 60 https://developers.google.com/static/crawling/ipranges/common-crawlers.json | nets > google.tmp; put google 100; \
+  curl -fsSL --retry 3 -m 60 https://www.bing.com/toolbox/bingbot.json | nets > bing.tmp; put bing 10; \
+  bad=0; one() { name=$$1; min=$$2; url=$$3; shift 3; if curl -fsSLg --retry 3 -m 90 "$$url" | "$$@" > vpn-$$name.tmp && [ $$(wc -l < vpn-$$name.tmp) -gt $$min ]; then put vpn-$$name $$min; else bad=1; echo "Sin actualizar: vpn-$$name" >&2; fi; }; \
+  field() { grep -oE "$$1[^0-9a-z]+[0-9.]{7,}" | grep -oE "[0-9.]{7,}"; }; \
+  one icloud 1000 https://mask-api.icloud.com/egress-ip-ranges.csv cut -d, -f1; \
+  warp() { cut -d, -f1 | grep -E "^104[.](28|29|30)[.]|^2a09:bac"; }; \
+  one warp 1000 https://api.cloudflare.com/local-ip-ranges.csv warp; \
+  one nord 1000 "https://api.nordvpn.com/v1/servers?limit=0&fields[servers.station]" field station; \
+  one mullvad 100 https://api.mullvad.net/www/relays/all/ field ipv4_addr_in; \
+  one pia 300 https://serverlist.piaservers.net/vpninfo/servers/v6 field ip; \
+  one ivpn 30 https://api.ivpn.net/v5/servers.json field host; \
+  exit $$bad'
+ProtectSystem=strict
+ReadWritePaths=/opt/waf/lists
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

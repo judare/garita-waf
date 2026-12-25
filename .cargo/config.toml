@@ -1,0 +1,14 @@
+# Compilar para el servidor desde el Mac con el enlazador que trae Rust
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes"]
+
+[env]
+CC_x86_64_unknown_linux_musl = { value = "deploy/zig-cc.sh", relative = true }
+AR_x86_64_unknown_linux_musl = { value = "deploy/zig-ar.sh", relative = true }
+CC_aarch64_unknown_linux_musl = { value = "deploy/zig-cc.sh", relative = true }
+AR_aarch64_unknown_linux_musl = { value = "deploy/zig-ar.sh", relative = true }

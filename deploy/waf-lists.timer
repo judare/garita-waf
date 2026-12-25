@@ -1,0 +1,10 @@
+[Unit]
+Description=WAF: actualiza las listas de Tor y VPN
+
+[Timer]
+OnCalendar=*-*-* 00/6:20
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

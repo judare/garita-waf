@@ -1,0 +1,356 @@
+import { forget } from './cache'
+import { tr } from './lang'
+import type { Act, Conditions } from './ruleCode'
+import { translate } from './server'
+
+/** La API: lo de la cuenta lo contesta el cloud (`src/cloud/server.rs`); lo demás, el agente que se está mirando
+ * (`src/admin.rs`). El token vive en `localStorage`; si ya no sirve, se vuelve a pedir la clave. */
+const KEY = 'garita.token'
+
+export type Mode = 'block' | 'monitor' | 'off'
+export type Traffic = { requests: number; stopped: number; attacks: number }
+export type Count = { name: string; count: number }
+export type Overview = {
+  from: number
+  step: number
+  series: Traffic[]
+  total: Traffic
+  blocks: number
+  kinds: Count[]
+  ips: { ip: string; count: number; last: number }[]
+  paths: Count[]
+  /** El período anterior, para comparar */
+  before: Traffic
+  /** Países de donde llegó lo rechazado o sospechoso */
+  countries: Count[]
+  recent: Attack[]
+}
+/** De dónde es una IP. `null` si no se sabe, o si es un rango */
+export type Origin = {
+  /** Listas donde está la IP: Tor o VPN */
+  nets: ('tor' | 'vpn')[]
+  place: Place | null
+  /** Quién le da internet */
+  isp: string | null
+  asn: number | null
+  /** De qué VPN es, si se sabe */
+  vpn: string | null
+}
+/** De quién es la sesión, según la app (`src/identity.rs`). */
+export type Who = {
+  userId: string | null
+  userName: string | null
+  customerId: string | null
+  customerName: string | null
+  role: string | null
+  staff: boolean
+  risk: string | null
+  riskReasons: string[]
+}
+/** Un usuario, o un cliente con toda su gente. */
+export type By = 'user' | 'customer'
+export type AccountRow = { id: string; who: Who; users: number; requests: number; stopped: number; ips: number; last: number; blocked: boolean }
+type Used = Count & { last: number }
+type Named = { id: string; name: string | null; requests: number; last: number }
+export type AccountDetail = {
+  who: Who
+  first: number
+  last: number
+  requests: number
+  stopped: number
+  errors: number
+  ips: (Origin & { ip: string; count: number; last: number })[]
+  routes: Used[]
+  devices: Used[]
+  countries: Count[]
+  attacks: Count[]
+  users: Named[]
+  customers: Named[]
+  trusts: AccountTrust[]
+  blocks: { by: By; id: string; note: string; at: number; until: number | null; ips: boolean; hits: number }[]
+}
+export type Attack = Origin & {
+  who?: Who
+  id: number
+  at: number
+  app: string
+  ip: string
+  method: string
+  path: string
+  agent: string
+  rule: string
+  kind: string
+  where: string
+  sample: string
+  action: 'blocked' | 'denied' | 'monitored'
+}
+export type Block = Origin & {
+  ip: string
+  rule: string
+  kind: string
+  app: string
+  /** Dónde pasó es `app`; con `all`, no entra a ningún proyecto */
+  all: boolean
+  detail: string
+  at: number
+  until: number | null
+  hits: number
+}
+export type Group = {
+  id: string
+  name: string
+  /** Entra a todo sin revisión */
+  full: boolean
+  /** Sirve en todos los proyectos */
+  all: boolean
+  /** Rutas de este proyecto que lo usan */
+  routes: number
+  members: { ip: string; note: string }[]
+}
+/** Un usuario o un cliente que no se revisa ni se bloquea. */
+export type AccountTrust = { by: By; id: string; name: string | null; note: string; at: number }
+/** Los avisos por correo (`src/alerts.rs`): van al de la cuenta. */
+export type Alerts = { on: boolean; all: boolean; off: string[]; last: { at: number; error: string | null } | null }
+export type Trusted = {
+  accounts: AccountTrust[]
+  groups: Group[]
+  trusted: { ip: string; note: string; at: number; all: boolean }[]
+  fixed: string[]
+  you: string
+}
+/** Un servidor con Garita. */
+export type Agent = {
+  id: string
+  name: string
+  at: number
+  /** La última vez que estuvo conectado; 0 = nunca */
+  seen: number
+  online: boolean
+  version: string | null
+  /** Avisar por correo si se apaga */
+  watch: boolean
+  /** `null` si no contestó */
+  apps: Project[] | null
+}
+export type Home = {
+  email: string
+  /** ¿Este panel manda correos? */
+  mail: boolean
+  agents: Agent[]
+  /** Cuántos puede tener */
+  most: number
+  latest: string
+}
+export type Me = {
+  email: string
+  at: number
+  /** Códigos de respaldo que quedan; `null` = sin verificación en dos pasos */
+  mfa: number | null
+  sessions: { at: number; ip: string; agent: string; this: boolean }[]
+}
+export type Project = {
+  id: string
+  name: string
+  icon: string | null
+  hosts: string[]
+  proxied: boolean
+  /** No guarda la IP ni la ubicación de quien visita */
+  private: boolean
+  mode: Mode
+  body: Mode
+  flood_per_minute: number
+  /** Cómo va la ruta que dice de quién es cada sesión; `null` si no tiene */
+  identity: { asked: number; failed: number; failing: boolean; message: string | null } | null
+  day: Traffic & { errors: number }
+}
+export type Failure = { at: number; ip: string; method: string; url: string; status: number; ms: number }
+export type TrafficDetail = {
+  from: number
+  step: number
+  series: { requests: number; errors: number; ms: number | null }[]
+  requests: number
+  stopped: number
+  /** 2xx, 3xx, 4xx, 5xx */
+  status: [number, number, number, number]
+  ms: number | null
+  p50: number | null
+  p95: number | null
+  unique: number
+  ips: Count[]
+  countries: Count[]
+  clients: Count[]
+  routes: { route: string; count: number; bad: number; errors: number; ms: number | null; max: number }[]
+  failures: Failure[]
+}
+export type Tag = 'clean' | 'trusted' | 'attack' | 'blocked' | 'flood' | 'origin' | 'closed' | 'off'
+export type Place = { lat: number; lon: number; cc: string; city: string }
+export type Live = Origin & {
+  who?: Who
+  id: number
+  at: number
+  ip: string
+  method: string
+  url: string
+  agent: string
+  status: number | null
+  ms: number | null
+  tag: Tag
+  kind: string
+  rule: string
+  sample: string
+  stopped: boolean
+}
+export type Spot = Place & { n: number; bad: number }
+export type MapData = { server: [number, number]; spots: Spot[] }
+export type Access = 'all' | 'trusted'
+export type RouteSettings = {
+  limit: number | null
+  access: Access
+  /** Apagada: nadie entra */
+  off: boolean
+  /** Grupos que entran con `trusted` */
+  groups: string[]
+  mode: Mode | null
+  body: Mode | null
+  skip: string[]
+  /** Una a la vez por usuario */
+  single: boolean
+}
+export type Route = {
+  route: string
+  count: number
+  errors: number
+  ms: number | null
+  last: number | null
+  settings: RouteSettings | null
+}
+/** Lo que hizo una IP hasta un ataque o un bloqueo (`src/activity.rs`). */
+export type Past = {
+  total: number
+  /** Guardada en disco; si no, aún en memoria */
+  kept: boolean
+  requests: (Omit<Live, 'nets' | 'isp' | 'asn' | 'vpn'> & { app: string })[]
+}
+/** Lo que se busca entre las últimas solicitudes (`Find` en `src/stats.rs`). */
+export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string }
+/** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
+export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string }
+export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '' }
+export type Fault = { message: string; line: number | null }
+export type Custom = {
+  id: string
+  name: string
+  code: string
+  /** `null` si el código se escribió a mano */
+  conditions: Conditions | null
+  mode: Mode
+  count: number
+  failing: (Fault & { count: number; at: number }) | null
+}
+export type Trial = {
+  total: number
+  count: number
+  hits: { at: number; ip: string; method: string; url: string; act: Act; reason: string }[]
+  faults: number
+  last: Fault | null
+}
+export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
+export type Amount = { value: number; normal: number; min: number; max: number }
+export type Rule = {
+  id: string
+  kind: string
+  about: string
+  /** Solo las de patrones: a la primera bloquea la IP */
+  instant?: boolean
+  mode: Mode
+  count: number
+  /** Solo el exceso: solicitudes por minuto e IP */
+  limit?: number
+  /** Las que cuentan algo: desde cuánto actúan */
+  amount: Amount | null
+  /** Solo las de patrones: del nivel exigente, y qué rutas que la app sí sirve quedarían por fuera */
+  strict?: boolean
+  uses?: string[]
+  /** Solo los bots: qué incluye y si se puede bloquear sin riesgo de equivocarse */
+  detail?: string
+  sure?: boolean
+  /** Solo Tor y VPN: redes en la lista */
+  size?: number
+}
+
+/** La sesión venció: `App` muestra el inicio de sesión. */
+export const expired = new EventTarget()
+
+export const hasSession = () => localStorage.getItem(KEY) !== null
+
+/** El agente que se está mirando: a él le llega lo que se pide. */
+let current = ''
+export const lookAt = (agent: string) => (current = agent)
+export const lookingAt = () => current
+
+/** Cuántas consultas van en camino: arriba se ve que se está actualizando (`Busy`). */
+let pending = 0
+const listeners = new Set<() => void>()
+export const busy = {
+  now: () => pending > 0,
+  watch: (changed: () => void) => (listeners.add(changed), () => void listeners.delete(changed)),
+}
+export async function counted<T>(work: Promise<T>): Promise<T> {
+  pending++
+  listeners.forEach((f) => f())
+  try {
+    return await work
+  } finally {
+    pending--
+    listeners.forEach((f) => f())
+  }
+}
+
+/** Sin sesión no se cierra ninguna. */
+const OUTSIDE = new Set(['login', 'signup', 'verify', 'forgot', 'reset', 'start'])
+
+export async function api<T = unknown>(action: string, data: object = {}): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`api/${action}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${localStorage.getItem(KEY) ?? ''}`,
+        'x-agent': current,
+      },
+      body: JSON.stringify(data),
+    })
+  } catch {
+    throw new Error(tr('Sin conexión', 'No connection'))
+  }
+  const body = (await res.text().then((text) => JSON.parse(text, translate)).catch(() => ({}))) as T & { error?: string }
+  if (res.status === 401 && !OUTSIDE.has(action)) {
+    leave()
+    expired.dispatchEvent(new Event('expired'))
+  }
+  if (!res.ok) throw new Error(body.error ?? `Error ${res.status}`)
+  return body
+}
+
+function leave() {
+  localStorage.removeItem(KEY)
+  void forget()
+}
+
+export type Entry = { email: string; password?: string; /** El que llega al correo */ code?: string; /** El de la app */ second?: string }
+/** Entrar, en cualquiera de sus formas. Sin `token` falta algo: el código del correo o, con `mfa`, el de la app. */
+export async function enter(action: 'login' | 'signup' | 'verify' | 'forgot' | 'reset', entry: Entry) {
+  const said = await api<{ token: string | null; mfa: boolean }>(action, entry)
+  if (said.token) {
+    // lo de otra cuenta no se queda en este navegador
+    await forget()
+    localStorage.setItem(KEY, said.token)
+  }
+  return said
+}
+
+export async function logout() {
+  await api('logout').catch(() => {})
+  leave()
+}

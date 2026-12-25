@@ -1,0 +1,58 @@
+[package]
+name = "waf"
+version = "1.0.0"
+edition = "2024"
+description = "WAF genérico: proxy inverso que detecta y bloquea ataques delante de cualquier proyecto"
+license = "MIT"
+publish = false
+
+# Rust puro salvo QuickJS (reglas en JavaScript), que se compila para el servidor con zig (`.cargo/config.toml`).
+# El agente es el binario `waf`; el cloud, `garita-cloud`, que además lleva el panel (`ui/dist`) y las cuentas.
+[features]
+cloud = ["dep:argon2", "dep:hmac", "dep:include_dir", "dep:qrcodegen", "dep:sha1", "dep:ureq"]
+
+[[bin]]
+name = "waf"
+path = "src/main.rs"
+
+[[bin]]
+name = "garita-cloud"
+path = "src/bin/garita-cloud.rs"
+required-features = ["cloud"]
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"], optional = true }
+getrandom = "0.3"
+hmac = { version = "0.12", optional = true }
+qrcodegen = { version = "1.8", optional = true }
+sha1 = { version = "0.10", optional = true }
+ureq = { version = "3", optional = true }
+bytes = "1"
+http-body-util = "0.1"
+futures-core = "0.3"
+futures-util = { version = "0.3", features = ["sink"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+ipnet = { version = "2", features = ["serde"] }
+include_dir = { version = "0.7", optional = true }
+maxminddb = { version = "0.24", features = ["mmap"] }
+percent-encoding = "2"
+regex = "1"
+# el de TLS se escoge a mano: ring compila para el servidor con zig
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.9"
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
+flate2 = "1.1.11"
+brotli-decompressor = "6.4.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# un pánico en una petición no debe tumbar a los demás proyectos: tokio lo aísla en su tarea
+panic = "unwind"

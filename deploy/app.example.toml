@@ -1,0 +1,17 @@
+# Un proyecto. Las excepciones y límites por ruta no van aquí: se ponen en el panel, en Rutas.
+# Vive en el repo del proyecto y se instala con: deploy/project.sh tienda.toml
+id = "tienda"                          # igual al nombre del archivo
+name = "Tienda"
+icon = "https://tienda.co/favicon.png"
+hosts = ["api.tienda.co", "*.tienda.co"] # o solo una carpeta: "tienda.co/blog"
+upstream = 5000                        # su puerto; en otra máquina, "10.0.0.5:5000". Sin él, nginx solo le consulta (sitio estático)
+private = false                        # true: no guarda la IP ni la ubicación de quien visita
+mode = "monitor"                       # block (por defecto) · monitor · off
+body = "monitor"
+flood_per_minute = 1200
+
+# Opcional, y siempre al final: una ruta de la app que dice de quién es cada sesión (docs/identidad.md)
+# [identity]
+# path = "/internal/waf/identity"
+# token = ["bearer"]                   # también "cookie:sid", "header:x-api-key", "query:token"; gana el primero
+# timeout_ms = 1000

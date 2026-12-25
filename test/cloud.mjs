@@ -1,0 +1,220 @@
+// El cloud con agentes de verdad: `node test/cloud.mjs <waf> <garita-cloud>`. Usa puertos propios, carpetas temporales y un Resend de mentira.
+import { spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.title = "garita-test";
+const [WAF, CLOUD] = process.argv.slice(2);
+const dir = mkdtempSync(join(tmpdir(), "garita-"));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (check, ms = 10_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(50)) { const got = await Promise.resolve().then(check).catch(() => false); if (got) return got; }
+  return false;
+};
+const listen = (port, handler) => new Promise((r) => { const s = http.createServer(handler).listen(port, "127.0.0.1", () => r(s)); });
+const letters = [];
+const resend = await listen(5811, async (req, res) => {
+  let text = "";
+  for await (const p of req) text += p;
+  letters.push({ ...JSON.parse(text), key: req.headers.authorization });
+  res.writeHead(200, { "content-type": "application/json" }).end('{"id":"1"}');
+});
+const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).end("hola"); });
+
+const URL_ = "http://127.0.0.1:5810/garita";
+writeFileSync(join(dir, "resend.key"), "re_prueba\n");
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
+const running = new Set();
+const run = (bin, args, env) => {
+  const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
+  child.said = "";
+  child.stderr.on("data", (d) => (child.said += d));
+  running.add(child);
+  child.on("exit", () => running.delete(child));
+  return child;
+};
+const stop = (child) => new Promise((r) => (child.exitCode !== null ? r() : (child.on("exit", r), child.kill("SIGTERM"))));
+process.on("exit", () => running.forEach((c) => c.kill("SIGKILL")));
+const startCloud = () => run(CLOUD, [join(dir, "garita.toml")], { CREDENTIALS_DIRECTORY: dir });
+
+const call = (url, { method = "GET", headers = {}, body, ip = "9.1.1.1" } = {}) =>
+  new Promise((resolve, reject) => {
+    const req = http.request(url, { method, headers: { "x-real-ip": ip, ...headers } }, (res) => {
+      let text = "";
+      res.on("data", (d) => (text += d));
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+const api = async (action, data = {}, { token = "", agent = "", ip } = {}) => {
+  const r = await call(`${URL_}/api/${action}`, { method: "POST", ip, body: JSON.stringify(data), headers: { authorization: `Bearer ${token}`, "x-agent": agent } });
+  return { status: r.status, ...(r.text ? JSON.parse(r.text) : {}) };
+};
+/** Un servidor con su WAF y su `waf connect`. */
+const server = (name, port) => {
+  const home = join(dir, name);
+  mkdirSync(home);
+  writeFileSync(join(home, "waf.toml"), `proxy_listen="127.0.0.1:${port}"\ncheck_listen="127.0.0.1:${port + 1}"\ndata_dir="${home}/data"\nlists="${home}"\n[cloud]\nurl="${URL_}"\nkey="${home}/key"\n[[apps]]\nid="tienda"\nname="Tienda ${name}"\nhosts=["a.co"]\nupstream="127.0.0.1:5812"\n`);
+  return { home, waf: run(WAF, [join(home, "waf.toml")]), visit: (path, ip) => call(`http://127.0.0.1:${port}${path}`, { ip, headers: { host: "a.co" } }), connect: (key) => (writeFileSync(join(home, "key"), key), run(WAF, ["connect", join(home, "waf.toml")])) };
+};
+const codeIn = (letter) => letter.subject.match(/\d{6}/)[0];
+const letterTo = (to, n = 0) => until(() => letters.filter((l) => l.to[0] === to)[n]);
+const totp = (secret, step = 0) => {
+  const bits = [...secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const at = Buffer.alloc(8);
+  at.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + step));
+  const hash = createHmac("sha1", key).update(at).digest();
+  return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+};
+let failed = 0;
+const ok = (name, pass, extra = "") => { if (!pass) failed++; console.log(pass ? "ok  " : "FALLA", name, pass ? "" : JSON.stringify(extra)); };
+
+try {
+  let cloud = startCloud();
+  ok("arranca", await until(() => call(`${URL_}/health`).then((r) => r.text === "ok", () => false)), cloud.said);
+  let r = await call(`${URL_}/`);
+  ok("el panel, con su CSP", r.status === 200 && r.text.includes("<title>Garita") && r.headers["content-security-policy"].includes("default-src 'none'"));
+  ok("sin la barra redirige", (await call(URL_)).headers.location === "/garita/");
+  ok("banderas", (await call(`${URL_}/flags/co.svg`)).headers["content-type"] === "image/svg+xml");
+  ok("nada sin sesión", (await api("agents")).status === 401 && (await api("events", {}, { token: "x" })).status === 401);
+
+  // cuentas
+  const ana = { email: "ana@x.co", password: "clave-de-ana-1" }, beto = { email: "beto@x.co", password: "clave-de-beto-1" };
+  ok("correo o clave que no sirven", (await api("signup", { ...ana, email: "ana" })).status === 400 && (await api("signup", { ...ana, password: "corta" })).status === 400);
+  r = await api("signup", ana);
+  ok("registrarse pide el código", r.status === 200 && !r.token && !r.mfa, r);
+  ok("sin confirmar no entra", (await api("login", ana)).status === 403);
+  const code = codeIn(await letterTo(ana.email));
+  ok("código malo", (await api("verify", { ...ana, code: "x" })).status === 400);
+  ok("el código solo sirve con su clave", (await api("verify", { ...ana, password: "otra-clave-123", code })).status === 400);
+  let me = { token: (await api("verify", { ...ana, code })).token };
+  ok("con el código entra", me.token?.length === 64);
+  r = await api("signup", { ...ana, password: "clave-de-otro-1" });
+  ok("un correo con cuenta no se delata", r.status === 200 && !r.token && !!(await until(() => letters.some((l) => l.subject.includes("Ya tienes"))))  && !!(await api("login", ana)).token);
+  ok("clave mala o cuenta que no existe, lo mismo", (await api("login", { ...ana, password: "mala" })).error === (await api("login", { ...ana, email: "nadie@x.co" })).error);
+  await api("signup", beto, { ip: "9.2.2.2" });
+  const other = { token: (await api("verify", { ...beto, code: codeIn(await letterTo(beto.email)) }, { ip: "9.2.2.2" })).token };
+
+  // agentes
+  const uno = server("uno", 5820), dos = server("dos", 5830);
+  await until(() => uno.visit("/").then((r) => r.status === 200, () => false));
+  let { id, key } = await api("add-agent", { name: "Servidor uno" }, me);
+  ok("la llave", /^gk_[0-9a-f]{48}$/.test(key) && !readFileSync(join(dir, "cloud/users.json"), "utf8").includes(key));
+  const mine = { ...me, agent: id };
+  const list = async (who = me) => (await api("agents", {}, who)).agents;
+  r = (await list())[0];
+  ok("sin conectar se ve apagado", !r.online && r.seen === 0 && r.apps === null, r);
+  ok("y no contesta", (await api("events", { app: "tienda" }, mine)).status === 503);
+  let line = uno.connect(key);
+  const online = (want, who = me) => until(async () => (await list(who))[0].online === want);
+  ok("se conecta", await online(true), line.said);
+  r = (await list())[0];
+  ok("y trae sus proyectos", r.apps?.[0].name === "Tienda uno" && r.version, r);
+
+  // lo del agente, por su conexión
+  await uno.visit("/?q=%3Cscript%3Ealert(1)%3C/script%3E", "7.1.1.1");
+  r = await api("events", { app: "tienda" }, mine);
+  ok("los ataques salen del agente", r.events?.length === 1 && r.events[0].ip === "7.1.1.1", r);
+  ok("un ajuste llega y vale", (await uno.visit("/", "7.1.1.2")).status === 200 && (await api("block", { app: "tienda", ip: "7.1.1.2", minutes: 60, note: "" }, mine)).status === 200 && (await uno.visit("/", "7.1.1.2")).status === 403);
+  ok("nadie bloquea la IP que está usando", (await api("block", { app: "tienda", ip: "9.1.1.1", minutes: 60, note: "" }, mine)).status === 409);
+  await api("set-custom", { app: "tienda", name: "cerrado", code: "return request.path === '/cerrado'", conditions: null, mode: "block" }, mine);
+  ok("una regla propia también", (await uno.visit("/cerrado", "7.1.1.3")).status === 403 && (await uno.visit("/abierto", "7.1.1.4")).status === 200);
+  r = await Promise.all(Array.from({ length: 60 }, () => api("overview", { app: "tienda", hours: 24 }, mine)));
+  ok("60 preguntas a la vez por una conexión", r.every((x) => x.status === 200 && x.total), r.find((x) => x.status !== 200));
+  ok("una acción inventada", (await api("no-existe", {}, mine)).status === 404 && (await api("..%2fx", {}, mine)).status === 400);
+
+  // aislamiento
+  ok("nadie ve ni toca el de otro", (await list(other)).length === 0 && (await Promise.all([["events", { app: "tienda" }], ["remove-agent", { id }], ["new-key", { id }], ["rename-agent", { id, name: "x" }], ["watch-agent", { id, watch: false }]].map(([a, d]) => api(a, d, { ...other, agent: id })))).every((x) => x.status === 400));
+  const second = await api("add-agent", { name: "Servidor de Beto" }, other);
+  const his = dos.connect(second.key);
+  await online(true, other);
+  await dos.visit("/?q=%3Cscript%3Ealert(1)%3C/script%3E", "7.2.2.2");
+  r = await api("events", { app: "tienda" }, { ...other, agent: second.id });
+  ok("cada quien con lo suyo", r.events.length === 1 && r.events[0].ip === "7.2.2.2" && (await api("events", { app: "tienda" }, mine)).events.every((e) => e.ip !== "7.2.2.2"));
+  ok("llave inventada", (await call(`${URL_}/agent/connect`, { headers: { authorization: "Bearer gk_x", "x-instance": "a", "sec-websocket-key": "a" } })).status === 401);
+
+  // por https: lo de aquí va sin cifrar, y un TLS mal armado solo se ve al usarlo
+  const safe = join(dir, "tls.toml");
+  writeFileSync(safe, `proxy_listen=""\ncheck_listen=""\ndata_dir="${dir}/tls"\n[cloud]\nurl="https://127.0.0.1:5811"\nkey="${dir}/resend.key"\n`);
+  const tls = run(WAF, ["connect", safe]);
+  ok("intenta por https sin caerse", (await until(() => tls.said.includes('"level":"error"'))) && tls.exitCode === null, tls.said);
+  await stop(tls);
+
+  // nada de lo que protegen queda en el cloud
+  const kept = () => readdirSync(join(dir, "cloud"), { recursive: true }).map((f) => readFileSync(join(dir, "cloud", f), "utf8")).join();
+  ok("el cloud no guarda nada de los proyectos", !/Tienda|7\.1\.1|7\.2\.2|cerrado|script/.test(kept()) && readdirSync(join(dir, "cloud")).join() === "users.json");
+
+  // la misma llave en otro servidor, y otra llave
+  const copy = dos.connect(key);
+  ok("la llave de uno no sirve en otro a la vez", await until(() => copy.said.includes("otro servidor")), copy.said);
+  await stop(copy);
+  key = (await api("new-key", { id }, me)).key;
+  ok("al cambiar la llave, la vieja sale", (await online(false)) && (await until(() => line.said.includes("llave no sirve"))), line.said);
+  await stop(line);
+  line = uno.connect(key);
+  ok("con la nueva vuelve", await online(true));
+
+  // avisos
+  await api("set-alerts", { on: true, all: false, off: [] }, mine);
+  const before = letters.length;
+  await uno.visit("/?q=%27%20union%20select%20password%20from%20users--", "7.3.3.3");
+  const letter = await until(() => letters.slice(before).find((l) => l.to[0] === ana.email), 15_000);
+  ok("el aviso llega al correo de la cuenta, sin la IP", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/#${id}/tienda/ataques`) && !letter.text.includes("7.3.3.3") && !letter.text.includes("union"), letter);
+  await wait(6000);
+  ok("una sola vez, y queda anotado", letters.length === before + 1 && !readdirSync(join(uno.home, "data/outbox")).length && (await api("alerts", {}, mine)).last?.error === null, letters.length - before);
+  ok("correo de prueba", (await api("test-alert", {}, me)).status === 200 && letters.at(-1).subject.includes("prueba"));
+
+  // se apagan
+  await stop(line);
+  ok("apagado se nota ya", await online(false), await list());
+  ok("y el WAF sigue protegiendo", (await uno.visit("/", "7.1.1.2")).status === 403);
+  line = uno.connect(key);
+  await online(true);
+  await stop(uno.waf);
+  ok("conectado, pero con el WAF apagado", (await api("events", { app: "tienda" }, mine)).status === 503);
+  await stop(cloud);
+  cloud = startCloud();
+  ok("si se reinicia el cloud, los agentes vuelven solos y las sesiones siguen", await online(true, other), his.said);
+
+  // MFA
+  const account = async (action, data = {}) => api(action, { password: ana.password, ...data }, me);
+  ok("lo delicado pide la clave", (await account("mfa-start", { password: "mala" })).status === 400);
+  const { secret, qr, size } = await account("mfa-start");
+  ok("el QR y el secreto", secret.length === 32 && qr.startsWith("M") && size > 20);
+  ok("sin confirmar no se exige", !!(await api("login", ana)).token);
+  ok("código malo no lo activa", (await account("mfa-on", { code: "000" })).status === 400);
+  const { backup } = await account("mfa-on", { code: totp(secret) });
+  ok("al activarlo da los de respaldo", backup?.length === 10);
+  r = await api("login", ana);
+  ok("entrar exige el código", r.status === 200 && r.mfa && !r.token, r);
+  ok("con uno malo no", (await api("login", { ...ana, second: "123" })).status === 400);
+  ok("con el de la app sí, y con uno de respaldo una vez", !!(await api("login", { ...ana, second: totp(secret, 1) })).token && !!(await api("login", { ...ana, second: backup[0] })).token && (await api("login", { ...ana, second: backup[0] })).status === 400);
+  await api("forgot", { email: ana.email });
+  const reset = { ...ana, password: "clave-nueva-de-ana", code: codeIn(await until(() => letters.findLast((l) => l.to[0] === ana.email && l.text.includes("cambiar tu contraseña")))) };
+  ok("cambiar la clave por correo no salta el MFA", (await api("reset", reset)).mfa === true);
+  me = { token: (await api("reset", { ...reset, second: backup[1] })).token };
+  ok("con los dos sí, y cierra lo demás", !!me.token && (await api("me", {}, mine)).status === 401);
+  ana.password = reset.password;
+  r = await api("me", {}, me);
+  ok("la cuenta", r.email === ana.email && r.mfa === 8 && r.sessions.length === 1 && r.sessions[0].this && r.sessions[0].ip === "9.1.1.1", r);
+  ok("quitar el MFA pide un código", (await account("mfa-off", { code: "" })).status === 400 && (await account("mfa-off", { code: backup[2] })).status === 200 && !!(await api("login", ana)).token);
+
+  // límites y borrar
+  await api("add-agent", { name: "Dos" }, me);
+  ok("tope de agentes", (await api("add-agent", { name: "Tres" }, me)).status === 409);
+  const tries = [];
+  for (let i = 0; i < 12; i++) tries.push((await api("login", { ...beto, password: "mala" }, { ip: "9.3.3.3" })).status);
+  ok("claves malas frenan la IP", tries[0] === 401 && tries.at(-1) === 429, tries);
+  ok("borrar la cuenta saca a sus agentes", (await account("remove-me")).status === 200 && (await api("me", {}, me)).status === 401 && !kept().includes(ana.email) && (await until(() => /llave no sirve/.test(line.said))));
+  ok("y no toca a los demás", (await list(other))[0].online);
+} finally {
+  running.forEach((c) => c.kill("SIGKILL"));
+  for (const s of [resend, app]) (s.closeAllConnections(), s.close());
+}
+console.log(failed ? `${failed} fallas` : "todo bien");
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,264 @@
+//! Avisos por correo de los ataques nuevos. El WAF no sale a internet: deja el aviso en `<data_dir>/outbox`, lo lleva
+//! `waf connect` y lo manda el cloud, al correo de la cuenta. Dice qué pasó y en qué proyecto; nunca la IP ni la ruta.
+
+use crate::{
+    engine::Engine,
+    rules,
+    store::{Action, DAY, Event, MINUTE, replace},
+};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+use std::{collections::HashMap, fs, path::Path};
+
+/// Entre un correo y otro: lo que llegue mientras tanto va junto en el siguiente.
+const EVERY: u64 = 10 * MINUTE;
+/// Los que se detallan en un correo; de los demás se dice cuántos son.
+const SHOWN: usize = 20;
+/// Lo que se escoge en el panel.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Antes era la lista de correos (`to`)
+    #[serde(alias = "to", deserialize_with = "on")]
+    pub on: bool,
+    /// También los escaneos de rutas: llegan todo el día a cualquier dominio
+    pub all: bool,
+    /// Proyectos sin avisos
+    pub off: Vec<String>,
+}
+
+fn on<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::Array(list) => !list.is_empty(),
+        other => other == true,
+    })
+}
+
+impl Settings {
+    /// ¿Vale la pena avisar de esto? De Tor, VPN, países y bots nunca: son visitas, no ataques.
+    fn wants(&self, e: &Event) -> bool {
+        if !self.on || self.off.contains(&e.app) {
+            return false;
+        }
+        match e.kind.as_str() {
+            "sqli" | "rce" | "traversal" | "operator" | "xss" | "tool" => true,
+            "flood" => e.action == Action::Blocked,
+            "custom" => e.action != Action::Monitored,
+            "identity" => {
+                e.rule == rules::TOKENS || (e.rule == rules::RACE && e.action != Action::Monitored)
+            }
+            "probe" | "scan" => self.all,
+            _ => false,
+        }
+    }
+}
+
+/// Lo que falta avisar.
+#[derive(Default)]
+pub struct News {
+    /// (proyecto, IP, tipo) → la última vez: lo mismo no se repite en un día
+    told: HashMap<(String, String, String), u64>,
+    waiting: Vec<Event>,
+    more: usize,
+    last: u64,
+}
+
+impl News {
+    /// Al arrancar: lo que ya pasó no es nuevo.
+    pub fn known<'a>(events: impl Iterator<Item = &'a Event>) -> Self {
+        let told = events.map(|e| (key(e), e.at)).collect();
+        Self {
+            told,
+            ..Self::default()
+        }
+    }
+
+    pub fn add(&mut self, settings: &Settings, e: &Event) {
+        if !settings.wants(e) {
+            return;
+        }
+        let before = self.told.insert(key(e), e.at);
+        if before.is_some_and(|at| e.at.saturating_sub(at) < DAY) {
+            return;
+        }
+        if self.waiting.len() < SHOWN {
+            self.waiting.push(e.clone());
+        } else {
+            self.more += 1;
+        }
+    }
+
+    pub fn sweep(&mut self, now: u64) {
+        self.told.retain(|_, at| now.saturating_sub(*at) < DAY);
+    }
+
+    /// Lo que ya se puede mandar: el primero sale de una vez, los que siguen esperan.
+    pub fn take(&mut self, now: u64) -> Option<(Vec<Event>, usize)> {
+        if self.waiting.is_empty() || now.saturating_sub(self.last) < EVERY {
+            return None;
+        }
+        self.last = now;
+        Some((
+            std::mem::take(&mut self.waiting),
+            std::mem::take(&mut self.more),
+        ))
+    }
+}
+
+fn key(e: &Event) -> (String, String, String) {
+    (e.app.clone(), e.ip.clone(), e.kind.clone())
+}
+
+fn what(e: &Event) -> &'static str {
+    match e.kind.as_str() {
+        "sqli" => "Inyección SQL",
+        "rce" => "Ejecución remota",
+        "traversal" => "Salir de la carpeta",
+        "operator" => "Operadores",
+        "xss" => "XSS",
+        "tool" => "Herramienta de ataque",
+        "flood" => "Exceso de solicitudes",
+        "custom" => "Regla propia",
+        "identity" if e.rule == rules::RACE => "Solicitudes a la vez",
+        "identity" => "Prueba de tokens",
+        "scan" => "Rutas a ciegas",
+        _ => "Escaneo de rutas",
+    }
+}
+
+fn result(action: Action) -> &'static str {
+    match action {
+        Action::Blocked => "IP bloqueada",
+        Action::Denied => "Rechazado",
+        Action::Monitored => "Pasó: solo se registró",
+    }
+}
+
+/// Lo nuevo de un proyecto, junto si es lo mismo.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub app: String,
+    pub name: String,
+    pub what: String,
+    pub result: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Alert {
+    pub lines: Vec<Line>,
+    /// Los que no se cuentan arriba
+    pub more: usize,
+}
+
+/// El aviso pendiente, si lo hay.
+pub fn due(engine: &Engine, now: u64) -> Option<Alert> {
+    let (events, more) = {
+        let mut store = engine.store();
+        let found = store.news.take(now)?;
+        if !store.state.alerts.on {
+            return None;
+        }
+        found
+    };
+    let mut lines: Vec<Line> = vec![];
+    for e in &events {
+        let (what, result) = (what(e), result(e.action));
+        let same = |l: &&mut Line| l.app == e.app && l.what == what && l.result == result;
+        if let Some(line) = lines.iter_mut().find(same) {
+            line.count += 1;
+            continue;
+        }
+        let app = engine.config.apps.iter().find(|a| a.id == e.app);
+        lines.push(Line {
+            app: e.app.clone(),
+            name: app.map_or(&e.app, |a| &a.name).clone(),
+            what: what.into(),
+            result: result.into(),
+            count: 1,
+        });
+    }
+    Some(Alert { lines, more })
+}
+
+/// Lo deja para que lo recoja `waf connect`.
+pub fn send(dir: &Path, now: u64, alert: &Alert) -> std::io::Result<()> {
+    let out = dir.join("outbox");
+    fs::create_dir_all(&out)?;
+    replace(
+        &out.join(format!("{now}.json")),
+        &serde_json::to_vec(alert)?,
+    )
+}
+
+/// Anota cómo le fue al último.
+pub fn note(dir: &Path, now: u64, error: Option<&str>) -> std::io::Result<()> {
+    let text = format!("{} {}", now / 1000, error.unwrap_or("ok"));
+    replace(&dir.join("mail.status"), text.as_bytes())
+}
+
+/// Cómo le fue al último: `{at, error}`.
+pub fn last(dir: &Path) -> Value {
+    let text = fs::read_to_string(dir.join("mail.status")).unwrap_or_default();
+    let (at, said) = text.trim().split_once(' ').unwrap_or_default();
+    match at.parse::<u64>() {
+        Ok(at) => json!({ "at": at * 1000, "error": (said != "ok").then_some(said) }),
+        Err(_) => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(kind: &str, ip: &str, at: u64, action: Action) -> Event {
+        serde_json::from_value(json!({ "id": 1, "at": at, "app": "a", "ip": ip, "method": "GET", "path": "/x", "agent": "", "rule": "r", "kind": kind, "where": "path", "sample": "", "action": action })).unwrap()
+    }
+
+    #[test]
+    fn avisa_una_vez_y_junta_lo_demas() {
+        let me = Settings {
+            on: true,
+            ..Settings::default()
+        };
+        let (mut news, t) = (News::default(), 100 * DAY);
+        fn bad(ip: &str, at: u64) -> Event {
+            event("sqli", ip, at, Action::Denied)
+        }
+        news.add(&me, &bad("1.1.1.1", t));
+        assert_eq!(news.take(t).unwrap().0.len(), 1);
+        // lo mismo no se repite; otra IP espera al siguiente correo
+        news.add(&me, &bad("1.1.1.1", t + 1));
+        news.add(&me, &bad("2.2.2.2", t + 1));
+        assert!(news.take(t + MINUTE).is_none());
+        assert_eq!(news.take(t + EVERY).unwrap().0[0].ip, "2.2.2.2");
+        for i in 0..25 {
+            let ip = format!("3.3.3.{i}");
+            news.add(&me, &bad(&ip, t + EVERY));
+        }
+        let (shown, more) = news.take(t + 2 * EVERY).unwrap();
+        assert_eq!((shown.len(), more), (SHOWN, 5));
+        // lo que ya estaba al arrancar tampoco es nuevo
+        let old = [bad("4.4.4.4", t)];
+        let mut news = News::known(old.iter());
+        news.add(&me, &bad("4.4.4.4", t + 5));
+        assert!(news.take(t + 5).is_none());
+        news.add(&me, &bad("4.4.4.4", t + 2 * DAY));
+        assert!(news.take(t + 2 * DAY).is_some());
+    }
+
+    #[test]
+    fn solo_lo_que_importa() {
+        let mut s = Settings::default();
+        let sql = event("sqli", "1.1.1.1", 1, Action::Monitored);
+        let scan = event("probe", "1.1.1.1", 1, Action::Blocked);
+        assert!(!s.wants(&sql));
+        s.on = true;
+        assert!(s.wants(&sql) && !s.wants(&scan));
+        assert!(!s.wants(&event("vpn", "1.1.1.1", 1, Action::Denied)));
+        s.all = true;
+        assert!(s.wants(&scan));
+        s.off = vec!["a".into()];
+        assert!(!s.wants(&sql));
+    }
+}

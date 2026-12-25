@@ -1,0 +1,1689 @@
+//! Lo que el panel ve y cambia. Solo se atiende por `<data_dir>/panel.sock`, a donde llega `waf connect` (`link.rs`):
+//! quién puede entrar lo decide el cloud.
+
+use crate::{
+    accounts::{By, Person, Use},
+    activity::Audit,
+    alerts, bots,
+    config::Mode,
+    engine::Engine,
+    geo::Place,
+    ip,
+    lists::VPNS,
+    proxy::{Out, full},
+    rules::{self, RULES},
+    scripts,
+    stats::{Find, Perf, route_of},
+    store::{
+        AccountBlock, AccountTrust, Action, Block, Custom, DAY, Event, Group, HOUR, MINUTE, Member,
+        RouteSettings, Traffic, now,
+    },
+};
+use http_body_util::{BodyExt, Limited};
+use hyper::{Request, StatusCode, body::Incoming};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    sync::Arc,
+};
+
+const PAGE: usize = 50;
+/// Los ataques que caben en una descarga.
+const EXPORT: usize = 10_000;
+/// Opciones de cada filtro, las más comunes.
+const CHOICES: usize = 100;
+/// Reglas propias por proyecto, y lo que puede medir cada una.
+const CUSTOM: usize = 50;
+/// Cuentas en la lista; las demás se buscan.
+const ACCOUNTS: usize = 200;
+const CODE: usize = 20_000;
+/// Peticiones con las que se prueba una regla.
+const TRIED: usize = 1000;
+const GROUPS: usize = 100;
+const MEMBERS: usize = 200;
+const LIMITS: std::ops::RangeInclusive<u32> = 30..=1_000_000;
+
+pub struct Admin {
+    engine: Arc<Engine>,
+    /// Probar una regla gasta CPU: de a una a la vez
+    checking: tokio::sync::Semaphore,
+}
+
+type Reply = Result<Value, (StatusCode, &'static str)>;
+
+const BAD: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Datos inválidos");
+
+#[derive(Deserialize)]
+struct Net {
+    app: String,
+    /// En todos los proyectos, no solo en `app`
+    #[serde(default)]
+    all: bool,
+    ip: String,
+    #[serde(default)]
+    note: String,
+    minutes: Option<u64>,
+}
+#[derive(Deserialize)]
+struct Period {
+    app: String,
+    hours: u64,
+}
+#[derive(Deserialize)]
+struct Search {
+    app: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    q: String,
+    action: Option<Action>,
+    /// País: `CO`
+    #[serde(default)]
+    cc: String,
+    #[serde(default)]
+    isp: String,
+    /// `tor` o `vpn`
+    #[serde(default)]
+    net: String,
+    /// Lo que encontró una sola regla: su id o, si es del panel, su nombre
+    #[serde(default)]
+    rule: String,
+    /// Solo las últimas horas
+    hours: Option<u64>,
+    before: Option<u64>,
+    /// Para descargar: hasta `EXPORT`, no una página
+    #[serde(default)]
+    all: bool,
+}
+
+/// Lo que se sabe de una IP sin preguntarle a nadie.
+struct Origin {
+    nets: Vec<&'static str>,
+    place: Option<Place>,
+    isp: Option<String>,
+    asn: Option<u32>,
+    vpn: Option<&'static str>,
+}
+/// Quién llega por proveedor, ASN o VPN; con `ip`, solo los de ella.
+#[derive(Deserialize)]
+struct Networks {
+    app: String,
+    ip: Option<String>,
+}
+#[derive(Deserialize)]
+struct SetNetwork {
+    app: String,
+    /// `isp:Comcast Cable`, `AS7922` o `vpn-nord`
+    id: String,
+    out: bool,
+}
+#[derive(Deserialize)]
+struct Country {
+    app: String,
+    /// `CO`
+    cc: String,
+}
+#[derive(Deserialize)]
+struct CountryIps {
+    app: String,
+    cc: String,
+    #[serde(default)]
+    q: String,
+    limit: usize,
+}
+#[derive(Deserialize)]
+struct SetCountry {
+    app: String,
+    cc: String,
+    out: bool,
+}
+#[derive(Default)]
+struct Coming {
+    name: String,
+    requests: u64,
+    ips: u64,
+}
+#[derive(Deserialize)]
+struct SetApp {
+    id: String,
+    /// Lo que no llega queda igual
+    mode: Option<Mode>,
+    body: Option<Mode>,
+    flood_per_minute: Option<u32>,
+    countries: Option<Vec<String>>,
+    countries_only: Option<bool>,
+}
+#[derive(Deserialize)]
+struct SetCustom {
+    app: String,
+    /// Sin él, es nueva
+    id: Option<String>,
+    name: String,
+    code: String,
+    #[serde(default)]
+    conditions: Value,
+    mode: Mode,
+}
+#[derive(Deserialize)]
+struct TryCustom {
+    app: String,
+    code: String,
+}
+#[derive(Deserialize)]
+struct One {
+    app: String,
+}
+#[derive(Deserialize)]
+struct ListAccounts {
+    app: String,
+    by: By,
+    #[serde(default)]
+    q: String,
+}
+#[derive(Deserialize)]
+struct OneAccount {
+    app: String,
+    by: By,
+    id: String,
+}
+#[derive(Deserialize)]
+struct SetAccount {
+    app: String,
+    by: By,
+    id: String,
+    name: Option<String>,
+    #[serde(default)]
+    note: String,
+    /// `None` = hasta que alguien lo quite
+    minutes: Option<u64>,
+    /// También cada IP desde donde aparezca
+    #[serde(default)]
+    ips: bool,
+}
+#[derive(Deserialize)]
+struct After {
+    app: String,
+    after: u64,
+    #[serde(default)]
+    find: Find,
+    /// Para descargar: hasta `EXPORT`
+    #[serde(default)]
+    all: bool,
+}
+#[derive(Deserialize)]
+struct Past {
+    app: String,
+    ip: String,
+    /// Cuándo fue el ataque o el bloqueo
+    at: u64,
+}
+#[derive(Deserialize)]
+struct SetRoute {
+    app: String,
+    route: String,
+    /// Sin él, vuelve a lo normal
+    settings: Option<RouteSettings>,
+}
+#[derive(Deserialize)]
+struct SetGroup {
+    app: String,
+    /// Sin él, es nuevo
+    id: Option<String>,
+    name: String,
+    full: bool,
+    /// En todos los proyectos, no solo en `app`
+    all: bool,
+    members: Vec<SetMember>,
+}
+#[derive(Deserialize)]
+struct SetMember {
+    ip: String,
+    #[serde(default)]
+    note: String,
+}
+#[derive(Deserialize)]
+struct Remove {
+    app: String,
+    id: String,
+}
+#[derive(Deserialize)]
+struct SetTraps {
+    app: String,
+    traps: Vec<String>,
+}
+#[derive(Deserialize)]
+struct SetAmount {
+    app: String,
+    id: String,
+    /// `null` = la normal
+    amount: Option<u32>,
+}
+#[derive(Deserialize)]
+struct SetRule {
+    app: String,
+    id: String,
+    mode: Mode,
+}
+
+fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, (StatusCode, &'static str)> {
+    serde_json::from_slice(body).map_err(|_| BAD)
+}
+
+impl Admin {
+    pub fn new(engine: Arc<Engine>) -> Self {
+        Self {
+            engine,
+            checking: tokio::sync::Semaphore::new(1),
+        }
+    }
+
+    /// `/<acción>`, con la IP de quien usa el panel en `x-client`.
+    pub async fn handle(&self, req: Request<Incoming>) -> Out {
+        let action = req.uri().path().trim_start_matches('/').to_string();
+        let client = req.headers().get("x-client");
+        let client = client.and_then(|v| v.to_str().ok()?.parse().ok());
+        let body = Limited::new(req.into_body(), 64 * 1024).collect().await;
+        let reply = match body {
+            Ok(body) => {
+                let client = client.unwrap_or(IpAddr::from([127, 0, 0, 1]));
+                self.api(&action, &body.to_bytes(), client).await
+            }
+            Err(_) => Err(BAD),
+        };
+        let (status, body) = match reply {
+            Ok(value) => (StatusCode::OK, value),
+            Err((status, message)) => (status, json!({ "error": message })),
+        };
+        full(status, "application/json; charset=utf-8", body.to_string())
+    }
+
+    async fn api(&self, action: &str, body: &[u8], client: IpAddr) -> Reply {
+        match action {
+            "apps" => Ok(self.apps()),
+            "overview" => Ok(self.overview(read(body)?)),
+            "traffic" => Ok(self.traffic(read(body)?)),
+            "stream" => {
+                let input: After = read(body)?;
+                let live = json!(self.engine.stats().live(
+                    &input.app,
+                    input.after,
+                    if input.all { EXPORT } else { 1000 },
+                    &input.find
+                ));
+                Ok(json!({ "requests": self.with_origin(live) }))
+            }
+            "map" => Ok(self.map(&read::<One>(body)?.app)),
+            "events" => {
+                let input = read(body)?;
+                // con muchas IP distintas, buscarlas todas toma su tiempo
+                Ok(tokio::task::block_in_place(|| self.events(input)))
+            }
+            "activity" => self.activity(read(body)?),
+            "blocks" => Ok(self.blocks(&read::<One>(body)?.app)),
+            "block" => self.block(read(body)?, client),
+            "accounts" => self.accounts(read(body)?),
+            "account" => {
+                let input = read(body)?;
+                tokio::task::block_in_place(|| self.account(input))
+            }
+            "block-account" => self.block_account(read(body)?),
+            "unblock-account" => {
+                let input: OneAccount = read(body)?;
+                let mut store = self.engine.store();
+                store.unblock_account(&input.app, input.by, &input.id);
+                Ok(json!({}))
+            }
+            "trust-account" => self.trust_account(read(body)?),
+            "distrust-account" => {
+                let input: OneAccount = read(body)?;
+                let mut store = self.engine.store();
+                store.distrust_account(&input.app, input.by, &input.id);
+                Ok(json!({}))
+            }
+            "alerts" => Ok(self.alerts()),
+            "set-alerts" => self.set_alerts(read(body)?),
+            "unblock" => {
+                let (input, net) = self.net(body)?;
+                self.engine.store().unblock(&net, &input.app);
+                Ok(json!({}))
+            }
+            "trusted" => Ok(self.trusted(&read::<One>(body)?.app, client)),
+            "trust" => {
+                let (input, net) = self.net(body)?;
+                let scope = (!input.all).then_some(input.app);
+                self.engine.store().trust(net, scope, note(&input.note));
+                Ok(json!({}))
+            }
+            "distrust" => {
+                let (input, net) = self.net(body)?;
+                self.engine.store().distrust(&net, &input.app);
+                Ok(json!({}))
+            }
+            "set-group" => self.set_group(read(body)?),
+            "remove-group" => {
+                let input: Remove = read(body)?;
+                let mut store = self.engine.store();
+                let mut groups = store.state.groups.iter();
+                if !groups.any(|g| g.id == input.id && g.serves(&input.app)) {
+                    return Err(BAD);
+                }
+                store.remove_group(&input.id);
+                Ok(json!({}))
+            }
+            "set-app" => {
+                let input: SetApp = read(body)?;
+                self.known(&input.id)?;
+                if input.flood_per_minute.is_some_and(|n| !LIMITS.contains(&n)) {
+                    return Err(BAD);
+                }
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.id).or_default();
+                own.mode = input.mode.or(own.mode);
+                own.body = input.body.or(own.body);
+                own.flood_per_minute = input.flood_per_minute.or(own.flood_per_minute);
+                if let Some(only) = input.countries_only {
+                    own.countries_only = only;
+                }
+                if let Some(mut list) = input.countries {
+                    list.retain(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()));
+                    list.sort();
+                    list.dedup();
+                    own.countries = list;
+                }
+                store.touch();
+                Ok(json!({}))
+            }
+            "country" => {
+                let input = read(body)?;
+                tokio::task::block_in_place(|| self.country(input))
+            }
+            "country-ips" => {
+                let input = read(body)?;
+                tokio::task::block_in_place(|| self.country_ips(input))
+            }
+            "set-country" => self.set_country(read(body)?),
+            "networks" => self.networks(read(body)?),
+            "set-network" => {
+                let input: SetNetwork = read(body)?;
+                self.known(&input.app)?;
+                let asn = input.id.strip_prefix("AS").map(str::parse::<u32>);
+                let isp = input.id.strip_prefix("isp:").map(str::len);
+                let fits = matches!(asn, Some(Ok(1..)))
+                    || isp.is_some_and(|n| (1..=200).contains(&n))
+                    || VPNS.iter().any(|v| v.0 == input.id);
+                if !fits {
+                    return Err(BAD);
+                }
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.app).or_default();
+                own.networks.retain(|n| *n != input.id);
+                if input.out {
+                    own.networks.push(input.id);
+                }
+                store.touch();
+                Ok(json!({}))
+            }
+            "set-custom" => self.set_custom(read(body)?),
+            "remove-custom" => {
+                let input: Remove = read(body)?;
+                self.known(&input.app)?;
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.app.clone()).or_default();
+                own.custom.retain(|c| c.id != input.id);
+                self.engine.scripts.set(&input.app, &own.custom);
+                self.engine.scripts.forgive(&input.id);
+                store.touch();
+                Ok(json!({}))
+            }
+            "try-custom" => self.try_custom(read(body)?).await,
+            "rules" => Ok(self.rules(&read::<One>(body)?.app)),
+            "set-rule" => {
+                let input: SetRule = read(body)?;
+                self.known(&input.app)?;
+                let normal = rules::default_mode(&input.id).ok_or(BAD)?;
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.app).or_default();
+                if input.mode == normal {
+                    own.rules.remove(&input.id);
+                } else {
+                    own.rules.insert(input.id, input.mode);
+                }
+                store.touch();
+                Ok(json!({}))
+            }
+            "set-amount" => {
+                let input: SetAmount = read(body)?;
+                self.known(&input.app)?;
+                let amount = rules::amount_of(&input.id).ok_or(BAD)?;
+                let n = input.amount.unwrap_or(amount.normal);
+                if !(amount.min..=amount.max).contains(&n) {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "Ese número no se puede en esta regla",
+                    ));
+                }
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.app).or_default();
+                if n == amount.normal {
+                    own.amounts.remove(&input.id);
+                } else {
+                    own.amounts.insert(input.id, n);
+                }
+                store.touch();
+                Ok(json!({}))
+            }
+            "set-traps" => self.set_traps(read(body)?),
+            "routes" => Ok(self.routes(&read::<One>(body)?.app)),
+            "set-route" => self.set_route(read(body)?),
+            _ => Err((StatusCode::NOT_FOUND, "No existe")),
+        }
+    }
+
+    fn known(&self, app: &str) -> Result<&crate::config::App, (StatusCode, &'static str)> {
+        let mut apps = self.engine.config.apps.iter();
+        apps.find(|a| a.id == app).ok_or(BAD)
+    }
+
+    fn net(&self, body: &[u8]) -> Result<(Net, ipnet::IpNet), (StatusCode, &'static str)> {
+        let input: Net = read(body)?;
+        self.known(&input.app)?;
+        let net = ip::parse_net(&input.ip)
+            .ok_or((StatusCode::BAD_REQUEST, "Escribe una IP o un rango"))?;
+        if !wide_enough(&net) {
+            return Err((StatusCode::BAD_REQUEST, "Ese rango es demasiado grande"));
+        }
+        Ok((input, net))
+    }
+
+    fn overview(&self, p: Period) -> Value {
+        let hours = p.hours.clamp(1, 30 * 24);
+        // barras: por hora hasta 2 días, luego cada 6 horas o por día
+        let step = if hours <= 48 {
+            1
+        } else if hours <= 24 * 7 {
+            6
+        } else {
+            24
+        };
+        let count = hours / step;
+        let end = now() / HOUR + 1;
+        let from = end - count * step;
+        let mut attackers = HashMap::<String, u64>::new();
+        for s in self
+            .engine
+            .stats()
+            .detail(&p.app, from * HOUR)
+            .spots
+            .into_values()
+        {
+            if s.bad > 0 {
+                *attackers.entry(s.cc).or_default() += s.bad;
+            }
+        }
+        let store = self.engine.store();
+        let mine = |app: &str| p.app == app;
+        let mut series = vec![Traffic::default(); count as usize];
+        let mut total = Traffic::default();
+        let mut before = Traffic::default();
+        for apps in store
+            .state
+            .traffic
+            .range(from - (end - from)..from)
+            .map(|(_, a)| a)
+        {
+            for t in apps.iter().filter(|(a, _)| mine(a)).map(|(_, t)| t) {
+                before.requests += t.requests;
+                before.stopped += t.stopped;
+                before.attacks += t.attacks;
+            }
+        }
+        for (hour, apps) in store.state.traffic.range(from..end) {
+            for t in apps.iter().filter(|(a, _)| mine(a)).map(|(_, t)| t) {
+                for sum in [&mut series[((hour - from) / step) as usize], &mut total] {
+                    sum.requests += t.requests;
+                    sum.stopped += t.stopped;
+                    sum.attacks += t.attacks;
+                }
+            }
+        }
+        let mut kinds = HashMap::<&str, u64>::new();
+        let mut ips = HashMap::<&str, (u64, u64)>::new();
+        let mut paths = HashMap::<&str, u64>::new();
+        for e in store
+            .events
+            .iter()
+            .rev()
+            .take_while(|e| e.at >= from * HOUR)
+            .filter(|e| mine(&e.app))
+        {
+            *kinds.entry(&e.kind).or_default() += 1;
+            if !e.ip.is_empty() {
+                ips.entry(&e.ip).or_insert((0, e.at)).0 += 1;
+            }
+            *paths.entry(&e.path).or_default() += 1;
+        }
+        let mut ips: Vec<_> = ips
+            .into_iter()
+            .map(|(ip, (n, last))| json!({ "ip": ip, "count": n, "last": last }))
+            .collect();
+        ips.sort_by_key(|v| std::cmp::Reverse(v["count"].as_u64()));
+        ips.truncate(8);
+        let recent: Vec<_> = store
+            .events
+            .iter()
+            .rev()
+            .filter(|e| mine(&e.app))
+            .take(6)
+            .collect();
+        let top = |map: HashMap<&str, u64>, max| {
+            let mut list: Vec<_> = map.into_iter().collect();
+            list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            list.into_iter()
+                .take(max)
+                .map(|(k, n)| json!({ "name": k, "count": n }))
+                .collect::<Vec<_>>()
+        };
+        json!({
+            "from": from * HOUR,
+            "step": step * HOUR,
+            "series": series,
+            "total": total,
+            "before": before,
+            "countries": top(attackers.iter().map(|(k, n)| (k.as_str(), *n)).collect(), 8),
+            "recent": self.with_origin(json!(recent)),
+            "blocks": store.state.blocks.iter().filter(|b| mine(&b.app)).count(),
+            "kinds": top(kinds, 10),
+            "ips": ips,
+            "paths": top(paths, 8),
+        })
+    }
+
+    /// De un rango solo se sabe si está en las listas: su gente puede estar en cualquier parte.
+    fn origin(&self, ip: &str) -> Origin {
+        let net = ip::parse_net(ip);
+        let one = net.filter(ip::is_single).map(|n| n.addr());
+        let isp = one.and_then(|ip| self.engine.geo.network(ip));
+        Origin {
+            nets: net.map_or(vec![], |n| self.engine.lists.find(n.addr())),
+            place: one.and_then(|ip| self.engine.geo.find(ip)),
+            asn: isp.as_ref().map(|i| i.0),
+            isp: isp.map(|i| i.1),
+            vpn: net
+                .and_then(|n| self.engine.lists.vpn(n.addr()))
+                .map(|v| v.1),
+        }
+    }
+
+    /// A cada uno, de dónde es su IP: listas (Tor o VPN), lugar y proveedor de internet.
+    fn with_origin(&self, mut list: Value) -> Value {
+        for item in list.as_array_mut().into_iter().flatten() {
+            let origin = self.origin(item["ip"].as_str().unwrap_or(""));
+            item["nets"] = json!(origin.nets);
+            item["place"] = json!(origin.place);
+            item["isp"] = json!(origin.isp);
+            item["asn"] = json!(origin.asn);
+            item["vpn"] = json!(origin.vpn);
+        }
+        list
+    }
+
+    /// Quién llega de un país, y si puede entrar.
+    fn country(&self, input: Country) -> Reply {
+        self.known(&input.app)?;
+        let own = self.engine.store().state.apps.get(&input.app).cloned();
+        let own = own.unwrap_or_default();
+        let mode = own.rules.get(rules::COUNTRY).copied();
+        let mode = mode.or(rules::default_mode(rules::COUNTRY));
+        let out = mode == Some(Mode::Block)
+            && !own.countries.is_empty()
+            && own.countries.contains(&input.cc) != own.countries_only;
+        let here = |ip: &str| {
+            let ip = ip::parse_net(ip)?.addr();
+            let place = self.engine.geo.find(ip)?;
+            (place.cc == input.cc).then_some(ip)
+        };
+        let detail = self.engine.stats().detail(&input.app, now() - DAY);
+        let total: u64 = detail.spots.values().map(|s| s.n).sum();
+        let (mut requests, mut stopped) = (0, 0);
+        let mut cities = HashMap::<String, u64>::new();
+        for s in detail.spots.into_values().filter(|s| s.cc == input.cc) {
+            requests += s.n;
+            stopped += s.bad;
+            *cities.entry(s.city).or_default() += s.n;
+        }
+        let mut ips = 0;
+        let mut isps = HashMap::<String, u64>::new();
+        for (ip, n) in &detail.ips {
+            let Some(ip) = here(ip) else { continue };
+            ips += 1;
+            if let Some((_, name)) = self.engine.geo.network(ip) {
+                *isps.entry(name).or_default() += n;
+            }
+        }
+        // las IP se buscan sin el candado: el tráfico no espera por el panel
+        let events: Vec<_> = {
+            let store = self.engine.store();
+            let mine = store.events.iter().filter(|e| e.app == input.app);
+            mine.map(|e| (e.ip.clone(), e.kind.clone(), e.at)).collect()
+        };
+        let mut known = HashMap::<String, bool>::new();
+        let mut attacks = HashMap::<String, u64>::new();
+        let mut last = None;
+        for (ip, kind, at) in events {
+            if *known.entry(ip).or_insert_with_key(|ip| here(ip).is_some()) {
+                *attacks.entry(kind).or_default() += 1;
+                last = last.max(Some(at));
+            }
+        }
+        Ok(json!({
+            "requests": requests, "total": total, "stopped": stopped, "ips": ips, "last": last,
+            "cities": top(cities, 5), "isps": top(isps, 8), "networks": own.networks, "network_mode": own.rules.get(rules::NETWORK).copied().or(rules::default_mode(rules::NETWORK)), "attacks": top(attacks, 6),
+            "out": out, "mode": mode, "chosen": own.countries.len(),
+        }))
+    }
+
+    /// Las IP de un país en 24 h, de la que más pide a la que menos.
+    fn country_ips(&self, input: CountryIps) -> Reply {
+        self.known(&input.app)?;
+        let q = input.q.trim().to_lowercase();
+        let detail = self.engine.stats().detail(&input.app, now() - DAY);
+        let mut found: Vec<_> = detail
+            .ips
+            .into_iter()
+            .map(|(ip, n)| (self.origin(&ip), ip, n))
+            .filter(|(o, ip, _)| {
+                let Some(place) = o.place.as_ref().filter(|p| p.cc == input.cc) else {
+                    return false;
+                };
+                let has = |text: &str| text.to_lowercase().contains(&q);
+                q.is_empty()
+                    || has(ip)
+                    || has(&place.city)
+                    || o.isp.as_deref().is_some_and(has)
+                    || o.vpn.is_some_and(has)
+                    || o.nets.iter().any(|n| has(n))
+            })
+            .collect();
+        found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        let total = found.len();
+        found.truncate(input.limit.min(1000));
+        let at = now();
+        let nets: Vec<_> = {
+            let store = self.engine.store();
+            let mine = store.state.blocks.iter().filter(|b| {
+                b.until.is_none_or(|u| u > at) && b.scope.as_deref().is_none_or(|s| s == input.app)
+            });
+            mine.map(|b| b.net).collect()
+        };
+        let list: Vec<_> = found
+            .into_iter()
+            .map(|(o, ip, n)| {
+                let net = ip::parse_net(&ip);
+                let blocked = net.is_some_and(|n| nets.iter().any(|b| b.contains(&n)));
+                let trusted = net.is_some_and(|n| self.engine.is_trusted(&n, &input.app));
+                json!({ "ip": ip, "count": n, "nets": o.nets, "place": o.place, "isp": o.isp, "asn": o.asn, "vpn": o.vpn, "blocked": blocked, "trusted": trusted })
+            })
+            .collect();
+        Ok(json!({ "total": total, "ips": list }))
+    }
+
+    /// Deja un país por fuera o adentro, sin cambiar cómo quedan los demás.
+    fn set_country(&self, input: SetCountry) -> Reply {
+        self.known(&input.app)?;
+        let SetCountry { app, cc, out } = input;
+        if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(BAD);
+        }
+        let mut store = self.engine.store();
+        let own = store.state.apps.entry(app).or_default();
+        if own.rules.get(rules::COUNTRY) != Some(&Mode::Block) && !own.countries.is_empty() {
+            return Err((
+                StatusCode::CONFLICT,
+                "Pon la regla Países en Bloquear: tiene una lista guardada",
+            ));
+        }
+        if own.countries.is_empty() {
+            own.countries_only = false;
+        }
+        let listed = out != own.countries_only;
+        if own.countries_only && own.countries == [cc.as_str()] && !listed {
+            // la lista vacía no deja por fuera a nadie: haría lo contrario
+            return Err((StatusCode::CONFLICT, "Es el único país que entra"));
+        }
+        own.countries.retain(|c| *c != cc);
+        if listed {
+            own.countries.push(cc);
+            own.countries.sort();
+            own.rules.insert(rules::COUNTRY.into(), Mode::Block);
+        }
+        store.touch();
+        Ok(json!({}))
+    }
+
+    /// Los elegidos y los que más llegaron en 24 h, con cuánto: para saber a quién se dejaría por fuera.
+    fn networks(&self, input: Networks) -> Reply {
+        self.known(&input.app)?;
+        let only = match &input.ip {
+            Some(ip) => {
+                let net = ip::parse_net(ip).ok_or(BAD)?;
+                Some(self.engine.networks_of(net.addr()))
+            }
+            None => None,
+        };
+        let (out, mode) = {
+            let store = self.engine.store();
+            let own = store.state.apps.get(&input.app);
+            let mode = own.and_then(|o| o.rules.get(rules::NETWORK).copied());
+            let out = own.map(|o| o.networks.clone()).unwrap_or_default();
+            (out, mode.or(rules::default_mode(rules::NETWORK)))
+        };
+        let since = now().saturating_sub(24 * HOUR);
+        let ips = self.engine.stats().detail(&input.app, since).ips;
+        let mut all = HashMap::<String, Coming>::new();
+        for (ip, requests) in ips {
+            let Some(net) = ip::parse_net(&ip) else {
+                continue;
+            };
+            for (id, name) in self.engine.networks_of(net.addr()) {
+                let coming = all.entry(id).or_default();
+                coming.name = name;
+                coming.requests += requests;
+                coming.ips += 1;
+            }
+        }
+        for (id, name) in VPNS {
+            all.entry(id.into()).or_default().name = name.into();
+        }
+        for id in &out {
+            let coming = all.entry(id.clone()).or_default();
+            if coming.name.is_empty() {
+                coming.name = id.strip_prefix("isp:").unwrap_or(id).into();
+            }
+        }
+        for (id, name) in only.iter().flatten() {
+            all.entry(id.clone()).or_default().name = name.clone();
+        }
+        let mut list: Vec<_> = all
+            .into_iter()
+            .filter(|(id, _)| match &only {
+                Some(own) => own.iter().any(|(o, _)| o == id),
+                // un ASN suelto solo si lo eligieron: en la lista ya está su proveedor
+                None => !id.starts_with("AS") || out.contains(id),
+            })
+            .map(|(id, c)| (out.contains(&id), id, c))
+            .collect();
+        list.sort_by(|a, b| {
+            (b.0, b.2.requests)
+                .cmp(&(a.0, a.2.requests))
+                .then_with(|| a.2.name.cmp(&b.2.name))
+        });
+        let (mut kept, mut isps) = (vec![], 0);
+        for (out, id, c) in list {
+            isps += usize::from(!out && id.starts_with("isp:"));
+            if out || isps <= CHOICES || !id.starts_with("isp:") {
+                kept.push(json!({ "id": id, "name": c.name, "requests": c.requests, "ips": c.ips, "out": out }));
+            }
+        }
+        Ok(json!({ "networks": kept, "mode": mode }))
+    }
+
+    fn events(&self, s: Search) -> Value {
+        let q = s.q.trim().to_lowercase();
+        let since = s.hours.map_or(0, |h| now().saturating_sub(h * HOUR));
+        // las IP se buscan sin el candado: el tráfico no espera por el panel
+        let seen: HashSet<String> = {
+            let store = self.engine.store();
+            let mine = store.events.iter().filter(|e| e.app == s.app);
+            let ips: HashSet<&String> = mine.map(|e| &e.ip).filter(|ip| !ip.is_empty()).collect();
+            ips.into_iter().cloned().collect()
+        };
+        let mut origins = HashMap::new();
+        for ip in seen {
+            let origin = self.origin(&ip);
+            origins.insert(ip, origin);
+        }
+        // de cada opción de un filtro, cuántos quedarían con los demás filtros puestos
+        let mut counts: [HashMap<String, u64>; 5] = Default::default();
+        let mut more = false;
+        let max = if s.all { EXPORT } else { PAGE };
+        let mut found: Vec<Event> = vec![];
+        {
+            let store = self.engine.store();
+            for e in store.events.iter().rev().filter(|e| e.app == s.app) {
+                if e.at < since {
+                    break;
+                }
+                let text = q.is_empty()
+                    || e.ip.contains(&q)
+                    || [&e.path, &e.rule, &e.sample, &e.agent]
+                        .iter()
+                        .any(|t| t.to_lowercase().contains(&q))
+                    || e.who.as_ref().is_some_and(|w| w.has(&q));
+                if !text || (!s.rule.is_empty() && e.rule != s.rule) {
+                    continue;
+                }
+                let origin = origins.get(&e.ip);
+                let cc = origin.and_then(|o| o.place.as_ref()).map(|p| p.cc.as_str());
+                let isp = origin.and_then(|o| o.isp.as_deref());
+                let nets = origin.map_or(&[][..], |o| &o.nets);
+                let action = match e.action {
+                    Action::Blocked => "blocked",
+                    Action::Denied => "denied",
+                    Action::Monitored => "monitored",
+                };
+                let fits = [
+                    s.kind.is_empty() || e.kind == s.kind,
+                    s.action.is_none_or(|a| e.action == a),
+                    s.cc.is_empty() || cc == Some(&s.cc),
+                    s.isp.is_empty() || isp == Some(&s.isp),
+                    s.net.is_empty() || nets.contains(&s.net.as_str()),
+                ];
+                let missing = fits.iter().filter(|f| !**f).count();
+                let values = [Some(e.kind.as_str()), Some(action), cc, isp];
+                for (i, map) in counts.iter_mut().enumerate() {
+                    if missing > usize::from(!fits[i]) {
+                        continue;
+                    }
+                    let own = values.get(i).copied().flatten();
+                    for value in own
+                        .into_iter()
+                        .chain(if i == 4 { nets } else { &[] }.iter().copied())
+                    {
+                        match map.get_mut(value) {
+                            Some(n) => *n += 1,
+                            None => {
+                                map.insert(value.into(), 1);
+                            }
+                        }
+                    }
+                }
+                if missing > 0 || s.before.is_some_and(|b| e.id >= b) {
+                    continue;
+                }
+                if found.len() < max {
+                    found.push(e.clone());
+                } else {
+                    more = true;
+                }
+            }
+        }
+        let [kind, action, cc, isp, net] = counts.map(|m| top(m, CHOICES));
+        json!({
+            "events": self.with_origin(json!(found)),
+            "more": more,
+            "counts": { "kind": kind, "action": action, "cc": cc, "isp": isp, "net": net },
+        })
+    }
+
+    /// Qué venía haciendo una IP cuando atacó o quedó bloqueada: lo que se guardó o, si no, lo que aún está en memoria.
+    fn activity(&self, input: Past) -> Reply {
+        self.known(&input.app)?;
+        let net = ip::parse_net(&input.ip).ok_or(BAD)?;
+        let of = Audit {
+            net,
+            at: input.at,
+            block: true,
+        };
+        let kept = |found: Value, kept: bool| {
+            let mut found = found;
+            found["kept"] = json!(kept);
+            Ok(json!({ "activity": found }))
+        };
+        tokio::task::block_in_place(|| {
+            if let Some(found) = self.engine.activity.find(&net, input.at) {
+                return kept(found, true);
+            }
+            let live = self.engine.stats().activity(&[of]).pop();
+            // lo que hizo mucho después no dice nada de ese momento
+            if let Some(live) = live.filter(|c| c.requests[0].live.at <= input.at + 1000) {
+                return kept(json!(live), false);
+            }
+            match self.engine.activity.before(&net, input.at) {
+                Some(found) => kept(found, true),
+                None => Ok(json!({ "activity": null })),
+            }
+        })
+    }
+
+    fn traffic(&self, p: Period) -> Value {
+        let (minutes, step, count) = match p.hours {
+            0..=1 => (true, 1, 60),
+            2..=24 => (false, 1, 24),
+            25..=168 => (false, 6, 28),
+            _ => (false, 24, 30),
+        };
+        let stats = self.engine.stats();
+        let (from, series) = stats.series(&p.app, minutes, step, count);
+        let mut total = Perf::default();
+        series.iter().for_each(|s| total.add(s));
+        let detail = stats.detail(&p.app, from);
+        let timed: u64 = total.times.iter().sum();
+        let mut routes: Vec<_> = detail.routes.into_iter().collect();
+        routes.sort_by(|a, b| b.1.n.cmp(&a.1.n).then(a.0.cmp(&b.0)));
+        let routes: Vec<_> = routes
+            .into_iter()
+            .take(300)
+            .map(|(route, r)| json!({ "route": route, "count": r.n, "bad": r.bad, "errors": r.errors, "ms": average(r.ms, r.timed), "max": r.max }))
+            .collect();
+        let unique = detail.ips.len();
+        let mut countries = HashMap::<String, u64>::new();
+        for s in detail.spots.into_values() {
+            *countries.entry(s.cc).or_default() += s.n;
+        }
+        json!({
+            "from": from,
+            "step": step * if minutes { MINUTE } else { HOUR },
+            "series": series.iter().map(|s| json!({ "requests": s.requests, "errors": s.status[3], "ms": average(s.ms, s.times.iter().sum()) })).collect::<Vec<_>>(),
+            "requests": total.requests,
+            "stopped": total.stopped,
+            "status": total.status,
+            "ms": average(total.ms, timed),
+            "p50": total.quantile(0.5),
+            "p95": total.quantile(0.95),
+            "unique": unique,
+            "ips": top(detail.ips, 10),
+            "countries": top(countries, 10),
+            "clients": top(detail.clients, 10),
+            "routes": routes,
+            "failures": stats.failures(&p.app, from).into_iter().take(50).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Desde dónde llega el tráfico de las últimas 24 h.
+    fn map(&self, app: &str) -> Value {
+        let detail = self.engine.stats().detail(app, now() - DAY);
+        let mut spots: Vec<_> = detail.spots.into_values().collect();
+        spots.sort_by_key(|s| std::cmp::Reverse(s.n));
+        json!({ "server": self.engine.config.location, "spots": spots })
+    }
+
+    /// Las rutas que el proyecto ha contestado en 30 días, y las que tienen algo especial aunque nadie las pida.
+    fn routes(&self, app: &str) -> Value {
+        let detail = self.engine.stats().detail(app, now() - 30 * DAY);
+        let own = self.engine.store().state.apps.get(app).cloned();
+        let mut special = own.unwrap_or_default().routes;
+        let mut list: Vec<_> = detail
+            .routes
+            .into_iter()
+            .map(|(route, r)| {
+                let settings = special.remove(&route);
+                (r.n, json!({ "route": route, "count": r.n, "errors": r.errors, "ms": average(r.ms, r.timed), "last": r.last, "settings": settings }))
+            })
+            .collect();
+        list.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        let never = special.into_iter().map(|(route, settings)| json!({ "route": route, "count": 0, "errors": 0, "ms": null, "last": null, "settings": settings }));
+        json!({ "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
+    }
+
+    /// Las rutas que la app sí respondió bien en 30 días. De un sitio estático no se sabe: el WAF no ve la respuesta.
+    fn used(&self, app: &str) -> Vec<String> {
+        if self.known(app).is_ok_and(|a| a.upstream.is_none()) {
+            return vec![];
+        }
+        let detail = self.engine.stats().detail(app, now() - 30 * DAY);
+        let routes = detail.routes.into_iter();
+        let good = routes.filter(|(_, r)| r.n > r.bad + r.errors);
+        good.map(|(route, _)| route).collect()
+    }
+
+    /// Las rutas trampa. Bloquean a la primera y en todos los proyectos: una que la app use no se puede poner.
+    fn set_traps(&self, input: SetTraps) -> Reply {
+        self.known(&input.app)?;
+        let mut traps = vec![];
+        for path in input
+            .traps
+            .iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+        {
+            let trap = rules::trap_path(path);
+            let folder = trap.strip_suffix("/*").unwrap_or(&trap);
+            if !folder.starts_with('/')
+                || folder.len() < 3
+                || folder.len() > 200
+                || folder.contains(['?', '#', '*', '%', '\\'])
+                || folder.contains(char::is_whitespace)
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "Escribe cada ruta así: /api/v1/admin/export, o /viejo/* para una carpeta",
+                ));
+            }
+            if !traps.contains(&trap) {
+                traps.push(trap);
+            }
+        }
+        if traps.len() > 100 {
+            return Err((StatusCode::BAD_REQUEST, "Son máximo 100 rutas trampa"));
+        }
+        let used = self.used(&input.app);
+        let paths = used.iter().filter_map(|r| r.split_once(' '));
+        let mut paths = paths.map(|(_, path)| rules::trap_path(path));
+        if paths.any(|p| traps.iter().any(|t| rules::covers(t, &p))) {
+            return Err((
+                StatusCode::CONFLICT,
+                "Una de esas rutas la usa tu app: bloquearía a tu gente",
+            ));
+        }
+        let mut store = self.engine.store();
+        store.state.apps.entry(input.app).or_default().traps = traps;
+        store.touch();
+        Ok(json!({}))
+    }
+
+    fn set_route(&self, input: SetRoute) -> Reply {
+        self.known(&input.app)?;
+        let bad = (
+            StatusCode::BAD_REQUEST,
+            "Escríbela así: POST /v1/auth/login, o /v1/auth/* para todo lo que cuelga",
+        );
+        let text = input.route.trim();
+        let (method, path) = text.split_once(' ').unwrap_or(("*", text));
+        let (method, path) = (method.to_ascii_uppercase(), path.trim());
+        let known =
+            ["*", "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(&method.as_str());
+        if !known || !path.starts_with('/') || path.len() > 300 || path.contains(['?', '#', ' ']) {
+            return Err(bad);
+        }
+        // como se cuentan: `/users/12` es `/users/:id`
+        let route = route_of(&method, path);
+        let mut store = self.engine.store();
+        let mine = store.state.groups.iter().filter(|g| g.serves(&input.app));
+        let groups: Vec<String> = mine.map(|g| g.id.clone()).collect();
+        let own = store.state.apps.entry(input.app).or_default();
+        match input.settings.filter(|s| *s != RouteSettings::default()) {
+            Some(s) => {
+                if s.limit.is_some_and(|n| !(1..=1_000_000).contains(&n))
+                    || !s.groups.iter().all(|id| groups.contains(id))
+                    || !s.skip.iter().all(|k| rules::skippable(k))
+                {
+                    return Err(BAD);
+                }
+                if own.routes.len() >= 500 && !own.routes.contains_key(&route) {
+                    return Err((StatusCode::BAD_REQUEST, "Ya hay 500 rutas con ajustes"));
+                }
+                own.routes.insert(route.clone(), s);
+            }
+            None => {
+                own.routes.remove(&route);
+            }
+        }
+        store.touch();
+        Ok(json!({ "route": route }))
+    }
+
+    fn set_group(&self, input: SetGroup) -> Reply {
+        self.known(&input.app)?;
+        let name = note(&input.name);
+        if name.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "Ponle un nombre"));
+        }
+        if input.members.len() > MEMBERS {
+            return Err((StatusCode::BAD_REQUEST, "Son demasiadas: usa rangos"));
+        }
+        let mut members = Vec::with_capacity(input.members.len());
+        for m in &input.members {
+            let net = ip::parse_net(&m.ip)
+                .ok_or((StatusCode::BAD_REQUEST, "Hay una IP o un rango mal escrito"))?;
+            if !wide_enough(&net) {
+                return Err((StatusCode::BAD_REQUEST, "Hay un rango demasiado grande"));
+            }
+            members.push(Member {
+                net,
+                note: note(&m.note),
+            });
+        }
+        let mut store = self.engine.store();
+        let id = match input.id {
+            Some(id) => {
+                let mut groups = store.state.groups.iter();
+                if !groups.any(|g| g.id == id && g.serves(&input.app)) {
+                    return Err(BAD);
+                }
+                id
+            }
+            None => {
+                if store.state.groups.len() >= GROUPS {
+                    return Err((StatusCode::BAD_REQUEST, "Ya hay demasiados grupos"));
+                }
+                crate::random::<4>()
+            }
+        };
+        let group = Group {
+            id: id.clone(),
+            name,
+            scope: (!input.all).then_some(input.app),
+            full: input.full,
+            members,
+        };
+        match store.state.groups.iter_mut().find(|g| g.id == id) {
+            Some(old) => *old = group,
+            None => store.state.groups.push(group),
+        }
+        store.touch();
+        Ok(json!({ "id": id }))
+    }
+
+    fn set_custom(&self, input: SetCustom) -> Reply {
+        self.known(&input.app)?;
+        let name = note(&input.name);
+        if name.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "Ponle un nombre"));
+        }
+        if input.code.len() > CODE || input.conditions.to_string().len() > CODE {
+            return Err((StatusCode::BAD_REQUEST, "La regla es demasiado larga"));
+        }
+        if let Err(fault) = scripts::check(&input.code) {
+            return Ok(json!({ "fault": fault }));
+        }
+        let mut store = self.engine.store();
+        let own = store.state.apps.entry(input.app.clone()).or_default();
+        // su nombre la identifica en Ataques
+        if own
+            .custom
+            .iter()
+            .any(|c| c.name == name && Some(&c.id) != input.id.as_ref())
+        {
+            return Err((StatusCode::BAD_REQUEST, "Ya hay una con ese nombre"));
+        }
+        if input.id.is_none() && own.custom.len() >= CUSTOM {
+            return Err((StatusCode::BAD_REQUEST, "Ya hay demasiadas reglas"));
+        }
+        let id = input.id.unwrap_or_else(crate::random::<4>);
+        let rule = Custom {
+            id: id.clone(),
+            name,
+            code: input.code,
+            conditions: input.conditions,
+            mode: input.mode,
+            at: now(),
+        };
+        match own.custom.iter_mut().find(|c| c.id == id) {
+            Some(old) => *old = rule,
+            None => own.custom.push(rule),
+        }
+        self.engine.scripts.set(&input.app, &own.custom);
+        self.engine.scripts.forgive(&id);
+        store.touch();
+        Ok(json!({ "id": id }))
+    }
+
+    /// Qué habría hecho una regla con las últimas peticiones. De ellas no se guardó ni el cuerpo ni los encabezados.
+    async fn try_custom(&self, input: TryCustom) -> Reply {
+        self.known(&input.app)?;
+        if input.code.len() > CODE {
+            return Err((StatusCode::BAD_REQUEST, "La regla es demasiado larga"));
+        }
+        let live: Vec<_> = {
+            let stats = self.engine.stats();
+            let found = stats.live(&input.app, 0, TRIED, &Find::default());
+            found.into_iter().rev().cloned().collect()
+        };
+        let requests: Vec<_> = live
+            .iter()
+            .map(|l| {
+                let ip = ip::parse_net(&l.ip).map_or(IpAddr::from([0, 0, 0, 0]), |n| n.addr());
+                let user = l.who.as_ref().map(|w| {
+                    let mut user = json!(w);
+                    user["extra"] = json!({});
+                    user
+                });
+                let request = json!({ "method": l.method, "url": l.url, "headers": { "user-agent": l.agent }, "body": null, "requests": 1, "user": user, "session": l.who.as_ref().map(|_| "valid") });
+                self.engine.described(request, ip, &l.agent)
+            })
+            .collect();
+        let _one = self.checking.acquire().await.map_err(|_| BAD)?;
+        let said = tokio::task::spawn_blocking(move || {
+            scripts::rehearse(&input.code, &requests, std::time::Duration::from_secs(1))
+        })
+        .await
+        .map_err(|_| BAD)?;
+        let said = match said {
+            Ok(said) => said,
+            Err(fault) => return Ok(json!({ "fault": fault })),
+        };
+        let total = said.len();
+        let (mut hits, mut count, mut faults, mut last) = (vec![], 0, 0, None);
+        for (l, said) in live.iter().zip(said) {
+            match said {
+                Ok(Some((act, reason))) => {
+                    count += 1;
+                    if hits.len() < 20 {
+                        hits.push(json!({ "at": l.at, "ip": l.ip, "method": l.method, "url": l.url, "act": act, "reason": reason }));
+                    }
+                }
+                Ok(None) => {}
+                Err(fault) => {
+                    faults += 1;
+                    last = Some(fault);
+                }
+            }
+        }
+        Ok(json!({ "total": total, "count": count, "hits": hits, "faults": faults, "last": last }))
+    }
+
+    fn blocks(&self, app: &str) -> Value {
+        let list: Vec<_> = self
+            .engine
+            .store()
+            .state
+            .blocks
+            .iter()
+            .rev()
+            .filter(|b| b.until.is_none_or(|u| u > now()) && b.scope.as_deref().is_none_or(|s| s == app))
+            .map(|b| json!({ "ip": ip::show(&b.net), "rule": b.rule, "kind": b.kind, "app": b.app, "all": b.scope.is_none(), "detail": b.detail, "at": b.at, "until": b.until, "hits": b.hits }))
+            .collect();
+        json!({ "blocks": self.with_origin(json!(list)) })
+    }
+
+    fn block(&self, input: Net, client: IpAddr) -> Reply {
+        self.known(&input.app)?;
+        let net = ip::parse_net(&input.ip)
+            .ok_or((StatusCode::BAD_REQUEST, "Escribe una IP o un rango"))?;
+        if !wide_enough(&net) {
+            return Err((StatusCode::BAD_REQUEST, "Ese rango es demasiado grande"));
+        }
+        if net.contains(&ip::client_net(client)) {
+            return Err((StatusCode::CONFLICT, "Esa es tu propia IP"));
+        }
+        if self.engine.is_trusted(&net, &input.app) {
+            return Err((
+                StatusCode::CONFLICT,
+                "Es de confianza: quítala de esa lista primero",
+            ));
+        }
+        let at = now();
+        self.engine.store().block(Block {
+            net,
+            rule: rules::MANUAL.into(),
+            kind: rules::MANUAL.into(),
+            app: input.app.clone(),
+            scope: (!input.all).then_some(input.app),
+            detail: note(&input.note),
+            at,
+            until: input.minutes.map(|m| at + m.min(365 * 24 * 60) * MINUTE),
+            hits: 0,
+            account: None,
+        });
+        Ok(json!({}))
+    }
+
+    /// Las cuentas de los últimos 30 días, por usuario o por cliente: primero las bloqueadas.
+    fn accounts(&self, input: ListAccounts) -> Reply {
+        self.known(&input.app)?;
+        let q = input.q.trim().to_lowercase();
+        let blocked: Vec<_> = {
+            let store = self.engine.store();
+            let mine = store.state.accounts.iter();
+            mine.filter(|b| b.app == input.app && b.by == input.by)
+                .cloned()
+                .collect()
+        };
+        let mut found = HashMap::<String, (Person, HashSet<String>)>::new();
+        {
+            let stats = self.engine.stats();
+            for p in stats.accounts.of(&input.app) {
+                let Some(id) = input.by.id(&p.who) else {
+                    continue;
+                };
+                let (all, users) = found.entry(id.clone()).or_default();
+                all.merge(p);
+                users.extend(p.who.user_id.clone());
+            }
+        }
+        // bloqueada y sin actividad reciente: igual se tiene que poder quitar
+        for b in &blocked {
+            found.entry(b.id.clone()).or_insert_with(|| {
+                let mut p = Person::default();
+                match b.by {
+                    By::User => {
+                        (p.who.user_id, p.who.user_name) = (Some(b.id.clone()), b.name.clone())
+                    }
+                    By::Customer => {
+                        (p.who.customer_id, p.who.customer_name) =
+                            (Some(b.id.clone()), b.name.clone())
+                    }
+                }
+                (p, HashSet::new())
+            });
+        }
+        let mut list: Vec<_> = found
+            .into_iter()
+            .filter(|(_, (p, _))| {
+                q.is_empty() || p.who.has(&q) || p.ips.keys().any(|ip| ip.contains(&q))
+            })
+            .map(|(id, (p, users))| (blocked.iter().any(|b| b.id == id), id, p, users.len()))
+            .collect();
+        list.sort_by_key(|(out, _, p, _)| (!*out, std::cmp::Reverse(p.requests)));
+        let total = list.len();
+        let list: Vec<_> = list
+            .into_iter()
+            .take(ACCOUNTS)
+            .map(|(out, id, p, users)| json!({ "id": id, "who": p.who, "users": users, "requests": p.requests, "stopped": p.stopped, "ips": p.ips.len(), "last": p.last, "blocked": out }))
+            .collect();
+        Ok(json!({ "total": total, "accounts": list }))
+    }
+
+    /// Todo lo que se sabe de un usuario o de un cliente.
+    fn account(&self, input: OneAccount) -> Reply {
+        self.known(&input.app)?;
+        let mut all = Person::default();
+        let mut people: Vec<Person> = vec![];
+        {
+            let stats = self.engine.stats();
+            let mine = stats.accounts.of(&input.app);
+            for p in mine.filter(|p| input.by.id(&p.who) == Some(&input.id)) {
+                all.merge(p);
+                people.push(p.clone());
+            }
+        }
+        people.sort_by_key(|p| std::cmp::Reverse(p.last));
+        let (trusts, blocks, attacks) = {
+            let store = self.engine.store();
+            let mut attacks = HashMap::<String, u64>::new();
+            let mine = store.events.iter().filter(|e| e.app == input.app);
+            for e in mine.filter(|e| {
+                e.who
+                    .as_ref()
+                    .is_some_and(|w| input.by.id(w) == Some(&input.id))
+            }) {
+                *attacks.entry(e.kind.clone()).or_default() += 1;
+            }
+            // al usuario también lo cubre lo que se diga de su cliente
+            let trusts: Vec<_> = store
+                .state
+                .trusted_accounts
+                .iter()
+                .filter(|t| t.app == input.app)
+                .filter(|t| {
+                    (t.by == input.by && t.id == input.id)
+                        || (input.by == By::User && t.by.id(&all.who) == Some(&t.id))
+                })
+                .cloned()
+                .collect();
+            let blocks: Vec<_> = store
+                .state
+                .accounts
+                .iter()
+                .filter(|b| b.app == input.app)
+                .filter(|b| {
+                    (b.by == input.by && b.id == input.id)
+                        || (input.by == By::User && b.by.id(&all.who) == Some(&b.id))
+                })
+                .cloned()
+                .collect();
+            (trusts, blocks, attacks)
+        };
+        let uses = |map: &HashMap<String, Use>, name: &str| {
+            let mut list: Vec<_> = map.iter().collect();
+            list.sort_by_key(|(_, u)| std::cmp::Reverse((u.last, u.n)));
+            json!(
+                list.iter()
+                    .take(CHOICES)
+                    .map(|(k, u)| json!({ name: k, "count": u.n, "last": u.last }))
+                    .collect::<Vec<_>>()
+            )
+        };
+        let mut countries = HashMap::<String, u64>::new();
+        for (ip, u) in &all.ips {
+            if let Some(p) = self.origin(ip).place {
+                *countries.entry(p.cc).or_default() += u.n;
+            }
+        }
+        let others = |by: By| {
+            let mut seen = HashSet::new();
+            let list: Vec<_> = people
+                .iter()
+                .filter_map(|p| Some((by.id(&p.who)?, p)))
+                .filter(|(id, _)| seen.insert((*id).clone()))
+                .take(CHOICES)
+                .map(|(id, p)| json!({ "id": id, "name": by.name(&p.who), "requests": p.requests, "last": p.last }))
+                .collect();
+            json!(list)
+        };
+        Ok(json!({
+            "who": all.who,
+            "first": all.first,
+            "last": all.last,
+            "requests": all.requests,
+            "stopped": all.stopped,
+            "errors": all.errors,
+            "ips": self.with_origin(uses(&all.ips, "ip")),
+            "routes": uses(&all.routes, "name"),
+            "devices": uses(&all.devices, "name"),
+            "countries": top(countries, CHOICES),
+            "attacks": top(attacks, CHOICES),
+            "users": others(By::User),
+            "customers": others(By::Customer),
+            "trusts": trusts, "blocks": blocks,
+        }))
+    }
+
+    fn block_account(&self, input: SetAccount) -> Reply {
+        let app = self.known(&input.app)?;
+        let id = input.id.trim();
+        if app.identity.is_none() || id.is_empty() || id.chars().count() > 120 {
+            return Err(BAD);
+        }
+        let mut store = self.engine.store();
+        if store.state.accounts.len() >= 5000 {
+            return Err((StatusCode::CONFLICT, "Ya hay demasiadas cuentas bloqueadas"));
+        }
+        let at = now();
+        store.block_account(AccountBlock {
+            app: input.app,
+            by: input.by,
+            id: id.into(),
+            name: input.name.map(|n| note(&n)).filter(|n| !n.is_empty()),
+            note: note(&input.note),
+            at,
+            until: input.minutes.map(|m| at + m.min(365 * 24 * 60) * MINUTE),
+            ips: input.ips,
+            hits: 0,
+        });
+        Ok(json!({}))
+    }
+
+    fn trust_account(&self, input: SetAccount) -> Reply {
+        let app = self.known(&input.app)?;
+        let id = input.id.trim();
+        if app.identity.is_none() || id.is_empty() || id.chars().count() > 120 {
+            return Err(BAD);
+        }
+        let mut store = self.engine.store();
+        if store.state.trusted_accounts.len() >= 1000 {
+            return Err((
+                StatusCode::CONFLICT,
+                "Ya hay demasiadas cuentas de confianza",
+            ));
+        }
+        store.trust_account(AccountTrust {
+            app: input.app,
+            by: input.by,
+            id: id.into(),
+            name: input.name.map(|n| note(&n)).filter(|n| !n.is_empty()),
+            note: note(&input.note),
+            at: now(),
+        });
+        Ok(json!({}))
+    }
+
+    /// Los avisos por correo. `available` = el servidor tiene con qué mandarlos.
+    fn alerts(&self) -> Value {
+        let mut value = json!(self.engine.store().state.alerts);
+        value["last"] = alerts::last(&self.engine.config.data_dir);
+        value
+    }
+
+    fn set_alerts(&self, mut input: alerts::Settings) -> Reply {
+        input.off.retain(|id| self.known(id).is_ok());
+        let mut store = self.engine.store();
+        store.state.alerts = input;
+        store.touch();
+        Ok(json!({}))
+    }
+
+    fn trusted(&self, app: &str, client: IpAddr) -> Value {
+        let store = self.engine.store();
+        let own: Vec<_> = store
+            .state
+            .trusted
+            .iter()
+            .rev()
+            .filter(|t| t.scope.as_deref().is_none_or(|s| s == app))
+            .map(|t| json!({ "ip": ip::show(&t.net), "note": t.note, "at": t.at, "all": t.scope.is_none() }))
+            .collect();
+        let routes = store.state.apps.get(app).map(|o| &o.routes);
+        let uses = |id: &String| {
+            routes.map_or(0, |r| r.values().filter(|s| s.groups.contains(id)).count())
+        };
+        let groups: Vec<_> = store
+            .state
+            .groups
+            .iter()
+            .filter(|g| g.serves(app))
+            .map(|g| json!({ "id": g.id, "name": g.name, "full": g.full, "all": g.scope.is_none(), "routes": uses(&g.id), "members": g.members.iter().map(|m| json!({ "ip": ip::show(&m.net), "note": m.note })).collect::<Vec<_>>() }))
+            .collect();
+        let fixed: Vec<_> = self.engine.builtin().iter().map(ip::show).collect();
+        let accounts: Vec<_> = store
+            .state
+            .trusted_accounts
+            .iter()
+            .rev()
+            .filter(|t| t.app == app)
+            .collect();
+        json!({ "accounts": accounts, "trusted": own, "groups": groups, "fixed": fixed, "you": ip::show(&ip::client_net(client)) })
+    }
+
+    fn apps(&self) -> Value {
+        let list: Vec<_> = self
+            .engine
+            .config
+            .apps
+            .iter()
+            .map(|a| {
+                let (mode, body, flood) = self.engine.settings(a);
+                let day = self.engine.stats().day(&a.id);
+                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "mode": mode, "body": body, "flood_per_minute": flood, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3] } })
+            })
+            .collect();
+        json!({ "version": env!("CARGO_PKG_VERSION"), "apps": list })
+    }
+
+    fn rules(&self, app: &str) -> Value {
+        let limit = self
+            .known(app)
+            .map(|a| self.engine.settings(a).2)
+            .unwrap_or_default();
+        let used = self.used(app);
+        let store = self.engine.store();
+        let mut seen = HashMap::<&str, u64>::new();
+        for e in store.events.iter().filter(|e| e.app == app) {
+            *seen.entry(&e.rule).or_default() += 1;
+        }
+        let settings = store.state.apps.get(app).cloned().unwrap_or_default();
+        let own = &settings.rules;
+        let row = |id: &str, kind: Value, about: &str| {
+            let mode = own.get(id).copied().or(rules::default_mode(id));
+            let amount = rules::amount_of(id).map(|a| {
+                let value = settings.amounts.get(id).copied().unwrap_or(a.normal);
+                json!({ "value": value, "normal": a.normal, "min": a.min, "max": a.max })
+            });
+            json!({ "id": id, "kind": kind, "about": about, "mode": mode, "amount": amount, "count": seen.get(id).copied().unwrap_or(0) })
+        };
+        let mut flood = row(rules::FLOOD, json!(rules::FLOOD), "Máximo por minuto e IP");
+        flood["limit"] = json!(limit);
+        let mut list = vec![flood];
+        let mut scan = row(rules::SCAN, json!(rules::SCAN), "Buscar rutas a ciegas");
+        scan["detail"] = json!("Tantas que no existen en 5 minutos: queda por fuera 10 minutos");
+        list.push(scan);
+        list.push(row(rules::COUNTRY, json!(rules::COUNTRY), "Países"));
+        list.push(row(
+            rules::NETWORK,
+            json!(rules::NETWORK),
+            "Proveedores de internet",
+        ));
+        let has = self.known(app).is_ok_and(|a| a.identity.is_some());
+        for r in rules::ACCOUNTS.iter().filter(|_| has) {
+            // sin el dato que usa no serviría de nada
+            if r.needs.is_empty() || r.needs.iter().any(|f| settings.fields.contains(*f)) {
+                let mut account = row(r.id, json!(rules::IDENTITY), r.about);
+                account["detail"] = json!(r.detail);
+                list.push(account);
+            }
+        }
+        for o in &rules::ORIGINS {
+            let mut origin = row(o.id, json!("origin"), o.about);
+            origin["size"] = json!(self.engine.lists.size(o.id));
+            list.push(origin);
+        }
+        for b in &bots::BOTS {
+            let mut bot = row(b.id, json!(bots::KIND), b.about);
+            bot["detail"] = json!(b.detail);
+            bot["sure"] = json!(b.sure);
+            list.push(bot);
+        }
+        for r in RULES.iter() {
+            let mut rule = row(r.id, json!(r.kind), r.about);
+            rule["instant"] = json!(r.instant);
+            rule["strict"] = json!(r.strict);
+            if r.strict {
+                // las que la app sí sirve y quedarían por fuera
+                let path = |route: &str| route.split_once(' ').map(|(_, p)| p.to_string());
+                let hurt = used.iter().filter_map(|u| path(u));
+                let hurt: std::collections::BTreeSet<_> =
+                    hurt.filter(|p| rules::hits_path(r, p)).collect();
+                rule["uses"] = json!(hurt.into_iter().take(20).collect::<Vec<_>>());
+            }
+            list.push(rule);
+        }
+        let custom: Vec<_> = settings
+            .custom
+            .iter()
+            .map(|c| json!({ "id": c.id, "name": c.name, "code": c.code, "conditions": c.conditions, "mode": c.mode, "count": seen.get(c.name.as_str()).copied().unwrap_or(0), "failing": self.engine.scripts.failure(&c.id) }))
+            .collect();
+        let strikes = rules::amount_of(rules::STRIKES).map(|a| {
+            let value = settings.amounts.get(a.id).copied().unwrap_or(a.normal);
+            json!({ "value": value, "normal": a.normal, "min": a.min, "max": a.max })
+        });
+        let single: Vec<_> = settings
+            .routes
+            .iter()
+            .filter(|(_, r)| r.single)
+            .map(|(route, _)| route)
+            .collect();
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes, "fields": has.then_some(settings.fields) })
+    }
+}
+
+fn average(sum: u64, n: u64) -> Option<u64> {
+    (n > 0).then(|| sum / n)
+}
+
+fn top(map: HashMap<String, u64>, max: usize) -> Vec<Value> {
+    let mut list: Vec<_> = map.into_iter().collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let list = list.into_iter().take(max);
+    list.map(|(k, n)| json!({ "name": k, "count": n }))
+        .collect()
+}
+
+/// Un rango enorme por error dejaría a medio internet por fuera (o por dentro).
+fn wide_enough(net: &ipnet::IpNet) -> bool {
+    net.prefix_len()
+        >= if matches!(net, ipnet::IpNet::V4(_)) {
+            8
+        } else {
+            24
+        }
+}
+
+fn note(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect()
+}

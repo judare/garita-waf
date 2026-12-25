@@ -1,0 +1,626 @@
+//! Las puertas del cloud: el panel y su API (`/api/…`), para quien inició sesión, `/agent/connect`, para los
+//! agentes, y `/mcp`, para los asistentes de IA (`mcp.rs`).
+
+use super::{
+    Cloud,
+    files::{FILES, FLAGS, HTML},
+    hub::{Failed, Line},
+    mail, mfa, users,
+};
+use crate::{
+    alerts::Alert,
+    proxy::{Out, full},
+    store::{HOUR, MINUTE},
+    wire::{Order, sha256},
+};
+use http_body_util::{BodyExt, Limited};
+use hyper::{
+    HeaderMap, Method, Request, StatusCode,
+    body::Incoming,
+    header::{self, HeaderValue},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{net::IpAddr, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
+
+const JSON: &str = "application/json; charset=utf-8";
+/// Lo que un panel pide en un minuto. Stream pregunta cada segundo o dos.
+pub(super) const ASKS: usize = 1200;
+pub const BAD: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Datos inválidos");
+
+pub type Reply = Result<Value, (StatusCode, &'static str)>;
+
+pub struct Server {
+    pub cloud: Arc<Cloud>,
+    /// argon2 gasta CPU y memoria a propósito: pocas contraseñas a la vez
+    checking: Arc<Semaphore>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Entry {
+    email: String,
+    password: String,
+    code: String,
+    /// El de su MFA, o uno de respaldo
+    second: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Mine {
+    password: String,
+    new: String,
+    code: String,
+    /// De una llave de MCP
+    name: String,
+    write: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct About {
+    id: String,
+    name: String,
+    watch: bool,
+}
+
+pub(super) fn bearer(headers: &HeaderMap) -> &str {
+    let value = headers.get(header::AUTHORIZATION);
+    let value = value.and_then(|v| v.to_str().ok());
+    value.and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("")
+}
+
+fn read<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, (StatusCode, &'static str)> {
+    serde_json::from_slice(body).map_err(|_| BAD)
+}
+
+fn told(e: String) -> (StatusCode, &'static str) {
+    eprintln!("{}", json!({ "level": "error", "msg": e }));
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Algo falló. Intenta otra vez",
+    )
+}
+
+/// Lo que toca el disco o gasta CPU, fuera de los hilos que atienden.
+async fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, (StatusCode, &'static str)> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| told(e.to_string()))
+}
+
+fn answer(reply: Reply) -> Out {
+    let (status, body) = match reply {
+        Ok(value) => (StatusCode::OK, value),
+        Err((status, message)) => (status, json!({ "error": message })),
+    };
+    full(status, JSON, body.to_string())
+}
+
+/// El aviso de un agente va solo al correo de su cuenta, que está confirmado.
+fn send_alert(cloud: &Arc<Cloud>, agent: &str, line: Arc<Line>, once: String, alert: Alert) {
+    let agents = cloud.users.all_agents();
+    let Some(agent) = agents.into_iter().find(|a| a.id == agent) else {
+        return;
+    };
+    let ready = cloud.mailer.clone().zip(cloud.users.by_id(&agent.user));
+    let cloud = cloud.clone();
+    tokio::spawn(async move {
+        let error = match ready {
+            None => Some("Este panel no manda correos".to_string()),
+            Some(_) if cloud.users.gate("aviso", &agent.user, 20, HOUR).is_err() => {
+                Some("Demasiados avisos en una hora".into())
+            }
+            Some((mailer, user)) => {
+                let panel = format!("{}/#{}", cloud.config.url, agent.id);
+                let mail = mail::attacks(&mailer.from, &user.email, &agent.name, &alert, &panel);
+                let only = sha256(format!("{} {once}", agent.id));
+                match aside(move || mailer.send(&mail, &only)).await {
+                    Ok(sent) => sent.err(),
+                    Err(_) => return,
+                }
+            }
+        };
+        line.tell(Order::Alerted { id: once, error }).await;
+    });
+}
+
+impl Server {
+    pub fn new(cloud: Arc<Cloud>) -> Self {
+        Self {
+            cloud,
+            checking: Arc::new(Semaphore::new(2)),
+        }
+    }
+
+    pub async fn handle(&self, req: Request<Incoming>, peer: IpAddr) -> Out {
+        let base = self.cloud.config.base();
+        let path = req.uri().path();
+        let path = path.strip_prefix(base).unwrap_or("-").to_string();
+        let mut res = match (req.method(), path.as_str()) {
+            // con la barra al final, los archivos y la API se piden relativos al panel
+            (&Method::GET, "") => {
+                let mut res = full(StatusCode::PERMANENT_REDIRECT, "text/plain", "");
+                if let Ok(to) = HeaderValue::from_str(&format!("{base}/")) {
+                    res.headers_mut().insert(header::LOCATION, to);
+                }
+                res
+            }
+            (&Method::GET, "/") => full(StatusCode::OK, "text/html; charset=utf-8", HTML),
+            (&Method::GET, p) if FILES.iter().any(|f| f.0 == p) => {
+                let (_, kind, text) = FILES[FILES.iter().position(|f| f.0 == p).unwrap_or(0)];
+                // un nombre fijo cambia con cada versión: el navegador pregunta siempre, y si no cambió no baja nada
+                let tag = format!("\"{}\"", &sha256(text)[..16]);
+                let same = req.headers().get(header::IF_NONE_MATCH);
+                let same = same.is_some_and(|v| v.to_str().is_ok_and(|v| v.contains(&tag[1..17])));
+                let mut res = if same {
+                    full(StatusCode::NOT_MODIFIED, kind, "")
+                } else {
+                    full(StatusCode::OK, kind, text)
+                };
+                if let Ok(tag) = HeaderValue::from_str(&tag) {
+                    res.headers_mut().insert(header::ETAG, tag);
+                }
+                res
+            }
+            (&Method::GET, p) if p.starts_with("/flags/") => {
+                match FLAGS.get_file(&p["/flags/".len()..]) {
+                    Some(f) => full(StatusCode::OK, "image/svg+xml", f.contents()),
+                    None => full(StatusCode::NOT_FOUND, "text/plain", "Not found\n"),
+                }
+            }
+            (&Method::GET, "/health") => full(StatusCode::OK, "text/plain", "ok"),
+            (&Method::GET, "/agent/connect") => return self.connect(req),
+            (&Method::POST, "/mcp") => {
+                let client = self.client(req.headers(), peer).to_string();
+                self.mcp(req, client).await
+            }
+            // sin estado: no hay nada que escuchar ni cerrar
+            (_, "/mcp") => full(StatusCode::METHOD_NOT_ALLOWED, "text/plain", ""),
+            (&Method::POST, p) if p.starts_with("/api/") => {
+                let action = p["/api/".len()..].to_string();
+                match self.api(&action, req, peer).await {
+                    Ok(res) => res,
+                    Err(e) => answer(Err(e)),
+                }
+            }
+            _ => full(StatusCode::NOT_FOUND, "text/plain", "Not found\n"),
+        };
+        for (name, value) in [
+            (
+                "cache-control",
+                if path.starts_with("/flags/") {
+                    "public, max-age=604800"
+                } else if path.ends_with(".js") || path.ends_with(".css") {
+                    "no-cache"
+                } else {
+                    "no-store"
+                },
+            ),
+            (
+                "content-security-policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://tiles.openfreemap.org; worker-src blob:; img-src 'self' data: blob: https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+            ("x-content-type-options", "nosniff"),
+            ("x-frame-options", "DENY"),
+            ("referrer-policy", "no-referrer"),
+            ("x-robots-tag", "noindex, nofollow"),
+        ] {
+            res.headers_mut()
+                .insert(name, HeaderValue::from_static(value));
+        }
+        res
+    }
+
+    /// Un agente que se conecta. Queda así hasta que se corte: por ahí se le pregunta todo.
+    fn connect(&self, mut req: Request<Incoming>) -> Out {
+        let headers = req.headers();
+        let text = |name: &str| {
+            let value = headers.get(name).and_then(|v| v.to_str().ok());
+            crate::stats::clip(value.unwrap_or(""), 100)
+        };
+        let (instance, version, key) = (
+            text("x-instance"),
+            text("x-version"),
+            text("sec-websocket-key"),
+        );
+        if key.is_empty() || instance.is_empty() {
+            return answer(Err(BAD));
+        }
+        let Some(agent) = self.cloud.users.agent_of(bearer(headers)) else {
+            return answer(Err((StatusCode::UNAUTHORIZED, "Esa llave no sirve")));
+        };
+        if self.cloud.hub.taken(&agent.id, &instance) {
+            return answer(Err((
+                StatusCode::CONFLICT,
+                "Otro servidor está usando esta llave",
+            )));
+        }
+        let (cloud, upgrade) = (self.cloud.clone(), hyper::upgrade::on(&mut req));
+        tokio::spawn(async move {
+            let Ok(io) = upgrade.await else { return };
+            let (id, send) = (agent.id.clone(), cloud.clone());
+            let alert = move |line, once, alert| send_alert(&send, &agent.id, line, once, alert);
+            cloud.users.seen(std::slice::from_ref(&id), None);
+            cloud.hub.serve(&id, instance, version, io, alert).await;
+            cloud.users.seen(&[id], None);
+        });
+        let mut res = full(StatusCode::SWITCHING_PROTOCOLS, "text/plain", "");
+        let headers = res.headers_mut();
+        headers.clear();
+        let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+        for (name, value) in [
+            (header::CONNECTION, "upgrade"),
+            (header::UPGRADE, "websocket"),
+            (header::SEC_WEBSOCKET_ACCEPT, accept.as_str()),
+        ] {
+            if let Ok(value) = HeaderValue::from_str(value) {
+                headers.insert(name, value);
+            }
+        }
+        res
+    }
+
+    async fn api(
+        &self,
+        action: &str,
+        req: Request<Incoming>,
+        peer: IpAddr,
+    ) -> Result<Out, (StatusCode, &'static str)> {
+        let header = |name: &str| {
+            let value = req.headers().get(name);
+            value
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string()
+        };
+        let client = self.client(req.headers(), peer);
+        let from = users::From {
+            ip: client.to_string(),
+            agent: crate::stats::clip(&header("user-agent"), 200),
+        };
+        let (token, wanted) = (bearer(req.headers()).to_string(), header("x-agent"));
+        let body = Limited::new(req.into_body(), 64 * 1024).collect().await;
+        let body = body.map_err(|_| BAD)?.to_bytes();
+        let users = &self.cloud.users;
+        match action {
+            "login" | "signup" | "verify" | "forgot" | "reset" => {
+                let entry = read(&body)?;
+                return Ok(answer(self.enter(action, entry, client, from).await));
+            }
+            "start" => return Ok(answer(Ok(json!({ "signup": self.cloud.config.signup })))),
+            _ => {}
+        }
+        let user = users.who(&token);
+        let user = user.ok_or((StatusCode::UNAUTHORIZED, "Inicia sesión"))?;
+        if let Some(reply) = self.own(action, &body, &user, token).await {
+            return Ok(answer(reply));
+        }
+        // lo demás lo contesta el agente, que debe ser suyo
+        users.gate("panel", &user.id, ASKS, MINUTE)?;
+        let body = String::from_utf8(body.to_vec()).map_err(|_| BAD)?;
+        let (status, body) = self
+            .ask(&user, &wanted, action, body, client.to_string())
+            .await?;
+        // un 401 suyo cerraría la sesión del panel
+        let status = StatusCode::from_u16(status).ok();
+        let fits = status.filter(|s| matches!(s.as_u16(), 200 | 400 | 404 | 409 | 429 | 503));
+        Ok(full(fits.unwrap_or(StatusCode::BAD_GATEWAY), JSON, body))
+    }
+
+    /// La IP de quien pregunta.
+    fn client(&self, headers: &HeaderMap, peer: IpAddr) -> IpAddr {
+        let value = headers.get(&self.cloud.config.client_ip_header);
+        let value = value.and_then(|v| v.to_str().ok());
+        value.and_then(|v| v.trim().parse().ok()).unwrap_or(peer)
+    }
+
+    /// Le pregunta algo a un agente, que debe ser suyo.
+    pub(super) async fn ask(
+        &self,
+        user: &users::User,
+        agent: &str,
+        action: &str,
+        body: String,
+        client: String,
+    ) -> Result<(u16, String), (StatusCode, &'static str)> {
+        let mut mine = self.cloud.users.agents(&user.id).into_iter();
+        let agent = mine.find(|a| a.id == agent).ok_or(BAD)?;
+        let safe = |b: u8| b.is_ascii_lowercase() || b == b'-';
+        if !action.bytes().all(safe) || action.is_empty() {
+            return Err(BAD);
+        }
+        let limit = Duration::from_secs(30);
+        let asked = self.cloud.hub.ask(&agent.id, action, body, client, limit);
+        asked.await.map_err(|failed| match failed {
+            Failed::Offline => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "El servidor está sin conexión",
+            ),
+            Failed::Busy => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Demasiados intentos. Espera un rato.",
+            ),
+            Failed::Late => (StatusCode::GATEWAY_TIMEOUT, "El servidor no contestó"),
+        })
+    }
+
+    /// Lo de la cuenta. `None` = no es de aquí, sino del agente.
+    async fn own(
+        &self,
+        action: &str,
+        body: &[u8],
+        user: &users::User,
+        token: String,
+    ) -> Option<Reply> {
+        let (users, hub) = (&self.cloud.users, &self.cloud.hub);
+        if matches!(
+            action,
+            "me" | "set-password"
+                | "close-others"
+                | "mfa-start"
+                | "mfa-on"
+                | "mfa-off"
+                | "remove-me"
+                | "add-mcp-key"
+        ) {
+            return Some(match read(body) {
+                Ok(input) => self.account(action, input, user.clone(), token).await,
+                Err(e) => Err(e),
+            });
+        }
+        if !matches!(
+            action,
+            "logout"
+                | "agents"
+                | "add-agent"
+                | "rename-agent"
+                | "watch-agent"
+                | "new-key"
+                | "remove-agent"
+                | "test-alert"
+                | "mcp-keys"
+                | "remove-mcp-key"
+        ) {
+            return None;
+        }
+        let work = async {
+            let input: About = read(body)?;
+            let done = |()| json!({});
+            match action {
+                "logout" => users.logout(&token).map(done),
+                "mcp-keys" => {
+                    let keys = users.keys(&user.id).into_iter();
+                    let keys = keys.map(|k| json!({ "id": k.id, "name": k.name, "write": k.write, "at": k.at, "used": k.used }));
+                    let url = format!("{}/mcp", self.cloud.config.url);
+                    Ok(json!({ "url": url, "keys": keys.collect::<Vec<_>>() }))
+                }
+                "remove-mcp-key" => users.remove_key(&user.id, &input.id).map(done),
+                "agents" => self.agents(user).await,
+                "add-agent" => {
+                    let most = self.cloud.config.agents_per_user;
+                    let (id, key) = users.add_agent(&user.id, &input.name, most)?;
+                    Ok(json!({ "id": id, "key": key }))
+                }
+                "rename-agent" => users
+                    .rename_agent(&user.id, &input.id, &input.name)
+                    .map(done),
+                "watch-agent" => users
+                    .watch_agent(&user.id, &input.id, input.watch)
+                    .map(done),
+                "new-key" => {
+                    let key = users.new_key(&user.id, &input.id)?;
+                    hub.close(&input.id);
+                    Ok(json!({ "key": key }))
+                }
+                "remove-agent" => {
+                    users.remove_agent(&user.id, &input.id)?;
+                    hub.close(&input.id);
+                    Ok(json!({}))
+                }
+                _ => {
+                    users.gate("prueba", &user.id, 5, HOUR)?;
+                    let mailer = self.cloud.mailer.clone().ok_or(BAD)?;
+                    let mail = mail::trial(&mailer.from, &user.email);
+                    let sent = aside(move || mailer.send(&mail, &crate::random::<12>()));
+                    sent.await?.map_err(told).map(done)
+                }
+            }
+        };
+        Some(work.await)
+    }
+
+    /// Sus agentes, con los proyectos de cada uno.
+    pub(super) async fn agents(&self, user: &users::User) -> Reply {
+        let mut asking = tokio::task::JoinSet::new();
+        for (i, a) in self.cloud.users.agents(&user.id).into_iter().enumerate() {
+            let cloud = self.cloud.clone();
+            asking.spawn(async move {
+                let line = cloud.hub.line(&a.id);
+                let limit = Duration::from_secs(5);
+                let said = cloud
+                    .hub
+                    .ask(&a.id, "apps", "{}".into(), String::new(), limit);
+                let said = said.await.ok().filter(|r| r.0 == 200);
+                let said: Value = said
+                    .and_then(|(_, body)| serde_json::from_str(&body).ok())
+                    .unwrap_or_default();
+                let agent = json!({
+                    "id": a.id,
+                    "name": a.name,
+                    "at": a.at,
+                    "seen": a.seen,
+                    "watch": a.watch,
+                    "online": line.is_some(),
+                    "version": line.map(|l| l.version.clone()),
+                    // conectado y sin proyectos no es lo mismo que sin respuesta
+                    "apps": said.get("apps"),
+                });
+                (i, agent)
+            });
+        }
+        let mut list = asking.join_all().await;
+        list.sort_by_key(|(i, _)| *i);
+        let list: Vec<_> = list.into_iter().map(|(_, a)| a).collect();
+        Ok(json!({
+            "email": user.email,
+            "mail": self.cloud.mailer.is_some(),
+            "agents": list,
+            "most": self.cloud.config.agents_per_user,
+            "latest": env!("CARGO_PKG_VERSION"),
+        }))
+    }
+
+    /// Registrarse, entrar y recuperar la contraseña. Nunca dice si un correo tiene cuenta.
+    async fn enter(&self, action: &str, input: Entry, client: IpAddr, from: users::From) -> Reply {
+        let users = &self.cloud.users;
+        let ip = crate::ip::client_net(client).to_string();
+        let email = users::clean(&input.email)?;
+        if input.password.len() > 1000 {
+            return Err(BAD);
+        }
+        let sends = matches!(action, "signup" | "forgot");
+        if sends {
+            if action == "signup" && !self.cloud.config.signup {
+                return Err((StatusCode::FORBIDDEN, "Aquí no se pueden crear cuentas"));
+            }
+            // cada uno manda un correo: ni a una persona muchos, ni muchos entre todos
+            users.gate("correo por ip", &ip, 10, HOUR)?;
+            users.gate("correo", &email, 4, HOUR)?;
+            users.gate("correos", "", 200, HOUR)?;
+        } else {
+            users.gate("entrar", &ip, 10, 15 * MINUTE)?;
+            users.gate("cuenta", &email, 50, HOUR)?;
+        }
+        if matches!(action, "signup" | "reset") {
+            users::strong(&input.password)?;
+        }
+        let _few = self
+            .checking
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| BAD)?;
+        let (cloud, doing) = (self.cloud.clone(), action.to_string());
+        let mailer = self.cloud.mailer.clone();
+        let (known, address) = (ip.clone(), email.clone());
+        let (token, letter) = aside(move || {
+            let users = &cloud.users;
+            let sender = mailer.as_ref().map_or("", |m| &m.from);
+            Ok::<_, (StatusCode, &'static str)>(match doing.as_str() {
+                "signup" => match users.signup(&email, &input.password)? {
+                    Some(code) if mailer.is_none() => {
+                        (Some(users.verify(&email, &input.password, &code, from)?), None)
+                    }
+                    Some(code) => (None, Some(mail::code(sender, &email, &code, false))),
+                    None => (None, Some(mail::already(sender, &email, &cloud.config.url))),
+                },
+                "forgot" => {
+                    let code = users.forgot(&email)?;
+                    (None, code.map(|c| mail::code(sender, &email, &c, true)))
+                }
+                "verify" => {
+                    let token = users.verify(&email, &input.password, &input.code, from)?;
+                    (Some(token), None)
+                }
+                "reset" => {
+                    let second = &input.second;
+                    (users.reset(&email, &input.password, &input.code, second, from)?, None)
+                }
+                _ => (users.login(&email, &input.password, &input.second, from)?, None),
+            })
+        })
+        .await?
+        .inspect_err(|e| {
+            if e.0 == StatusCode::UNAUTHORIZED {
+                println!("{{\"level\":\"warn\",\"msg\":\"login fallido en el panel\",\"ip\":\"{client}\"}}");
+            }
+        })?;
+        if let (Some(letter), Some(mailer)) = (letter, self.cloud.mailer.clone()) {
+            // sin esperar: lo que tarda no dice si la cuenta existe
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = mailer.send(&letter, &crate::random::<12>()) {
+                    told(format!("correo: {e}"));
+                }
+            });
+        }
+        if token.is_some() {
+            users.forget("entrar", &known);
+            users.forget("cuenta", &address);
+        }
+        // sin token: falta el código del correo, o el de su app
+        let mfa = token.is_none() && matches!(action, "login" | "reset");
+        Ok(json!({ "token": token, "mfa": mfa }))
+    }
+
+    /// La cuenta de quien está adentro. Lo delicado pide la contraseña otra vez.
+    async fn account(&self, action: &str, input: Mine, user: users::User, token: String) -> Reply {
+        let users = &self.cloud.users;
+        let id = user.id.clone();
+        if action == "me" {
+            let sessions: Vec<_> = users
+                .sessions(&id, &token)
+                .into_iter()
+                .map(|(s, this)| json!({ "at": s.at, "ip": s.from.ip, "agent": s.from.agent, "this": this }))
+                .collect();
+            return Ok(json!({
+                "email": user.email,
+                "at": user.at,
+                "mfa": user.mfa.as_ref().map(|m| m.backup.len()),
+                "sessions": sessions,
+            }));
+        }
+        if action == "close-others" {
+            return users.close_others(&id, &token).map(|()| json!({}));
+        }
+        users.gate("cuenta", &user.email, 50, HOUR)?;
+        if action == "set-password" {
+            users::strong(&input.new)?;
+        }
+        let _few = self
+            .checking
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| BAD)?;
+        let (cloud, action) = (self.cloud.clone(), action.to_string());
+        aside(move || {
+            let users = &cloud.users;
+            // el código de la app ya demuestra que es quien pidió activarlo
+            if action != "mfa-on" {
+                users.confirm(&id, &input.password)?;
+            }
+            Ok(match action.as_str() {
+                "set-password" => {
+                    users.change_password(&id, &input.new, &token)?;
+                    json!({})
+                }
+                "add-mcp-key" => {
+                    let (id, key) = users.add_key(&id, &input.name, input.write)?;
+                    json!({ "id": id, "key": key })
+                }
+                "mfa-start" => {
+                    let new = users.mfa_start(&id)?;
+                    let (path, size) = mfa::qr(&new.uri(&user.email)).ok_or(BAD)?;
+                    json!({ "secret": new.shown(), "qr": path, "size": size })
+                }
+                "mfa-on" => json!({ "backup": users.mfa_on(&id, &input.code, &token)? }),
+                "mfa-off" => {
+                    users.mfa_off(&id, &input.code)?;
+                    json!({})
+                }
+                _ => {
+                    for agent in users.remove(&id, &input.code)? {
+                        cloud.hub.close(&agent.id);
+                    }
+                    json!({})
+                }
+            })
+        })
+        .await?
+    }
+}
