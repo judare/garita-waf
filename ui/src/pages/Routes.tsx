@@ -29,6 +29,7 @@ const special = (s: RouteSettings, groups: Group[]) =>
     s.access === 'trusted' && tr(`Solo entra ${groups.filter((g) => s.groups.includes(g.id)).map((g) => g.name).join(', ') || 'confianza total'}`, `Only ${groups.filter((g) => s.groups.includes(g.id)).map((g) => g.name).join(', ') || 'fully trusted'}`),
     s.single && tr('Una a la vez por usuario', 'One at a time per user'),
     s.limit && tr(`${number(s.limit)} por minuto`, `${number(s.limit)} per minute`),
+    s.max_mb && tr(`Hasta ${number(s.max_mb)} MB`, `Up to ${number(s.max_mb)} MB`),
     s.mode && tr(`Dirección: ${MODES.find(([m]) => m === s.mode)?.[1].toLowerCase()}`, `URL: ${MODES.find(([m]) => m === s.mode)?.[1].toLowerCase()}`),
     s.body && tr(`Datos: ${MODES.find(([m]) => m === s.body)?.[1].toLowerCase()}`, `Data: ${MODES.find(([m]) => m === s.body)?.[1].toLowerCase()}`),
     s.skip.length > 0 && tr(`No revisa ${s.skip.map(kindName).join(', ')}`, `Skips ${s.skip.map(kindName).join(', ')}`),
@@ -459,7 +460,7 @@ function Editor(p: {
   /** La carpeta que decide lo que esta ruta no dice. */
   const from = (says: (s: RouteSettings) => unknown) => above.find((g) => says(g.settings!))
   const nameOf = (g: Route) => pathOf(g.route).slice(0, -2) || tr('todas', 'all')
-  const [offAbove, singleAbove, accessAbove, limitAbove] = [from((s) => s.off), from((s) => s.single), from((s) => s.access === 'trusted'), from((s) => s.limit)]
+  const [sizeAbove, offAbove, singleAbove, accessAbove, limitAbove] = [from((s) => s.max_mb), from((s) => s.off), from((s) => s.single), from((s) => s.access === 'trusted'), from((s) => s.limit)]
   const access = accessAbove
     ? ([['all', tr(`Como ${nameOf(accessAbove)}: solo grupos`, `Like ${nameOf(accessAbove)}: groups only`)], ACCESS[1]] as const)
     : ACCESS
@@ -518,6 +519,22 @@ function Editor(p: {
               <Row label={tr('Máximo por minuto e IP', 'Limit per minute and IP')} hint={!s.limit && limitAbove ? tr(`El de ${nameOf(limitAbove)}`, `From ${nameOf(limitAbove)}`) : undefined}>
                 <NumberField key={s.limit} label={tr('Máximo por minuto e IP', 'Limit per minute and IP')} value={s.limit} min={1} placeholder={limitAbove ? number(limitAbove.settings!.limit!) : tr('Sin límite', 'No limit')} onSave={(limit) => set({ limit })} />
               </Row>
+              {p.project.proxied && p.project.max_mb !== undefined && !['GET', 'HEAD', 'OPTIONS'].includes(methodOf(r.route)) && (
+                <Row
+                  label={tr('Tamaño máximo, en MB', 'Largest body, in MB')}
+                  hint={s.max_mb ? tr('Lo más grande se rechaza', 'Anything larger is rejected') : sizeAbove ? tr(`El de ${nameOf(sizeAbove)}`, `From ${nameOf(sizeAbove)}`) : tr('El de Reglas', 'From Rules')}
+                >
+                  <NumberField
+                    key={s.max_mb}
+                    label={tr('Tamaño máximo, en MB', 'Largest body, in MB')}
+                    value={s.max_mb ?? null}
+                    min={1}
+                    max={10_000}
+                    placeholder={sizeAbove ? number(sizeAbove.settings!.max_mb!) : p.project.max_mb ? number(p.project.max_mb) : tr('Sin límite', 'No limit')}
+                    onSave={(n) => set({ max_mb: n ?? undefined })}
+                  />
+                </Row>
+              )}
               {p.project.identity && methodOf(r.route) !== 'GET' && (
                 <Row
                   label={tr('Una a la vez por usuario', 'One at a time per user')}

@@ -42,6 +42,7 @@ impl Settings {
         }
         match e.kind.as_str() {
             "sqli" | "rce" | "traversal" | "operator" | "xss" | "tool" => true,
+            "file" => e.action != Action::Monitored,
             "flood" => e.action == Action::Blocked,
             "custom" => e.action != Action::Monitored,
             "identity" => {
@@ -117,6 +118,7 @@ fn what(e: &Event) -> &'static str {
         "operator" => "Operadores",
         "xss" => "XSS",
         "tool" => "Herramienta de ataque",
+        "file" => "Archivo peligroso",
         "flood" => "Exceso de solicitudes",
         "custom" => "Regla propia",
         "identity" if e.rule == rules::RACE => "Solicitudes a la vez",

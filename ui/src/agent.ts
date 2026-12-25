@@ -109,3 +109,10 @@ export function browserName(ua: string) {
   if (agent?.label !== tr('Navegador', 'Browser')) return ''
   return agent.name.startsWith(INSIDE) ? INSIDE : agent.name.replace(/ [\d.]+$/, '')
 }
+
+/** El mismo `User-Agent` da siempre la misma firma (FNV-1a): sirve para reconocer un programa que cambia de IP. */
+export function signature(ua: string) {
+  let hash = 0x811c9dc5
+  for (const byte of new TextEncoder().encode(ua)) hash = Math.imul(hash ^ byte, 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}

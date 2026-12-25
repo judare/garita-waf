@@ -1,7 +1,7 @@
 //! Qué es un ataque. Patrones de alta señal, probados contra tráfico real y llevados
 //! a `regex`, que corre en tiempo lineal: ningún texto puede colgarlo.
 
-use crate::{bots, config::Mode};
+use crate::{body::unescape, bots, config::Mode};
 use hyper::HeaderMap;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -32,6 +32,8 @@ pub enum Kind {
     Operator,
     Xss,
     Tool,
+    /// Los archivos que se suben: los mira `files.rs`
+    File,
 }
 
 pub struct Rule {
@@ -65,6 +67,11 @@ fn strict(id: &'static str, about: &'static str, re: &str) -> Rule {
         strict: true,
         ..rule(id, Kind::Probe, false, about, re)
     }
+}
+
+fn file(id: &'static str, about: &'static str) -> Rule {
+    // no se buscan en un texto
+    rule(id, Kind::File, false, about, r"[^\s\S]")
 }
 
 pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
@@ -237,7 +244,56 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Subconsulta (SELECT … FROM",
             r"(?i)\(\s{0,10}select\b[^)]{1,200}?\bfrom\b",
         ),
+        rule(
+            "sql-procedure",
+            Sqli,
+            false,
+            "Funciones del servidor: xp_cmdshell, UTL_HTTP",
+            r"(?i)\bxp_(?:cmdshell|dirtree|regread|fileexist)\b|\b(?:dbms_pipe\.receive_message|dbms_lock\.sleep|utl_(?:http|inaddr|file)\.\w{1,40})\s{0,5}\(|\bpg_read_file\s{0,5}\(",
+        ),
+        rule(
+            "having-probe",
+            Sqli,
+            false,
+            "HAVING 1=1",
+            r#"(?i)['")\d]\s{1,10}having\s{1,10}\d{1,9}\s{0,5}=\s{0,5}\d"#,
+        ),
+        rule(
+            "ldap-xpath",
+            Operator,
+            false,
+            "Filtros de LDAP y XPath: *)(uid=*",
+            r#"(?i)[*\w]\)\s{0,5}\(\s{0,5}(?:[|&!]\s{0,5}\(|\w{1,30}=\*)|['"]\s{1,10}(?:or|and)\s{1,10}count\s{0,5}\(\s{0,5}/"#,
+        ),
         // --- Ejecución remota
+        rule(
+            "serialized",
+            Rce,
+            false,
+            "Objetos serializados de Java, PHP o Node",
+            r#"\brO0AB[XHcQ]|\bO:\d{1,4}:"[\w\\]{1,120}":\d{1,4}:\{|_\$\$ND_FUNC\$\$_"#,
+        ),
+        rule(
+            "expression",
+            Rce,
+            false,
+            "Expresiones de Java: Spring4Shell, OGNL, SpEL",
+            r"(?i)\bclass\.module\.classloader\b|#_memberaccess\b|%\{\s{0,5}\(?#\w{1,40}|\bT\(\s{0,5}java\.lang\.\w{1,40}\s{0,5}\)|\$\w{1,40}\.getClass\(\)",
+        ),
+        rule(
+            "template-code",
+            Rce,
+            false,
+            "Código en plantillas: Twig, FreeMarker, ERB",
+            r"(?i)_self\.env\.\w|freemarker\.template\.utility|<%=?\s{0,5}(?:system|exec|`|IO\.popen|File\.(?:open|read))",
+        ),
+        rule(
+            "server-include",
+            Rce,
+            false,
+            "Inclusiones del servidor: <!--#exec",
+            r"(?i)<!--\s{0,5}#\s{0,5}(?:exec|include|echo|config|printenv)\b",
+        ),
         rule(
             "jndi",
             Rce,
@@ -351,6 +407,34 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "onerror=, onload=",
             r#"(?i)\bon(?:error|load|mouseover|focus|click|toggle|animationstart|pointerenter)\s{0,10}=|<[a-z][^<>]{0,200}[\s/"']on[a-z]{4,20}\s{0,10}="#,
         ),
+        rule(
+            "data-page",
+            Xss,
+            false,
+            "Páginas metidas en un dato: data:text/html",
+            r#"(?i)\bdata:(?:text/html|application/xhtml\+xml)\s{0,5}[;,]|<\s{0,5}base\s[^>]{0,80}\bhref\s{0,5}=|<\s{0,5}meta\s[^>]{0,80}http-equiv\s{0,5}=\s{0,5}["']?refresh"#,
+        ),
+        // --- Archivos que se suben
+        file("file-virus", "Virus de prueba (EICAR)"),
+        file(
+            "file-program",
+            "Programas: .exe, .msi, .jar, Linux, macOS, aunque digan ser una foto",
+        ),
+        file(
+            "file-webshell",
+            "Páginas de servidor: .php, .jsp, .asp, o su código en una imagen",
+        ),
+        file(
+            "file-disguise",
+            "Imágenes y PDF que por dentro son una página o un programa",
+        ),
+        file("file-svg", "Imágenes SVG con JavaScript"),
+        file(
+            "file-macro",
+            "Documentos de Office con macros: .xlsm, .docm",
+        ),
+        file("file-script", "Scripts: .sh, .bat, .ps1"),
+        file("file-zip", "Comprimidos con un programa adentro"),
         // --- Herramientas que se anuncian
         rule(
             "tool-user-agent",
@@ -418,6 +502,8 @@ pub fn hits_path(rule: &'static Rule, path: &str) -> bool {
 pub const FLOOD: &str = "flood";
 /// Pedir a ciegas rutas que no existen (`Engine::wandered`).
 pub const SCAN: &str = "scan";
+/// Cuerpos más grandes de tantos MB. Nadie sabe de antemano cuánto sube cada app: empieza solo registrando.
+pub const SIZE: &str = "size";
 /// Bloqueo por país. Apagado hasta que el proyecto lo pida.
 pub const COUNTRY: &str = "country";
 /// Bloqueo por proveedor de internet, ASN o VPN. Sin ninguno elegido no hace nada.
@@ -510,7 +596,8 @@ const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
 }
 /// Cuántos ataques dudosos de una IP en una hora la bloquean. Los del cuerpo van aparte (`engine::BODY_STRIKES`).
 pub const STRIKES: &str = "strikes";
-pub static AMOUNTS: [Amount; 5] = [
+pub static AMOUNTS: [Amount; 6] = [
+    amount(SIZE, 50, 1, 10_000),
     amount(STRIKES, 3, 1, 20),
     amount(SCAN, 20, 5, 500),
     amount(COUNTRIES, 2, 2, 20),
@@ -547,8 +634,15 @@ pub fn default_mode(id: &str) -> Option<Mode> {
     if id == COUNTRY {
         return Some(Mode::Off);
     }
+    if id == SIZE {
+        return Some(Mode::Monitor);
+    }
     if [FLOOD, SCAN, NETWORK].contains(&id) {
         return Some(Mode::Block);
+    }
+    // hay quien los manda por trabajo: que decida cada proyecto
+    if ["file-macro", "file-script", "file-zip"].contains(&id) {
+        return Some(Mode::Monitor);
     }
     if let Some(rule) = find(id) {
         return Some(if rule.strict { Mode::Off } else { Mode::Block });
@@ -566,7 +660,17 @@ pub fn default_mode(id: &str) -> Option<Mode> {
 
 /// Lo que se le puede dejar de revisar a una ruta: un tipo de ataque, un origen o el límite general.
 pub fn skippable(kind: &str) -> bool {
-    [FLOOD, SCAN, COUNTRY, NETWORK, CUSTOM, IDENTITY, bots::KIND].contains(&kind)
+    [
+        FLOOD,
+        SCAN,
+        SIZE,
+        COUNTRY,
+        NETWORK,
+        CUSTOM,
+        IDENTITY,
+        bots::KIND,
+    ]
+    .contains(&kind)
         || ORIGINS.iter().any(|o| o.id == kind)
         || RULES
             .iter()
@@ -587,6 +691,7 @@ pub enum Part {
     Body,
 }
 
+#[derive(Clone)]
 pub struct Hit {
     pub rule: &'static Rule,
     pub part: Part,
@@ -620,7 +725,7 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
             // quien pega una respuesta HTTP en un texto no está metiendo encabezados
             Part::Body => !rule.path_only && rule.kind != Kind::Tool && rule.id != CRLF,
         };
-        if !applies || !allowed(rule) {
+        if !applies || rule.kind == Kind::File || !allowed(rule) {
             return None;
         }
         // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
@@ -649,7 +754,7 @@ pub fn inspect(uri: &str, agent: &str, allowed: &dyn Fn(&'static Rule) -> bool) 
     let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
     scan(agent, Part::Agent, allowed)
         .or_else(|| scan(&decode(path, false).replace('\\', "/"), Part::Path, allowed))
-        .or_else(|| deep(&decode(query, true), Part::Query, allowed))
+        .or_else(|| unwrapped(&decode(query, true), Part::Query, allowed))
 }
 
 /// El texto que ya dejó limpio `body.rs`.
@@ -659,10 +764,21 @@ pub fn inspect_body(
     allowed: &dyn Fn(&'static Rule) -> bool,
 ) -> Option<Hit> {
     if form {
-        deep(&decode(text, true), Part::Body, allowed)
+        unwrapped(&decode(text, true), Part::Body, allowed)
     } else {
-        deep(text, Part::Body, allowed)
+        unwrapped(text, Part::Body, allowed)
     }
+}
+
+/// Un JSON dentro de otro dato, o un dato con `%27`: se mira como llegó y como lo leería la app al abrirlo.
+fn unwrapped(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
+    deep(text, part, allowed).or_else(|| {
+        if !text.contains(['%', '\\']) {
+            return None;
+        }
+        let open = unescape(&decode(text, false));
+        (open != text).then(|| deep(&open, part, allowed))?
+    })
 }
 
 /// `UNION/**/SELECT` y `/*!50000UNION*/` son SQL igual: si hay comentarios se mira también sin ellos.

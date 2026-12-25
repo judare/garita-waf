@@ -1311,6 +1311,7 @@ impl Admin {
         match input.settings.filter(|s| *s != RouteSettings::default()) {
             Some(s) => {
                 if s.limit.is_some_and(|n| !(1..=1_000_000).contains(&n))
+                    || s.max_mb.is_some_and(|n| !(1..=10_000).contains(&n))
                     || !s.groups.iter().all(|id| groups.contains(id))
                     || !s.skip.iter().all(|k| rules::skippable(k))
                 {
@@ -1810,7 +1811,8 @@ impl Admin {
             .map(|a| {
                 let (mode, body, flood) = self.engine.settings(a);
                 let day = self.engine.stats().day(&a.id);
-                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "mode": mode, "body": body, "flood_per_minute": flood, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3] } })
+                let max_mb = self.engine.max_mb(&a.id);
+                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "mode": mode, "body": body, "flood_per_minute": flood, "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3] } })
             })
             .collect();
         json!({ "version": env!("CARGO_PKG_VERSION"), "apps": list })
@@ -1843,6 +1845,13 @@ impl Admin {
         let mut scan = row(rules::SCAN, json!(rules::SCAN), "Buscar rutas a ciegas");
         scan["detail"] = json!("Tantas que no existen en 5 minutos: queda por fuera 10 minutos");
         list.push(scan);
+        if self.known(app).is_ok_and(|a| a.upstream.is_some()) {
+            let about = "Tamaño máximo de lo que se envía, en MB";
+            let mut size = row(rules::SIZE, json!(rules::SIZE), about);
+            size["detail"] =
+                json!("Responde 413 sin bloquear la IP. En Rutas se puede cambiar para una sola");
+            list.push(size);
+        }
         list.push(row(rules::COUNTRY, json!(rules::COUNTRY), "Países"));
         list.push(row(
             rules::NETWORK,

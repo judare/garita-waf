@@ -3,9 +3,10 @@
 use crate::{
     body::{self, Format},
     config::App,
-    engine::{Engine, Request as Check, Verdict},
+    engine::{Engine, Request as Check, Screen, Verdict},
+    files::Scanner,
     identity::{self, Session},
-    rules::MAX_BODY,
+    rules::{Hit, MAX_BODY},
     stats::Seen,
 };
 use bytes::{Bytes, BytesMut};
@@ -22,12 +23,14 @@ use hyper_util::{
 };
 use std::{
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 pub type Out = Response<BoxBody<Bytes, hyper::Error>>;
-type ReqBody = BoxBody<Bytes, hyper::Error>;
+/// El del cliente, o el nuestro cuando se corta a la mitad.
+type Fault = Box<dyn std::error::Error + Send + Sync>;
+type ReqBody = BoxBody<Bytes, Fault>;
 
 pub struct Proxy {
     pub engine: Arc<Engine>,
@@ -192,21 +195,66 @@ impl Proxy {
 
         let (mut parts, body) = req.into_parts();
         let mut read = None;
+        let screen = self.engine.screen(&check).map(Arc::new);
+        // el que dice cuánto mide se decide sin leerlo; el que viene en trozos se cuenta mientras pasa
+        let most = screen.as_ref().and_then(|s| s.most());
+        let told = body.size_hint().exact();
+        if let (Some((mb, deny)), Some(size)) = (most, told)
+            && size > u64::from(mb) * MB
+        {
+            let (verdict, found) = self.engine.too_big(&check, mb, deny);
+            if verdict != Verdict::Pass {
+                drain(body);
+                return end(found, refuse(verdict, html));
+            }
+            seen = found;
+        }
+        let limit = most
+            .filter(|_| told.is_none())
+            .map(|(mb, deny)| (u64::from(mb) * MB, deny));
+        // lo que aparezca cuando el cuerpo ya va hacia la app
+        let late = Late::default();
         let body = match body::reader(&parts.headers) {
             Some(reader) if !body.is_end_stream() => match peek(body).await {
                 Ok((start, body)) => {
-                    if let Some((verdict, found)) = self.engine.check_body(
-                        &check,
-                        &reader.text(&start),
-                        matches!(reader.format, Format::Form),
-                    ) {
+                    let text = reader.text(&start);
+                    let form = matches!(reader.format, Format::Form);
+                    if let Some((verdict, found)) = self.engine.check_body(&check, &text, form) {
                         if verdict != Verdict::Pass {
+                            drain(body);
                             return end(found, refuse(verdict, html));
                         }
                         seen = found;
                     }
+                    let mut scanner = match &reader.format {
+                        Format::Parts(boundary) => Some(Scanner::parts(boundary)),
+                        _ => None,
+                    };
+                    let whole = body.is_end_stream()
+                        || body.size_hint().exact() == Some(start.len() as u64);
+                    let hit = screen.as_ref().and_then(|s| match &mut scanner {
+                        Some(scanner) => s.look(&scanner.feed(&start, whole)),
+                        None => s.embedded(&text),
+                    });
+                    if let (Some(hit), Some(screen)) = (hit, &screen) {
+                        let (verdict, found) = self.engine.found(&check, screen, hit);
+                        if verdict != Verdict::Pass {
+                            drain(body);
+                            return end(found, refuse(verdict, html));
+                        }
+                        seen = found;
+                    }
+                    let skip = start.len();
                     read = Some(start);
-                    body
+                    match (scanner, &screen) {
+                        (Some(scanner), Some(screen)) if !whole => {
+                            Guard::new(body, Some(scanner), skip, limit, screen, &late).boxed()
+                        }
+                        (_, Some(screen)) if !whole && limit.is_some() => {
+                            Guard::new(body, None, 0, limit, screen, &late).boxed()
+                        }
+                        _ => body,
+                    }
                 }
                 Err(_) => {
                     return end(
@@ -215,7 +263,20 @@ impl Proxy {
                     );
                 }
             },
-            _ => body.boxed(),
+            None if !body.is_end_stream() && screen.is_some() => {
+                let kind = text(&parts.headers, "content-type").to_ascii_lowercase();
+                let kind = kind.split(';').next().unwrap_or("").trim();
+                let about = text(&parts.headers, "content-disposition");
+                let scanner = Scanner::whole(about, kind);
+                let body = body.map_err(Into::into);
+                match &screen {
+                    Some(screen) => {
+                        Guard::new(body, Some(scanner), 0, limit, screen, &late).boxed()
+                    }
+                    None => body.boxed(),
+                }
+            }
+            _ => body.map_err(Into::into).boxed(),
         };
         if let Some((verdict, found)) = self.engine.check_custom(
             &check,
@@ -259,7 +320,23 @@ impl Proxy {
             parts.headers.insert(header::UPGRADE, protocol.clone());
         }
 
-        let mut res = match self.client.request(Request::from_parts(parts, body)).await {
+        let sent = self.client.request(Request::from_parts(parts, body)).await;
+        let late = lock(&late).take();
+        if let (Some(late), Some(screen)) = (late, &screen) {
+            let (verdict, found) = match late {
+                Found::Hit(hit) => self.engine.found(&check, screen, hit),
+                Found::Big => {
+                    let (mb, deny) = most.unwrap_or_default();
+                    self.engine.too_big(&check, mb, deny)
+                }
+            };
+            if verdict != Verdict::Pass {
+                answered();
+                return end(found, refuse(verdict, html));
+            }
+            seen = found;
+        }
+        let mut res = match sent {
             Ok(res) => {
                 answered();
                 res
@@ -297,7 +374,7 @@ impl Proxy {
 const CUSTOM_BODY: usize = 64 * 1024;
 
 /// Lee el comienzo del cuerpo (hasta `MAX_BODY`) y devuelve uno que vuelve a empezar desde ahí, sin perder nada.
-async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), hyper::Error> {
+async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), Fault> {
     // con el tamaño conocido se respeta: sin él el upstream recibiría `chunked`
     let exact = body.size_hint().exact();
     let mut start = BytesMut::new();
@@ -321,7 +398,7 @@ async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), hyper::Error> {
             Full::new(start).map_err(|e| match e {}).boxed(),
         ));
     }
-    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, hyper::Error>>(4);
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Fault>>(4);
     let first = start.clone();
     tokio::spawn(async move {
         if tx.send(Ok(Frame::data(first))).await.is_err() {
@@ -332,7 +409,7 @@ async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), hyper::Error> {
             return;
         }
         while let Some(frame) = body.frame().await {
-            if tx.send(frame).await.is_err() {
+            if tx.send(frame.map_err(Into::into)).await.is_err() {
                 return;
             }
         }
@@ -348,15 +425,151 @@ async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), hyper::Error> {
     ))
 }
 
-struct Receiver(tokio::sync::mpsc::Receiver<Result<Frame<Bytes>, hyper::Error>>);
+struct Receiver(tokio::sync::mpsc::Receiver<Result<Frame<Bytes>, Fault>>);
 
 impl futures_core::Stream for Receiver {
-    type Item = Result<Frame<Bytes>, hyper::Error>;
+    type Item = Result<Frame<Bytes>, Fault>;
     fn poll_next(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
         self.0.poll_recv(cx)
+    }
+}
+
+/// Lo que se encontró mientras el cuerpo pasaba.
+type Late = Arc<Mutex<Option<Found>>>;
+
+enum Found {
+    Hit(Hit),
+    /// Pasó de lo que acepta la ruta
+    Big,
+}
+
+const MB: u64 = 1024 * 1024;
+
+fn lock(late: &Late) -> std::sync::MutexGuard<'_, Option<Found>> {
+    late.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Termina de recibir lo que ya se rechazó: si se corta a la mitad, quien sube ve un error de red y no la respuesta.
+fn drain<B: Body + Unpin + Send + 'static>(mut body: B)
+where
+    B::Data: Send,
+{
+    tokio::spawn(tokio::time::timeout(Duration::from_secs(30), async move {
+        let mut left = 128 * MB;
+        while let Some(Ok(frame)) = body.frame().await {
+            let size = frame
+                .data_ref()
+                .map_or(0, |d| bytes::Buf::remaining(d) as u64);
+            match left.checked_sub(size) {
+                Some(rest) => left = rest,
+                None => return,
+            }
+        }
+    }));
+}
+
+/// Mira lo que se sube mientras pasa hacia la app. Si hay algo que rechazar corta ahí: a la app no le llega completo.
+struct Guard<B> {
+    /// `None` = ya se rechazó
+    inner: Option<B>,
+    scanner: Option<Scanner>,
+    /// Los bytes que todavía pueden llegar, y si al pasarse se rechaza o solo se anota
+    limit: Option<(u64, bool)>,
+    /// Lo del comienzo que ya se miró
+    skip: usize,
+    screen: Arc<Screen>,
+    late: Late,
+}
+
+impl<B> Guard<B> {
+    fn new(
+        inner: B,
+        scanner: Option<Scanner>,
+        skip: usize,
+        limit: Option<(u64, bool)>,
+        screen: &Arc<Screen>,
+        late: &Late,
+    ) -> Self {
+        Self {
+            inner: Some(inner),
+            scanner,
+            limit,
+            skip,
+            screen: screen.clone(),
+            late: late.clone(),
+        }
+    }
+}
+
+impl<B: Body<Data = Bytes, Error = Fault> + Unpin + Send + 'static> Body for Guard<B> {
+    type Data = Bytes;
+    type Error = Fault;
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Frame<Bytes>, Fault>>> {
+        let Some(inner) = &mut self.inner else {
+            return std::task::Poll::Ready(None);
+        };
+        let polled = std::pin::Pin::new(&mut *inner).poll_frame(cx);
+        let ended = inner.is_end_stream() || inner.size_hint().exact() == Some(0);
+        let std::task::Poll::Ready(frame) = &polled else {
+            return polled;
+        };
+        let data = match frame {
+            Some(Ok(frame)) => frame.data_ref().map_or(&[][..], |d| d),
+            Some(Err(_)) => return polled,
+            None => &[],
+        };
+        if let Some((left, deny)) = self.limit {
+            let now = left.checked_sub(data.len() as u64);
+            self.limit = now.map(|left| (left, deny));
+            if now.is_none() {
+                lock(&self.late).get_or_insert(Found::Big);
+                if deny {
+                    *lock(&self.late) = Some(Found::Big);
+                    if let Some(rest) = self.inner.take() {
+                        drain(rest);
+                    }
+                    return std::task::Poll::Ready(Some(Err("cuerpo demasiado grande".into())));
+                }
+            }
+        }
+        if self.scanner.as_ref().is_none_or(Scanner::done) {
+            return polled;
+        }
+        let end = frame.is_none() || ended;
+        let old = self.skip.min(data.len());
+        self.skip -= old;
+        let scanner = self.scanner.as_mut();
+        let pieces = scanner.map_or(vec![], |s| s.feed(&data[old..], end));
+        if let Some(hit) = self.screen.look(&pieces) {
+            let stops = self.screen.stops(&hit);
+            // si ya se había anotado algo leve, gana lo que se rechaza
+            let mut late = lock(&self.late);
+            if stops || late.is_none() {
+                *late = Some(Found::Hit(hit));
+            }
+            drop(late);
+            if stops {
+                if let Some(rest) = self.inner.take() {
+                    drain(rest);
+                }
+                return std::task::Poll::Ready(Some(Err("rechazado por el WAF".into())));
+            }
+        }
+        polled
+    }
+    fn is_end_stream(&self) -> bool {
+        self.inner.as_ref().is_none_or(Body::is_end_stream)
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner
+            .as_ref()
+            .map_or_else(hyper::body::SizeHint::default, Body::size_hint)
     }
 }
 
@@ -478,6 +691,7 @@ fn say(status: StatusCode, html: bool, code: &str, title: &str, message: &str) -
 fn refuse(verdict: Verdict, html: bool) -> Out {
     let status = match verdict {
         Verdict::Off => StatusCode::SERVICE_UNAVAILABLE,
+        Verdict::Big => StatusCode::PAYLOAD_TOO_LARGE,
         Verdict::Slow | Verdict::Wait | Verdict::Busy => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::FORBIDDEN,
     };

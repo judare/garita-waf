@@ -12,6 +12,7 @@ pub mod cli;
 pub mod cloud;
 pub mod config;
 pub mod engine;
+pub mod files;
 pub mod geo;
 pub mod identity;
 pub mod ip;

@@ -17,6 +17,7 @@ const ABOUT: Record<string, string> = {
   operator: tr('Meten operadores de Mongo o cambian objetos de JavaScript', 'Send Mongo operators or tamper with JavaScript objects'),
   xss: tr('Meten código para que corra en el navegador de otra persona', "Send code to run in someone else's browser"),
   tool: tr('Programas de ataque conocidos: sqlmap, nikto', 'Known attack tools: sqlmap, nikto'),
+  file: tr('Suben un programa o código, muchas veces como si fuera una foto. Se mira el nombre y el comienzo de cada archivo', 'Upload a program or code, often posing as a photo. The name and the start of each file are checked'),
 }
 /** Qué pasa con lo que se detecta. */
 const MEANS: Record<Mode, string> = {
@@ -34,7 +35,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
   const [single, setSingle] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const rules = value?.rules ?? []
-  const general = rules.filter((r) => ['flood', 'scan', 'country', 'network', 'origin'].includes(r.kind))
+  const general = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'origin'].includes(r.kind))
   const bots = rules.filter((r) => r.kind === 'bot')
   // salen solas cuando la app manda el dato que cada una necesita
   const accounts = rules.filter((r) => r.kind === 'identity')
@@ -333,7 +334,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                 <Line
                   key={r.id}
                   title={r.about}
-                  detail={r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt}
+                  detail={r.kind === 'file' ? tr('Bloquea la IP a los 10 en una hora', 'Blocks the IP after 10 in an hour') : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt}
                   count={r.count} onCount={() => find({ rule: r.id })}
                   end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
                 />

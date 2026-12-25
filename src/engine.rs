@@ -4,11 +4,12 @@ use crate::{
     activity::Activity,
     bots,
     config::{App, Config, Mode},
+    files::{self, Piece},
     geo::Geo,
     identity::{Identities, Session, Who},
     ip,
     lists::Lists,
-    rules::{self, Hit, Rule},
+    rules::{self, Hit, Kind, Rule},
     scripts::{Act, Scripts},
     stats::{Done, Seen, Stats, clip, device_of, route_of},
     store::{
@@ -108,6 +109,8 @@ struct Policy {
     countries_only: bool,
     networks: Vec<String>,
     traps: Vec<String>,
+    /// Lo que puede medir un cuerpo, en MB, donde la ruta no diga otra cosa
+    max_mb: u32,
 }
 
 impl Policy {
@@ -120,8 +123,76 @@ impl Policy {
         own.or(rules::default_mode(id)).unwrap_or(Mode::Block)
     }
 
+    /// ¿Se rechaza lo que encuentra esta regla, o solo se anota?
+    fn stops(&self, mode: Mode, rule: &Rule) -> bool {
+        mode == Mode::Block && self.rule(rule.id, &store::kind_name(rule.kind)) != Mode::Monitor
+    }
+
     fn applies(&self, rule: &'static Rule) -> bool {
         self.rule(rule.id, &store::kind_name(rule.kind)) != Mode::Off
+    }
+}
+
+/// Lo que hay que saber para revisar un cuerpo mientras pasa, sin volver al motor.
+pub struct Screen {
+    policy: Policy,
+}
+
+impl Screen {
+    /// Un archivo es lo que es: no espera a que el proyecto bloquee por el texto del cuerpo.
+    fn mode(&self, hit: &Hit) -> Mode {
+        if hit.rule.kind != Kind::File && self.policy.body == Mode::Monitor {
+            return Mode::Monitor;
+        }
+        self.policy.mode
+    }
+
+    pub fn stops(&self, hit: &Hit) -> bool {
+        self.policy.stops(self.mode(hit), hit.rule)
+    }
+
+    /// Lo que encuentra en estos pedazos; si algo se rechaza, eso.
+    pub fn look(&self, pieces: &[Piece]) -> Option<Hit> {
+        let applies = |rule: &'static Rule| self.policy.applies(rule);
+        let mut first = None;
+        for p in pieces {
+            let mut hit = files::inspect(&p.names, &p.kind, &p.head, &applies);
+            if hit.is_none() && !p.file {
+                let text = String::from_utf8_lossy(&p.head);
+                hit = files::embedded(&text, &applies);
+                // los del comienzo ya los vio `check_body`
+                if hit.is_none() && p.at >= rules::MAX_BODY && self.policy.body != Mode::Off {
+                    hit = rules::inspect_body(&text, false, &applies);
+                }
+            }
+            let Some(hit) = hit else { continue };
+            if self.stops(&hit) {
+                return Some(hit);
+            }
+            first.get_or_insert(hit);
+        }
+        first
+    }
+
+    /// Lo que puede medir el cuerpo, en MB, y si se rechaza al pasarse.
+    pub fn most(&self) -> Option<(u32, bool)> {
+        let policy = &self.policy;
+        let blocks = policy.mode == Mode::Block;
+        if policy.route.skip.iter().any(|k| k == rules::SIZE) {
+            return None;
+        }
+        if let Some(own) = policy.route.max_mb {
+            return Some((own, blocks));
+        }
+        match policy.rule(rules::SIZE, rules::SIZE) {
+            Mode::Off => None,
+            mode => Some((policy.max_mb, blocks && mode == Mode::Block)),
+        }
+    }
+
+    /// Los archivos en base64 de un texto.
+    pub fn embedded(&self, text: &str) -> Option<Hit> {
+        files::embedded(text, &|rule| self.policy.applies(rule))
     }
 }
 
@@ -137,6 +208,7 @@ struct Special {
     body: Option<Mode>,
     skip: Vec<String>,
     single: bool,
+    max_mb: Option<u32>,
 }
 
 /// De lo general (`* /v1/*`) a lo exacto: lo más específico manda en lo que diga, y lo que no diga lo hereda. Lo que no
@@ -172,6 +244,7 @@ fn special(own: &AppSettings, r: &Request) -> Special {
         }
         all.off |= s.off;
         all.single |= s.single;
+        all.max_mb = s.max_mb.or(all.max_mb);
         all.mode = s.mode.or(all.mode);
         all.body = s.body.or(all.body);
         all.skip.extend(s.skip.iter().cloned());
@@ -213,6 +286,8 @@ pub enum Verdict {
     Wait,
     /// 429: la misma cuenta tiene otra igual en curso
     Busy,
+    /// 413: el cuerpo es más grande de lo que acepta la ruta
+    Big,
 }
 
 /// El turno de una cuenta en una ruta: se suelta cuando la app responde.
@@ -315,6 +390,17 @@ impl Engine {
         )
     }
 
+    /// El tamaño máximo del proyecto en MB; `None` si la regla está apagada.
+    pub fn max_mb(&self, app: &str) -> Option<usize> {
+        let mode = {
+            let store = self.store();
+            let own = store.state.apps.get(app);
+            own.and_then(|o| o.rules.get(rules::SIZE)).copied()
+        };
+        let mode = mode.or(rules::default_mode(rules::SIZE));
+        (mode != Some(Mode::Off)).then(|| self.amount(app, rules::SIZE))
+    }
+
     fn policy(&self, r: &Request) -> Policy {
         let (project, body, flood) = self.settings(r.app);
         let store = self.store();
@@ -330,6 +416,10 @@ impl Engine {
             countries_only: own.is_some_and(|o| o.countries_only),
             networks: own.map(|o| o.networks.clone()).unwrap_or_default(),
             traps: own.map(|o| o.traps.clone()).unwrap_or_default(),
+            max_mb: own
+                .and_then(|o| o.amounts.get(rules::SIZE).copied())
+                .or(rules::amount_of(rules::SIZE).map(|a| a.normal))
+                .unwrap_or(u32::MAX),
             route,
         }
     }
@@ -1033,6 +1123,40 @@ impl Engine {
         Some(self.caught(r, client, mode, &policy, hit))
     }
 
+    /// Cómo se revisa lo que sube esta petición. `None` = no se revisa.
+    pub fn screen(&self, r: &Request) -> Option<Screen> {
+        let policy = self.policy(r);
+        let off = [policy.project, policy.mode].contains(&Mode::Off);
+        (!off && !self.is_friend(r, &ip::client_net(r.ip))).then_some(Screen { policy })
+    }
+
+    /// Anota lo que encontró `Screen`.
+    pub fn found(&self, r: &Request, screen: &Screen, hit: Hit) -> (Verdict, Seen) {
+        let mode = screen.mode(&hit);
+        self.caught(r, ip::client_net(r.ip), mode, &screen.policy, hit)
+    }
+
+    /// Un cuerpo de más de `most` MB. No bloquea la IP: casi siempre es alguien con un video.
+    pub fn too_big(&self, r: &Request, most: u32, deny: bool) -> (Verdict, Seen) {
+        let sample = format!("Más de {most} MB");
+        let client = ip::client_net(r.ip);
+        self.from(r, client, rules::SIZE, rules::SIZE, "body", &sample, deny);
+        if deny {
+            let mut store = self.store();
+            let hour = store.state.traffic.entry(now() / HOUR).or_default();
+            hour.entry(r.app.id.clone()).or_default().stopped += 1;
+        }
+        let verdict = if deny { Verdict::Big } else { Verdict::Pass };
+        let tag = if deny { "flood" } else { "origin" };
+        let seen = Seen {
+            kind: rules::SIZE.into(),
+            rule: rules::SIZE.into(),
+            sample,
+            ..Seen::plain(tag, deny)
+        };
+        (verdict, seen)
+    }
+
     /// Anota cómo terminó una petición. `status` = lo que recibió quien la hizo, si el WAF lo sabe.
     pub fn done(&self, r: &Request, seen: Seen, status: Option<u16>, ms: Option<u64>) {
         let private = r.app.private;
@@ -1231,7 +1355,7 @@ impl Engine {
     ) -> (Verdict, Seen) {
         let rule = hit.rule;
         let from_body = hit.part == rules::Part::Body;
-        let monitored = mode != Mode::Block || policy.rules.get(rule.id) == Some(&Mode::Monitor);
+        let monitored = !policy.stops(mode, rule);
         let action = if monitored {
             Action::Monitored
         } else if self.strike(&r.app.id, client, from_body, rule.instant) {

@@ -11,8 +11,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { api, busy, counted, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
-import { automated, browserName, machineOf, readAgent, systemName } from './agent'
+import { api, busy, counted, type By, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
+import { automated, browserName, machineOf, readAgent, systemName, signature } from './agent'
 import { BrandIcon } from './BrandIcon'
 import { KindIcon } from './KindIcon'
 import { remember, remembered } from './cache'
@@ -137,6 +137,7 @@ export function useLoad<T>(action: string, data: object, live = true) {
 }
 
 const PANEL: Record<keyof PanelFind, (r: Live, wanted: string) => boolean> = {
+  sign: (r, v) => signature(r.agent) === v,
   system: (r, v) => systemName(r.agent) === v,
   browser: (r, v) => browserName(r.agent) === v,
   net: (r, v) => (v === 'none' ? !r.nets.length : r.nets.some((n) => n === v)),
@@ -935,7 +936,51 @@ const Branded = ({ name, other }: { name: string; other: string }) => (
 )
 
 /** Con qué entró, por partes si se entiende; lo que mandó tal cual, solo si se pide. */
-export function AgentProps({ agent }: { agent: string }) {
+/** Un botón de un solo dibujo al lado de un dato; dice qué hace al pasar el cursor. */
+export const IconButton = ({ label, icon, on, tone = 'ink', disabled, onClick }: { label: string; icon: 'block' | 'trust' | 'find'; /** Ya está así: tocarlo lo quita */ on?: boolean; tone?: 'bad' | 'good' | 'ink'; disabled?: boolean; onClick: () => void }) => {
+  const tones = { bad: ['text-bad bg-bad/15', 'hover:text-bad hover:bg-bad/[.12]'], good: ['text-good bg-good/15', 'hover:text-good hover:bg-good/[.12]'], ink: ['text-ink bg-fill/[.1]', 'hover:text-ink hover:bg-fill/[.08]'] }[tone]
+  return (
+    <button type="button" aria-label={label} aria-pressed={on} data-tip={label} disabled={disabled} onClick={onClick} className={`tip tip-end -my-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-40 ${on ? tones[0] : `text-ink-3 ${tones[1]}`}`}>
+      <svg viewBox="0 0 20 20" aria-hidden className="h-[17px] w-[17px] fill-none stroke-current stroke-[1.6]" strokeLinecap="round" strokeLinejoin="round">
+        {icon === 'block' ? (
+          <>
+            <circle cx="10" cy="10" r="7" />
+            <path d="m5.1 5.1 9.8 9.8" />
+          </>
+        ) : icon === 'trust' ? (
+          <path d="m4 10.6 4 4 8-9" />
+        ) : (
+          <>
+            <circle cx="8.8" cy="8.8" r="5.4" />
+            <path d="m12.9 12.9 4 4" />
+          </>
+        )}
+      </svg>
+    </button>
+  )
+}
+
+/** Quién es el programa, y su firma si hay dónde buscarla. */
+export function AgentProps({ agent, onSign }: { agent: string; onSign?: (sign: string) => void }) {
+  const sign = signature(agent)
+  return (
+    <>
+      <ProgramProps agent={agent} />
+      {onSign && (
+        <Prop label={tr('Firma', 'Signature')}>
+          <span className="flex items-center gap-1">
+            <span className="min-w-0 flex-1" title={tr('La misma para todas las solicitudes con este User-Agent', 'The same for every request with this User-Agent')}>
+              <Mono>{sign}</Mono>
+            </span>
+            <IconButton icon="find" label={tr('Ver las de esta firma', 'See this signature')} onClick={() => onSign(sign)} />
+          </span>
+        </Prop>
+      )}
+    </>
+  )
+}
+
+function ProgramProps({ agent }: { agent: string }) {
   const [raw, setRaw] = useState(false)
   const read = readAgent(agent)
   const robot = automated(agent)
@@ -983,18 +1028,21 @@ export const RiskChip = ({ risk }: { risk?: string | null }) =>
 export const whoName = (w?: Who) => (w ? [...new Set([w.userName ?? w.userId, w.customerName ?? w.customerId].filter(Boolean))].join(' · ') : '')
 
 /** De quién es la sesión, si la app lo dijo. */
-export function WhoProps({ who: w }: { who?: Who }) {
+export function WhoProps({ who: w, action }: { who?: Who; /** Lo que se puede hacer con cada uno, a la derecha */ action?: (by: By) => ReactNode }) {
   if (!w) return null
-  const named = (name: string | null, id: string | null) => (
+  const named = (name: string | null, id: string | null, by: By) => (
     <>
-      {name ?? id}
+      <span className="flex items-center gap-1">
+        <span className="min-w-0 flex-1">{name ?? id}</span>
+        {id && action?.(by)}
+      </span>
       {name && id && <span className="block break-all pt-0.5 font-mono text-[11px] leading-4 text-ink-3">{id}</span>}
     </>
   )
   return (
     <>
-      {(w.customerId || w.customerName) && <Prop label={tr('Cliente', 'Customer')}>{named(w.customerName, w.customerId)}</Prop>}
-      {(w.userId || w.userName) && <Prop label={tr('Usuario', 'User')}>{named(w.userName, w.userId)}</Prop>}
+      {(w.customerId || w.customerName) && <Prop label={tr('Cliente', 'Customer')}>{named(w.customerName, w.customerId, 'customer')}</Prop>}
+      {(w.userId || w.userName) && <Prop label={tr('Usuario', 'User')}>{named(w.userName, w.userId, 'user')}</Prop>}
       {(w.role || w.staff) && <Prop label={tr('Rol', 'Role')}>{[w.role, w.staff && tr('del equipo', 'staff')].filter(Boolean).join(' · ')}</Prop>}
       {w.risk && <Prop label={tr('Riesgo', 'Risk')}>{[RISKS[w.risk] ?? w.risk, ...w.riskReasons].join(' · ')}</Prop>}
     </>
@@ -1017,7 +1065,7 @@ export const Ip = ({ ip, nets, agent }: { ip: string; nets: ('tor' | 'vpn')[]; /
 )
 
 /** Dónde está una IP y quién le da internet, en el detalle de algo. */
-export const FromProps = ({ o }: { o: Origin }) => (
+export const FromProps = ({ o, internet }: { o: Origin; /** Lo que se puede hacer con el proveedor */ internet?: ReactNode }) => (
   <>
     {o.place && (
       <Prop label={tr('Desde', 'From')}>
@@ -1026,7 +1074,12 @@ export const FromProps = ({ o }: { o: Origin }) => (
     )}
     {o.isp && (
       <Prop label="Internet">
-        {o.isp} {o.asn && <span className="pl-1 text-ink-3">AS{o.asn}</span>}
+        <span className="flex items-center gap-1">
+          <span className="min-w-0 flex-1">
+            {o.isp} {o.asn && <span className="pl-1 text-ink-3">AS{o.asn}</span>}
+          </span>
+          {internet}
+        </span>
       </Prop>
     )}
     {(o.vpn || o.nets.includes('vpn')) && <Prop label="VPN">{o.vpn ?? <span className="text-ink-3">{tr('No se sabe cuál', 'Unknown which')}</span>}</Prop>}

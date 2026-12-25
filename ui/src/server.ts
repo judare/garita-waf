@@ -115,6 +115,23 @@ const EN: Record<string, string> = {
   'Objetos de Python en plantillas': 'Python objects in templates',
   'Datos internos de la nube: 169.254.169.254': 'Cloud internal data: 169.254.169.254',
   'XXE: entidades de XML que leen archivos': 'XXE: XML entities that read files',
+  'Funciones del servidor: xp_cmdshell, UTL_HTTP': 'Server functions: xp_cmdshell, UTL_HTTP',
+  'Filtros de LDAP y XPath: *)(uid=*': 'LDAP and XPath filters: *)(uid=*',
+  'Objetos serializados de Java, PHP o Node': 'Serialized Java, PHP or Node objects',
+  'Expresiones de Java: Spring4Shell, OGNL, SpEL': 'Java expressions: Spring4Shell, OGNL, SpEL',
+  'Código en plantillas: Twig, FreeMarker, ERB': 'Code in templates: Twig, FreeMarker, ERB',
+  'Inclusiones del servidor: <!--#exec': 'Server-side includes: <!--#exec',
+  'Páginas metidas en un dato: data:text/html': 'Pages inside a value: data:text/html',
+  'Tamaño máximo de lo que se envía, en MB': 'Largest request body, in MB',
+  'Responde 413 sin bloquear la IP. En Rutas se puede cambiar para una sola': 'Answers 413 without blocking the IP. Routes can change it for a single one',
+  'Virus de prueba (EICAR)': 'Test virus (EICAR)',
+  'Programas: .exe, .msi, .jar, Linux, macOS, aunque digan ser una foto': 'Programs: .exe, .msi, .jar, Linux, macOS, even if they claim to be a photo',
+  'Páginas de servidor: .php, .jsp, .asp, o su código en una imagen': 'Server pages: .php, .jsp, .asp, or their code inside an image',
+  'Imágenes y PDF que por dentro son una página o un programa': 'Images and PDFs that are really a page or a program',
+  'Imágenes SVG con JavaScript': 'SVG images with JavaScript',
+  'Documentos de Office con macros: .xlsm, .docm': 'Office documents with macros: .xlsm, .docm',
+  'Scripts: .sh, .bat, .ps1': 'Scripts: .sh, .bat, .ps1',
+  'Comprimidos con un programa adentro': 'Archives with a program inside',
   'Letras de otra época para esconder el texto: IBM037, UTF-7': 'Old character sets used to hide text: IBM037, UTF-7',
 }
 /** Los que llevan una cifra o una ruta. */
@@ -126,6 +143,7 @@ const SHAPES: [RegExp, string][] = [
   [/La ruta respondió (\d+)/, 'The route answered $1'],
   [/Más de (\d+) por minuto en /, 'Over $1 per minute on '],
   [/Más de (\d+) solicitudes en un minuto/, 'Over $1 requests in a minute'],
+  [/^Más de (\d+) MB$/, 'Over $1 MB'],
   [/(\d+) respuestas de rutas que no existen en 5 minutos/, '$1 responses from routes that do not exist in 5 minutes'],
 ]
 /** En qué campos viene: los demás son datos y no se tocan. */

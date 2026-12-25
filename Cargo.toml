@@ -39,6 +39,7 @@ include_dir = { version = "0.7", optional = true }
 maxminddb = { version = "0.24", features = ["mmap"] }
 percent-encoding = "2"
 regex = "1"
+memchr = "2"
 # el de TLS se escoge a mano: ring compila para el servidor con zig
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive", "rc"] }

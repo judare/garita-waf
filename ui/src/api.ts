@@ -160,6 +160,8 @@ export type Project = {
   mode: Mode
   body: Mode
   flood_per_minute: number
+  /** Tamaño máximo del cuerpo; `null` = sin límite. Un agente anterior a la 1.2.0 no lo manda */
+  max_mb?: number | null
   /** Cómo va la ruta que dice de quién es cada sesión; `null` si no tiene */
   identity: { asked: number; failed: number; failing: boolean; message: string | null } | null
   day: Traffic & { errors: number }
@@ -216,6 +218,8 @@ export type RouteSettings = {
   skip: string[]
   /** Una a la vez por usuario */
   single: boolean
+  /** Tamaño máximo del cuerpo; sin él, el del proyecto */
+  max_mb?: number
 }
 export type Route = {
   route: string
@@ -236,6 +240,8 @@ export type Past = {
 export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string } & PanelFind
 /** Esto lo filtra el panel, no el servidor (`inPanel` en `kit.tsx`). */
 export type PanelFind = {
+  /** `signature` de `agent.ts` */
+  sign?: string
   system?: string
   browser?: string
   /** `none`: ni Tor ni VPN */

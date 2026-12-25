@@ -42,6 +42,8 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M10 2.3v4M10 13.7v4M2.3 10h4M13.7 10h4" />
     </>
   ),
+  // hoja con aviso
+  file: <path d="M11.6 2.7H6.4a2 2 0 0 0-2 2v10.6a2 2 0 0 0 2 2h7.2a2 2 0 0 0 2-2V6.7zM11.6 2.7v4h4M10 9.4v2.8M10 14.6v.01" />,
   // capas de cebolla
   tor: (
     <>
@@ -59,6 +61,8 @@ const ICONS: Record<string, ReactNode> = {
   ),
   // rayo
   flood: <path d="M11.2 2.5 4.3 11.4h5l-.7 6.1 7.1-8.9h-5.1z" />,
+  // regla
+  size: <path d="M2.6 6.6h14.8v6.8H2.6zM6 6.6v2.8M9 6.6v3.8M12 6.6v2.8M15 6.6v2.8" />,
   // a ver qué hay
   scan: (
     <>

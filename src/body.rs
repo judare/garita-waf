@@ -17,6 +17,7 @@ pub struct Reader {
     encoding: String,
     /// Tal cual lo dice quien lo manda
     charset: String,
+    xml: bool,
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -39,10 +40,15 @@ pub fn reader(headers: &HeaderMap) -> Option<Reader> {
     };
     let format = match lower.split(';').next().unwrap_or("").trim() {
         "application/x-www-form-urlencoded" => Format::Form,
-        "multipart/form-data" => Format::Parts(param("boundary").filter(|b| !b.is_empty())?),
+        k if k.starts_with("multipart/") => {
+            Format::Parts(param("boundary").filter(|b| !b.is_empty())?)
+        }
+        // sin decir qué es, muchas apps lo leen como JSON
+        "" | "application/graphql" => Format::Text,
         k if k.ends_with("json") || k.ends_with("xml") || k.starts_with("text/") => Format::Text,
         _ => return None,
     };
+    let xml = lower.split(';').next().unwrap_or("").ends_with("xml");
     let charset = param("charset").unwrap_or_default().to_ascii_lowercase();
     Some(Reader {
         format,
@@ -50,6 +56,7 @@ pub fn reader(headers: &HeaderMap) -> Option<Reader> {
             .trim()
             .to_ascii_lowercase(),
         charset,
+        xml,
     })
 }
 
@@ -83,6 +90,7 @@ impl Reader {
         let text = self.decode(&open);
         match &self.format {
             Format::Parts(boundary) => fields(&text, boundary),
+            Format::Text if self.xml => entities(&text),
             Format::Text => unescape(&text),
             Format::Form => text,
         }
@@ -124,6 +132,13 @@ fn fields(text: &str, boundary: &str) -> String {
             continue;
         };
         let lower = head.to_ascii_lowercase();
+        // el nombre del campo también lo escribe quien ataca: `user[$ne]`
+        if let Some(at) = lower.find(" name").filter(|_| lower.contains("form-data")) {
+            let name = head[at..].split_once('=').map_or("", |(_, v)| v);
+            let name = name.trim_start().trim_start_matches('"');
+            out.push_str(name.split(['"', '\r', ';']).next().unwrap_or(""));
+            out.push('\n');
+        }
         if let Some(at) = lower.find("filename") {
             let name = head[at..].split_once('=').map_or("", |(_, v)| v);
             out.push_str(
@@ -141,8 +156,42 @@ fn fields(text: &str, boundary: &str) -> String {
     out
 }
 
+/// `&#39;` es una comilla para quien lea el XML. `&lt;` se deja: así se escribe bien un texto que habla de HTML.
+fn entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        // el más largo es `&#x10ffff;`
+        let end = rest.bytes().take(12).position(|b| b == b';');
+        let found = end.and_then(|end| {
+            let name = &rest[1..end];
+            let c = match (name.strip_prefix("#x"), name.strip_prefix('#')) {
+                (Some(hex), _) => char::from_u32(u32::from_str_radix(hex, 16).ok()?)?,
+                (_, Some(n)) => char::from_u32(n.parse().ok()?)?,
+                _ => match name {
+                    "apos" => '\'',
+                    "quot" => '"',
+                    "amp" => '&',
+                    _ => return None,
+                },
+            };
+            Some((c, end))
+        });
+        if let Some((c, end)) = found {
+            out.push(c);
+            rest = &rest[end + 1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out + rest
+}
+
 /// `\u0027` es una comilla para quien lea el JSON.
-fn unescape(text: &str) -> String {
+pub fn unescape(text: &str) -> String {
     if !text.contains('\\') {
         return text.into();
     }
@@ -216,7 +265,12 @@ mod tests {
         let form = "--X\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nuno\r\n--X\r\nContent-Disposition: form-data; name=\"f\"; FileName=\"../a.txt\"\r\n\r\ncontenido\r\n--X--";
         assert_eq!(
             read("multipart/form-data; boundary=\"X\"", "", form.as_bytes()),
-            "uno\n../a.txt\n"
+            "q\nuno\nf\n../a.txt\n"
         );
+        assert_eq!(
+            read("text/xml", "", b"1&#39;&#x20;&lt;b&gt; &apos;R&D"),
+            "1' &lt;b&gt; 'R&D"
+        );
+        assert_eq!(read("", "", b"{}"), "{}");
     }
 }

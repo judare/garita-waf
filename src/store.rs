@@ -231,6 +231,9 @@ pub struct RouteSettings {
     pub skip: Vec<String>,
     /// Aquí vale la regla `rules::RACE`: una a la vez por usuario
     pub single: bool,
+    /// Lo que puede medir el cuerpo aquí, en MB. Con él vale siempre, esté como esté la regla `rules::SIZE`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_mb: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]

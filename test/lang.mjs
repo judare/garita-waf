@@ -13,6 +13,7 @@ const said = [
   ...all(rust('admin'), String.raw`row\([^;]*?json!\([^)]*\),\s*TEXT`),
   ...all(rust('admin'), String.raw`\["detail"\] = json!\(TEXT\)`),
   ...all(rust('rules'), String.raw`rule\(\s*"[^"]+",\s*\w+,\s*\w+,\s*TEXT`),
+  ...all(rust('rules'), String.raw`\bfile\(\s*"[^"]+",\s*TEXT`),
   ...all(rust('rules'), String.raw`(?:about|detail): TEXT`),
   ...all(rust('bots'), String.raw`bot\(\s*"[^"]+",\s*TEXT,\s*TEXT`),
   ...all(rust('identity'), String.raw`(?:String::from\(|Err\()TEXT`),
@@ -22,7 +23,7 @@ const said = [
 const SAME = new Set([
   'WordPress, Joomla, Drupal, Magento', 'UNION SELECT', "' OR '1'='1", 'OR 1=1', 'SLEEP, BENCHMARK, WAITFOR', 'EXTRACTVALUE, LOAD_FILE, INTO OUTFILE',
   'Log4Shell: ${jndi:…}', 'Shellshock: () { :; };', 'php://, gopher://, file:///etc', '<script>, <iframe>', 'javascript:', 'onerror=, onload=',
-  'sqlmap, nuclei, ffuf, nikto, Artex…', 'Puppeteer, Playwright, Selenium, PhantomJS', 'Error', 'Not found\\n', 'text/plain',
+  'sqlmap, nuclei, ffuf, nikto, Artex…', 'Puppeteer, Playwright, Selenium, PhantomJS', 'HAVING 1=1', 'Error', 'Not found\\n', 'text/plain',
 ])
 const known = read('ui/src/server.ts')
 const missing = [...new Set(said)].filter((text) => !SAME.has(text) && !known.includes(`${text}': '`) && !known.includes(`${text}": "`) && !known.includes(`  ${text}: '`))

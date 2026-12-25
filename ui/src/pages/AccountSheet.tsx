@@ -168,7 +168,7 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
   )
 }
 
-function BlockAccount({ app, account: a, onDone, onClose }: { app: string; account: AccountId; onDone: () => void; onClose: () => void }) {
+export function BlockAccount({ app, account: a, onDone, onClose }: { app: string; account: AccountId; onDone: () => void; onClose: () => void }) {
   const [time, setTime] = useState<string>('10080')
   const [ips, setIps] = useState<string>('yes')
   const name = a.name ?? a.id

@@ -388,6 +388,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "route": text("POST /v1/auth/login, or /v1/auth/* for everything under it"),
                 "reset": flag("Back to normal: removes all its settings"),
                 "limit": number("Requests per minute per IP. 0 = no own limit"),
+                "max_mb": number("Largest request body, in MB. 0 = like the project"),
                 "off": flag("Answers 503 to everyone"),
                 "access": one_of(&["all", "trusted"], "trusted = only `groups` and full-trust IPs"),
                 "groups": texts("Group ids that may enter"),
@@ -815,10 +816,11 @@ impl Call<'_> {
             settings = json!({});
         }
         for name in [
-            "limit", "off", "access", "groups", "mode", "body", "skip", "single",
+            "limit", "max_mb", "off", "access", "groups", "mode", "body", "skip", "single",
         ] {
             if let Some(value) = args.0.get(name) {
-                let normal = *value == "project" || (name == "limit" && *value == 0);
+                let normal =
+                    *value == "project" || (["limit", "max_mb"].contains(&name) && *value == 0);
                 settings[name] = if normal { Value::Null } else { value.clone() };
             }
         }

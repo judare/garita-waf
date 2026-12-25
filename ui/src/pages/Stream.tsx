@@ -1,12 +1,13 @@
 import { memo, useEffect, useState, type ReactNode } from 'react'
-import { api, type AccountRow, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
+import { api, type AccountDetail, type AccountRow, type Block, type Count, type Find, type Live, type Search, type TrafficDetail, type Trusted } from '../api'
 import { download, isoDate } from '../csv'
 import { deviceName, country, fullDate, millis, number, ruleName, TAGS, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
-import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
-import { AccountSheet, accountOf } from './AccountSheet'
+import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, IconButton, Ip, Mono, PageTitle, Part, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { AccountSheet, accountOf, BlockAccount, type AccountId } from './AccountSheet'
+import { Networks } from './Networks'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
 
@@ -30,6 +31,7 @@ const FILTERS = [
   ['route', (v: string) => v],
   ['cc', country],
   ['device', deviceName],
+  ['sign', (v: string) => tr(`Firma ${v}`, `Signature ${v}`)],
   ['system', (v: string) => v],
   ['browser', (v: string) => v],
   ['net', (v: string) => NETS.find(([id]) => id === v)?.[1] ?? v],
@@ -373,10 +375,21 @@ export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => v
         <Prop label={tr('Hora', 'Time')}>{fullDate(r.at)}</Prop>
         <Prop label={tr('Respuesta', 'Response')}>{r.status ?? tr('La da nginx: el WAF no la ve', 'Given by nginx: the WAF does not see it')}</Prop>
         {r.ms !== null && <Prop label={tr('Tiempo', 'Time')}>{millis(r.ms)}</Prop>}
-        <Prop label="IP">{r.ip ? <Ip ip={r.ip} nets={r.nets} /> : tr('No se guarda en este proyecto', 'Not kept on this project')}</Prop>
-        <FromProps o={r} />
-        <WhoProps who={r.who} />
-        {r.ip && <AgentProps agent={r.agent} />}
+        <Prop label="IP">
+          {r.ip ? (
+            <span className="flex items-center gap-1">
+              <span className="min-w-0 flex-1">
+                <Ip ip={r.ip} nets={r.nets} />
+              </span>
+              <Decide app={p.app} ip={r.ip} />
+            </span>
+          ) : (
+            tr('No se guarda en este proyecto', 'Not kept on this project')
+          )}
+        </Prop>
+        <FromProps o={r} internet={r.ip && <Provider app={p.app} ip={r.ip} />} />
+        <WhoProps who={r.who} action={(by) => r.who && <DecideAccount app={p.app} account={by === 'user' ? { by, id: r.who.userId!, name: r.who.userName } : { by, id: r.who.customerId!, name: r.who.customerName }} />} />
+        {r.ip && <AgentProps agent={r.agent} onSign={(sign) => (p.onWanted({ sign }), p.onClose())} />}
         {r.rule && (
           <Prop label={tr('Regla', 'Rule')}>
             <Mono>{r.rule}</Mono>
@@ -396,24 +409,11 @@ export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => v
           </TextButton>
           {account && (
             <TextButton tone="accent" onClick={() => setAccount(true)}>
-              {tr('Ver o bloquear la cuenta', 'See or block the account')}
+              {tr('Ver la cuenta', 'See the account')}
             </TextButton>
           )}
           <TextButton onClick={() => p.find({ q: r.ip })}>
             {tr('Sus ataques', 'Its attacks')}
-          </TextButton>
-          <TextButton
-            onClick={() => void act('trust', { app: p.app, ip: r.ip, note: tr('Desde Stream', 'From Stream') }, tr(`${r.ip} es de confianza`, `${r.ip} is trusted`))}
-          >
-            {tr('Es de confianza', 'Trust it')}
-          </TextButton>
-          <TextButton
-            tone="bad"
-            onClick={() =>
-              void act('block', { app: p.app, ip: r.ip, note: tr('Desde Stream', 'From Stream'), minutes: 10_080 }, tr(`${r.ip} bloqueada 7 días`, `${r.ip} blocked for 7 days`))
-            }
-          >
-            {tr('Bloquear 7 días', 'Block 7 days')}
           </TextButton>
         </div>
       )}
@@ -421,5 +421,96 @@ export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => v
         <AccountSheet app={p.app} account={account} onStream={(f) => (p.onWanted(f), p.onClose())} onClose={() => setAccount(false)} />
       )}
     </Sheet>
+  )
+}
+
+/** Al lado de una IP: bloquearla o confiar en ella. Prendido = ya está así, y tocarlo lo quita. */
+function Decide({ app, ip }: { app: string; ip: string }) {
+  const { value: held, reload: reloadHeld } = useLoad<{ blocks: Block[] }>('blocks', { app }, false)
+  const { value: known, reload: reloadKnown } = useLoad<Trusted>('trusted', { app }, false)
+  const blocked = !!held?.blocks.some((b) => b.ip === ip && (b.all || b.app === app))
+  const trusted = !!known?.trusted.some((t) => t.ip === ip)
+  const [busy, setBusy] = useState(false)
+  const set = async (action: string, data: object, done: string) => {
+    setBusy(true)
+    await act(action, { app, ip, ...data }, done)
+    await Promise.all([reloadHeld(), reloadKnown()])
+    setBusy(false)
+  }
+  const note = tr('Desde Stream', 'From Stream')
+  const wait = busy || !held || !known
+  return (
+    <>
+      <IconButton
+        icon="block"
+        tone="bad"
+        on={blocked}
+        disabled={wait}
+        label={blocked ? tr('Dejar entrar', 'Allow') : tr('Bloquear 7 días', 'Block 7 days')}
+        onClick={() => void (blocked ? set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) : set('block', { note, minutes: 10_080 }, tr(`${ip} bloqueada 7 días`, `${ip} blocked for 7 days`)))}
+      />
+      <IconButton
+        icon="trust"
+        tone="good"
+        on={trusted}
+        disabled={wait}
+        label={trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}
+        onClick={() => void (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`)))}
+      />
+    </>
+  )
+}
+
+/** Al lado del proveedor. No se bloquea con un toque: abre la lista, que dice a cuánta gente deja por fuera. */
+function Provider({ app, ip }: { app: string; ip: string }) {
+  const { value, reload } = useLoad<{ networks: { out: boolean }[] }>('networks', { app, ip }, false)
+  const [open, setOpen] = useState(false)
+  const out = !!value?.networks.some((n) => n.out)
+  return (
+    <>
+      {out ? (
+        <IconButton icon="trust" tone="good" label={tr('Está bloqueado: dejarlo entrar', 'It is blocked: allow it')} onClick={() => setOpen(true)} />
+      ) : (
+        <IconButton icon="block" tone="bad" label={tr('Bloquear proveedor', 'Block provider')} onClick={() => setOpen(true)} />
+      )}
+      {open && <Networks app={app} ip={ip} onChange={() => void reload()} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+/** Al lado de un usuario o un cliente. Bloquear pregunta por cuánto y si también sus IP; desbloquear es un toque. */
+function DecideAccount({ app, account: a }: { app: string; account: AccountId }) {
+  const { value, reload } = useLoad<AccountDetail>('account', { app, by: a.by, id: a.id }, false)
+  const [blocking, setBlocking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const has = (list?: { by: string }[]) => !!list?.some((o) => o.by === a.by)
+  const [blocked, trusted] = [has(value?.blocks), has(value?.trusts)]
+  const name = a.name ?? a.id
+  const set = async (action: string, done: string) => {
+    setBusy(true)
+    await act(action, { app, by: a.by, id: a.id, name: a.name }, done)
+    await reload()
+    setBusy(false)
+  }
+  return (
+    <>
+      <IconButton
+        icon="block"
+        tone="bad"
+        on={blocked}
+        disabled={!value || busy}
+        label={blocked ? tr('Dejar entrar', 'Allow') : a.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}
+        onClick={() => (blocked ? void set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`)) : setBlocking(true))}
+      />
+      <IconButton
+        icon="trust"
+        tone="good"
+        on={trusted}
+        disabled={!value || busy}
+        label={trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}
+        onClick={() => void set(trusted ? 'distrust-account' : 'trust-account', trusted ? tr(`${name} se revisa de nuevo`, `${name} is checked again`) : tr(`${name} ya no se revisa`, `${name} is no longer checked`))}
+      />
+      {blocking && <BlockAccount app={app} account={a} onDone={() => void reload()} onClose={() => setBlocking(false)} />}
+    </>
   )
 }

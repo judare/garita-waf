@@ -37,6 +37,7 @@ const FIELDS: Record<string, string> = {
   amount: tr('Desde cuánto', 'Threshold'),
   traps: tr('Rutas trampa', 'Trap paths'),
   limit: tr('Límite por minuto', 'Limit per minute'),
+  max_mb: tr('Tamaño máximo, en MB', 'Largest body, in MB'),
   access: tr('Quién entra', 'Who gets in'),
   off: tr('Apagada', 'Off'),
   groups: tr('Grupos', 'Groups'),

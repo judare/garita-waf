@@ -223,6 +223,11 @@ html:has(dialog:modal) {
   pointer-events: none;
 }
 /* contra el borde izquierdo: centrado se cortaría */
+.tip-end:hover::after {
+  left: auto;
+  right: 0;
+  translate: 0;
+}
 .tip-start:hover::after {
   left: 0;
   translate: 0;

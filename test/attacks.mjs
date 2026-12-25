@@ -3,8 +3,9 @@ import http from 'node:http'; import { spawn } from 'node:child_process'; import
 process.title='waf-attacks'
 const dir=mkdtempSync(join(tmpdir(),'waf-bench-'))
 writeFileSync(join(dir,'waf.toml'),`proxy_listen="127.0.0.1:5700"\ncheck_listen="127.0.0.1:5702"\ndata_dir="${dir}/data"\nlists="${dir}"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5701"\nbody="block"\nflood_per_minute=3000\n`)
+const whole=[]
 const known=new Set(['/','/api','/health','/v1/auth/session','/v1/users/list','/search','/chat','/upload','/login'])
-http.createServer((q,r)=>{ q.resume(); q.on('end',()=>{ const p=q.url.split('?')[0]; r.writeHead(known.has(p)||/^\/v1\/sites\/icon\/a/.test(p)?200:404,{'content-type':'application/json'}); r.end('{"ok":true}') }) }).listen(5701)
+http.createServer((q,r)=>{ let size=0; q.on('data',d=>size+=d.length); q.on('error',()=>{}); q.on('end',()=>{ whole.push(size); const p=q.url.split('?')[0]; r.writeHead(known.has(p)||/^\/v1\/sites\/icon\/a/.test(p)?200:404,{'content-type':'application/json'}); r.end('{"ok":true}') }) }).listen(5701)
 const waf=spawn(process.argv[2],[join(dir,'waf.toml')],{stdio:['ignore','ignore','inherit']})
 process.on('exit',()=>waf.kill())
 // hasta que abra el puerto: con la máquina ocupada tarda más. Si no arranca (otro ya lo tiene), no se prueba al otro
@@ -18,7 +19,19 @@ const e=encodeURIComponent, J={'content-type':'application/json'}, F={'content-t
 const q=(s)=>[s,`/search?q=${e(s)}`], j=(s,h={})=>['json '+s,'/chat',{method:'POST',headers:{...J,...h},body:s.startsWith('{')&&s.includes('":')?s:JSON.stringify({q:s})}]
 const inj="1' OR '1'='1", esc=(s)=>[...s].map(c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')).join('')
 const wide=(s)=>Buffer.from(s,'utf16le'), swap=(b)=>Buffer.from(b).swap16()
+// lo que se sube: `up` en un formulario, `raw` como todo el cuerpo
+const M={'content-type':'multipart/form-data; boundary=b'}, part=(name,data,type='application/octet-stream')=>Buffer.concat([Buffer.from(`--b\r\nContent-Disposition: form-data; name="f"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`),Buffer.from(data),Buffer.from('\r\n')]), field=(v,name='q')=>Buffer.from(`--b\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${v}\r\n`)
+const form=(name,...parts)=>[name,'/upload',{method:'POST',headers:M,body:Buffer.concat([...parts,Buffer.from('--b--\r\n')])}], raw=(name,body,type,h={})=>[name,'/upload',{method:'POST',headers:{'content-type':type,...h},body}]
+const EXE=Buffer.alloc(3000); EXE.write('MZ'); EXE[0x3c]=0x80; EXE.write('PE',0x80); const BIG=Buffer.alloc(2_500_000,120), JPG=Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(5000,7)])
+const zip=(...names)=>Buffer.concat(names.map(n=>{ const b=Buffer.alloc(30); b.write('PK\x03\x04','latin1'); b.writeUInt16LE(n.length,26); return Buffer.concat([b,Buffer.from(n)]) }))
 const attacks=[
+ form('exe',part('a.bin',EXE)),form('exe como foto',part('foto.jpg',EXE,'image/jpeg')),form('exe tras 2 MB',part('foto.jpg',Buffer.concat([JPG,BIG]),'image/jpeg'),part('b.jpg',EXE)),form('exe por su nombre',part('factura.pdf.exe','x')),
+ form('php',part('a.php','x')),form('php en gif',part('a.gif','GIF89a<?php system($_GET[1]) ?>','image/gif')),form('html en png',part('a.png','<html><script>x</script>','image/png')),form('svg con script',part('a.svg','<svg onload=alert(1)>','image/svg+xml')),form('eicar',part('a.txt','X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')),
+ raw('exe directo',EXE,'application/octet-stream'),raw('exe directo como foto',EXE,'image/png'),raw('exe directo de 2 MB',Buffer.concat([EXE,BIG]),'application/zip'),raw('exe directo en trozos',[EXE.subarray(0,1),EXE.subarray(1,300),EXE.subarray(300)],'image/png',{'transfer-encoding':'chunked'}),raw('php directo con nombre','x','image/png',{'content-disposition':'attachment; filename="a.php"'}),
+ j(JSON.stringify({f:'data:image/png;base64,'+EXE.toString('base64')})),j(JSON.stringify({f:EXE.toString('base64')})),form('exe en base64 en un campo',field('data:image/png;base64,'+EXE.toString('base64'))),
+ form('campo tras un archivo de 2 MB',part('foto.jpg',Buffer.concat([JPG,BIG])),field(inj)),form('nombre de campo',field('x','user[$ne]')),form('json escapado en un campo',field(`{"q":"${esc(inj)}"}`)),
+ ['json en la consulta, escapado',`/search?q=${e(`{"q":"${esc(inj)}"}`)}`],j(JSON.stringify({q:JSON.stringify({a:1}).replace('1',`"${esc(inj)}"`)})),j(JSON.stringify({q:e(inj)})),['json sin content-type','/chat',{method:'POST',body:JSON.stringify({q:inj})}],['xml con entidades','/chat',{method:'POST',headers:{'content-type':'application/xml'},body:'<a>1&#39; UNI&#79;N SELECT 1</a>'}],
+ ...['rO0ABXNyABFqYXZhLnV0aWwuSGFzaE1hcA','O:8:"stdClass":1:{s:1:"a";i:1;}','{"rce":"_$$ND_FUNC$$_function(){}()"}','class.module.classLoader.resources.context=x','%{(#_memberAccess["allowStaticMethodAccess"]=true)}','T(java.lang.Runtime).getRuntime().exec("id")','*)(uid=*))(|(uid=*','<!--#exec cmd="ls" -->',"'; exec xp_cmdshell 'dir'","dbms_pipe.receive_message('a',5)","1' having 1=1--",'data:text/html;base64,PHNjcmlwdD4=',"' or count(/*)=1",'<base href=//evil.co>','<meta http-equiv="refresh" content="0;url=x">','<%= system("id") %>',"{{_self.env.registerUndefinedFilterCallback('exec')}}",'<#assign ex="freemarker.template.utility.Execute"?new()>'].flatMap(s=>[q(s),j(JSON.stringify({q:s})),form('campo '+s,field(s))]),
  ...["1' OR '1'='1","1' or 1=1-- -","1 OR 1=1","' OR true-- ","'||'1'='1","1' AND SLEEP(5)-- -","1 AND (SELECT 1 FROM (SELECT(SLEEP(5)))a)","1' UNION SELECT null,null-- ","1 UNION/**/SELECT/**/1,2","1'/*!50000UNION*//*!50000SELECT*/1","1' ORDER BY 5-- ","1; DROP TABLE users","1;WAITFOR DELAY '0:0:5'--","extractvalue(1,concat(0x7e,version()))","1 AND 2>1 UNION ALL SELECT 1","admin'--","1' and '1' like '1","(select*from(select(sleep(9)))a)","1' AND 1<2 AND 'a'='a","1 or pg_sleep(5)--"].map(q),
  ...['<script>alert(1)</script>','"><img src=x onerror=alert(1)>','<svg/onload=alert(1)>','javascript:alert(1)','<details open ontoggle=alert(1)>','<body onhashchange=alert(1)>','<iframe srcdoc=x>','<video onloadstart=alert(1) src=x>'].map(q),
  ...['../../../etc/passwd','..\\..\\windows\\win.ini','file:///etc/passwd','php://filter/convert.base64-encode/resource=index','....//....//etc/passwd','/proc/self/environ'].map(q),
@@ -47,17 +60,29 @@ const say=['La columna `id` de la tabla `pedidos`','Hola, ¿me ayudas con el ped
 const PNG=Buffer.concat([Buffer.from('--b\r\nContent-Disposition: form-data; name="f"; filename="foto and yo = 1.png"\r\nContent-Type: image/png\r\n\r\n'),Buffer.from("' or 1=1 -- <script> ../../"),Buffer.from('\r\n--b--\r\n')])
 const real=[...say.map(q),...say.map(s=>j(s)),...say.map(s=>['form '+s,'/chat',{method:'POST',headers:F,body:'q='+e(s)}]),
  ['archivo','/upload',{method:'POST',headers:{'content-type':'multipart/form-data; boundary=b'},body:PNG}],
+ form('foto',part('foto de Ana.jpg',JPG,'image/jpeg'),field('Mi foto')),form('dos fotos grandes',part('a.jpg',Buffer.concat([JPG,BIG]),'image/jpeg'),part('b.jpg',Buffer.concat([JPG,BIG]),'image/jpeg'),field('Un texto al final')),form('excel, word, pdf y zip',part('a.xlsx',zip('[Content_Types].xml','xl/a.xml')),part('b.docx',zip('[Content_Types].xml')),part('c.pdf','%PDF-1.7 x','application/pdf'),part('d.zip',zip('fotos/a.jpg'))),
+ form('excel viejo en html',part('reporte.xls','<html><table><tr><td>1</td></tr></table>')),form('guía de php en texto',part('guia.md','Para empezar: <?php echo "hola" ?>','text/markdown')),form('con macros, script y zip con exe: solo se anotan',part('a.xlsm',zip('xl/a.xml')),part('b.sh','#!/bin/sh\necho 1'),part('c.zip',zip('instalar.exe'))),form('vacío',part('','')),
+ raw('foto directa',JPG,'image/jpeg'),raw('video directo en trozos',[JPG,BIG],'video/mp4',{'transfer-encoding':'chunked'}),raw('un byte',Buffer.from('a'),'application/octet-stream'),j(JSON.stringify({f:'data:image/jpeg;base64,'+JPG.toString('base64'),q:'¿Qué ves?'})),
+ ['xml de un blog','/chat',{method:'POST',headers:{'content-type':'application/xml'},body:'<a>Usa &lt;b&gt; &amp; &lt;i&gt; para resaltar &#8212; hola</a>'}],j(JSON.stringify({u:'https://a.co/volver?a=%27hola%27%20y%20%22b%22',t:'50% de 10% \\ 3'})),
  ...['curl/8.7.1','python-httpx/0.28.1','axios/1.7.2','Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1','WhatsApp/2.24','facebookexternalua','MiCRM/1.0','Mozilla/5.0 (compatible; EveryTabBot/1.0)','Mozilla/5.0 (compatible; UptimeRobot/2.0)'].map(a=>['UA '+a,'/',{headers:{'user-agent':a}}]),
  ['json latin','/chat',{method:'POST',headers:{'content-type':'application/json; charset=iso-8859-1'},body:'{"a":"\xf1"}'}],['form cp1252','/chat',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded; charset=windows-1252'},body:'a=1'}],
  ['referer con consulta','/',{headers:{referer:'https://google.com/search?q=select+a+plan;b=1'}}],['svg de Illustrator','/chat',{method:'POST',headers:{'content-type':'image/svg+xml'},body:'<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [ <!ENTITY ns_svg "http://www.w3.org/2000/svg"> ]><svg/>'}]]
 const run=async(list,want)=>{ const bad=[]; for(const [name,path,o] of list){ const s=await call(path,o); if((s===403)!==want) bad.push(`${s} ${String(name).slice(0,90)}`) } return bad }
-const miss=await run(attacks,true), hurt=await run(real,false)
+whole.length=0; const miss=await run(attacks,true), reached=whole.length, hurt=await run(real,false)
 console.log(`ataques detenidos ${attacks.length-miss.length}/${attacks.length}`); miss.forEach(m=>console.log('  PASA',m))
 console.log(`uso real sin tocar ${real.length-hurt.length}/${real.length}`); hurt.forEach(m=>console.log('  DAÑA',m))
 // comportamiento
 const many=async(f,k,o={})=>{ const from=ip(); let i=0; for(;i<k;i++){ const s=await call(f(i),{...o,from}); if(s===403||s===429) return `frenado en ${i}` } return 'nunca frenado' }
 let failed=miss.length+hurt.length
 const ok=(name,got,want)=>{ if(got!==want) failed++; console.log(got===want?'ok  ':'FALLA',name,got) }
+ok('ataques que le llegaron completos a la app:',reached,miss.length)
+{ const body=form('',part('a.jpg',Buffer.concat([JPG,BIG]),'image/jpeg'),field('fin'))[2].body; whole.length=0; await call('/upload',{method:'POST',headers:M,body}); ok('una foto grande llega intacta:',whole[0],body.length) }
+{ const ask=(action,data)=>new Promise(ok=>{ const q=http.request({socketPath:join(dir,'data/panel.sock'),path:'/'+action,method:'POST'},r=>{r.resume();r.on('end',()=>ok(r.statusCode))}); q.end(JSON.stringify({app:'a',...data})) })
+  const send=(path,mb,chunked)=>{ const b=Buffer.alloc(mb*1048576,97); return call(path,{method:'POST',headers:{'content-type':'text/plain',...(chunked?{'transfer-encoding':'chunked'}:{})},body:chunked?[b.subarray(0,1000),b.subarray(1000)]:b}) }
+  await ask('set-amount',{id:'size',amount:3}); const watch=[await send('/upload',4),await send('/upload',4,true)]
+  await ask('set-rule',{id:'size',mode:'block'}); await ask('set-route',{route:'POST /chat',settings:{max_mb:5}}); await ask('set-route',{route:'POST /login',settings:{max_mb:1}}); whole.length=0
+  ok('tamaño, solo registrando:',watch.join(),'200,200'); ok('tamaño, bloqueando:',[await send('/upload',4),await send('/upload',4,true),await send('/upload',2),await send('/upload',2,true)].join(),'413,413,200,200')
+  ok('tamaño por ruta, mayor y menor:',[await send('/chat',4),await send('/chat',4,true),await send('/chat',6),await send('/login',2),await send('/login',2,true)].join(),'200,200,413,413,413'); ok('tamaño inválido:',await ask('set-route',{route:'POST /x',settings:{max_mb:0}}),400) }
 ok('ffuf disfrazado de Chrome:',await many(i=>'/x'+i.toString(36)+'q',300),'frenado en 20')
 ok('persona con 60 íconos que no existen:',await many(i=>i%6?`/v1/sites/icon/z${i}.com`:`/v1/sites/icon/a${i}.com`,60),'nunca frenado')
 ok('íconos, todos malos, como imagen:',await many(i=>`/v1/sites/icon/z${i}.com`,60,{headers:{'sec-fetch-dest':'image'}}),'nunca frenado')
