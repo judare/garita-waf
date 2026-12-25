@@ -1060,6 +1060,15 @@ export const choices = (any: string, list: { name: string; count?: number }[], v
 ]
 export const flagOf = (cc: string) => <Flag cc={cc} />
 
+/** La celda que no se mueve en una tabla de `SideScroll`: necesita su propio fondo. */
+export const FIXED = 'sticky left-0 z-10 bg-page transition-shadow group-data-[moved]/table:shadow-[1px_0_0_var(--edge)]'
+/** Una tabla más ancha que la página. En celular llega al borde de la pantalla: así se nota que sigue. */
+export const SideScroll = ({ className = '', children }: { className?: string; children: ReactNode }) => (
+  <div className={`group/table overflow-x-auto max-sm:-mr-5 ${className}`} onScroll={(e) => e.currentTarget.toggleAttribute('data-moved', e.currentTarget.scrollLeft > 0)}>
+    {children}
+  </div>
+)
+
 /** Abre el panel de filtros; dice cuántos hay puestos. */
 export const FilterButton = ({ count, onClick }: { count: number; onClick: () => void }) => (
   <button

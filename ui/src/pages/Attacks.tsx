@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ANYTHING, api, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentIcons, AgentProps, RobotMark, Chip, choices, Download, Field, FilterButton, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, Prop, Sheet, Status, Switch, TextButton, TextMenu, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
+import { act, AgentIcons, AgentProps, RobotMark, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Switch, TextButton, TextMenu, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
@@ -407,10 +407,9 @@ function Table({ items, more, elsewhere, onOpen }: { items: Item[]; /** Faltan p
     { id: 'rule', label: tr('Regla', 'Rule'), max: 'max-w-[200px]', cell: (i) => <span className="text-ink-3">{ruleName(one(i).rule)}</span>, title: (i) => ruleName(one(i).rule) },
   ]
   const columns = all.filter((c) => c !== false)
-  const fixed = 'sticky left-0 z-10 bg-page pr-4 transition-shadow group-data-[moved]/table:shadow-[1px_0_0_var(--edge)]'
+  const fixed = `${FIXED} pr-4`
   return (
-    // al borde de la pantalla en celular: así se nota que sigue
-    <div className="group/table mt-1 overflow-x-auto max-sm:-mr-5" onScroll={(e) => e.currentTarget.toggleAttribute('data-moved', e.currentTarget.scrollLeft > 0)}>
+    <SideScroll className="mt-1">
       <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
         <thead className="text-[12.5px] text-ink-3">
           <tr>
@@ -449,7 +448,7 @@ function Table({ items, more, elsewhere, onOpen }: { items: Item[]; /** Faltan p
           </tbody>
         ))}
       </table>
-    </div>
+    </SideScroll>
   )
 }
 

@@ -1,11 +1,11 @@
 import { memo, useEffect, useState, type ReactNode } from 'react'
 import { api, type AccountRow, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
 import { download, isoDate } from '../csv'
-import { deviceName, country, fullDate, millis, number, TAGS, tagName } from '../format'
-import { BROWSER_NAMES, SYSTEMS } from '../agent'
+import { deviceName, country, fullDate, millis, number, ruleName, TAGS, tagName } from '../format'
+import { BROWSER_NAMES, browserName, systemName, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
-import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
@@ -97,11 +97,12 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
   const chips = FILTERS.filter(([key]) => wanted[key])
   const filtered = chips.length > 0
   const [choosing, setChoosing] = useState(false)
+  const columns = accounts ? COLUMNS : NO_ACCOUNTS
 
   return (
     <>
       <PageTitle right={<Segmented label={tr('Mostrar', 'Show')} options={SHOW} value={show} onChange={(show) => onWanted({ ...wanted, show })} />}>Stream</PageTitle>
-      <div className="mt-4 flex items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={() => setPlaying(!playing)}
@@ -116,7 +117,7 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
         <span className="whitespace-nowrap text-[13px] text-ink-3">{number(times.length)}{tr(' por minuto', ' per minute')}</span>
         <Field
           type="search"
-          className="ml-auto w-52 text-right"
+          className="ml-auto w-52 text-right max-sm:order-last max-sm:w-full max-sm:text-left"
           placeholder={tr('Buscar IP, URL o cuenta', 'Search IP, URL or account')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -134,11 +135,26 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
           <span className="pl-1.5 text-[13px] text-ink-3">{tr('En la última media hora o más', 'In the last half hour or more')}</span>
         </div>
       )}
-      <div className="mt-3 border-t border-fill/[.09]">
-        {shown.map((r) => (
-          <Item key={r.id} r={r} fresh={r.id >= fresh} onOpen={setOpen} />
-        ))}
-      </div>
+      {shown.length > 0 && (
+        <SideScroll className="mt-2">
+          {/* con anchos fijos: lo que va entrando no mueve las columnas */}
+          <table className="table-fixed border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]" style={{ width: columns.reduce((sum, c) => sum + c.width, IP_WIDTH) }}>
+            <thead className="text-[12.5px] text-ink-3">
+              <tr>
+                <th scope="col" style={{ width: IP_WIDTH }} className={`${FIXED} border-b border-fill/[.09] px-2 py-2 font-normal`}>IP</th>
+                {columns.map((c) => (
+                  <th key={c.id} scope="col" style={{ width: c.width }} className={`border-b border-fill/[.09] px-3 py-2 font-normal ${c.right ? 'text-right' : ''}`}>{c.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => (
+                <Item key={r.id} r={r} columns={columns} fresh={r.id >= fresh} onOpen={setOpen} />
+              ))}
+            </tbody>
+          </table>
+        </SideScroll>
+      )}
       {shown.length === KEEP && (
         <p className="py-5 text-center text-[13px] text-ink-3">{tr(`Las últimas ${number(KEEP)}. El archivo trae todas.`, `The last ${number(KEEP)}. The file has them all.`)}</p>
       )}
@@ -243,62 +259,103 @@ function PickUser({ app, value, onPick }: { app: string; value: string; onPick: 
   )
 }
 
-const Item = memo(function Item(p: {
-  r: Live
-  fresh: boolean
-  onOpen: (r: Live) => void
-}) {
-  const { r } = p
-  const tag = TAGS[r.tag]
-  const status = r.status ?? null
+type Column = { id: string; label: string; width: number; right?: boolean; cell: (r: Live) => ReactNode; title?: (r: Live) => string | null | undefined }
+const IP_WIDTH = 172
+const NONE = <span className="text-ink-4">—</span>
+
+/** Un dato por columna. Lo primero cabe sin desplazarse: qué pidió y cómo le fue. */
+const COLUMNS: Column[] = [
+  { id: 'at', label: tr('Hora', 'Time'), width: 84, cell: (r) => <span className="text-ink-3">{new Date(r.at).toLocaleTimeString(LOCALE, { hour12: false })}</span>, title: (r) => fullDate(r.at) },
+  { id: 'route', label: tr('Solicitud', 'Request'), width: 310, cell: (r) => <RouteName route={`${r.method} ${r.url}`} />, title: (r) => `${r.method} ${r.url}` },
+  {
+    id: 'status',
+    label: tr('Resp.', 'Status'),
+    width: 66,
+    right: true,
+    cell: ({ status }) => <span className={(status ?? 0) >= 500 ? 'text-bad' : (status ?? 0) >= 400 ? 'text-warn' : 'text-ink-3'}>{status ?? '—'}</span>,
+  },
+  { id: 'ms', label: tr('Tardó', 'Took'), width: 80, right: true, cell: (r) => <span className="text-ink-3">{millis(r.ms)}</span> },
+  {
+    id: 'tag',
+    label: tr('Resultado', 'Result'),
+    width: 150,
+    cell: (r) => {
+      // Tor o VPN ya lo dice su columna: aquí, qué pasó
+      const marked = r.tag === 'origin' && !!r.ip && r.nets.length > 0
+      const { tone, dot } = marked && !r.stopped ? TAGS.clean : TAGS[r.tag]
+      return (
+        <span className={`flex items-center gap-1.5 ${tone} ${isBad(r) ? 'font-semibold' : ''}`}>
+          <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+          <span className="truncate">{!marked ? tagName(r) : r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean.label}</span>
+        </span>
+      )
+    },
+  },
+  {
+    id: 'user',
+    label: tr('Usuario', 'User'),
+    width: 190,
+    cell: ({ who }) =>
+      who?.userId ? (
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-ink">{who.userName ?? who.userId}</span>
+          <RiskChip risk={who.risk} />
+        </span>
+      ) : (
+        NONE
+      ),
+    title: ({ who }) => who?.userName ?? who?.userId,
+  },
+  { id: 'customer', label: tr('Cliente', 'Customer'), width: 160, cell: ({ who }) => who?.customerName ?? who?.customerId ?? NONE, title: ({ who }) => who?.customerName ?? who?.customerId },
+  { id: 'role', label: tr('Rol', 'Role'), width: 120, cell: ({ who }) => who?.role ?? NONE, title: ({ who }) => who?.role },
+  { id: 'device', label: tr('Equipo', 'Device'), width: 112, cell: (r) => <span className="flex items-center gap-2"><AgentIcons agent={r.agent} /><RobotMark agent={r.agent} /></span> },
+  {
+    id: 'country',
+    label: tr('País', 'Country'),
+    width: 150,
+    cell: ({ place }) =>
+      place ? (
+        <>
+          <Flag cc={place.cc} className="mr-2 h-[12px] w-[16px] rounded-[2.5px]" />
+          {country(place.cc)}
+        </>
+      ) : (
+        NONE
+      ),
+    title: ({ place }) => place && country(place.cc),
+  },
+  { id: 'city', label: tr('Ciudad', 'City'), width: 160, cell: (r) => r.place?.city || NONE, title: (r) => r.place?.city },
+  { id: 'isp', label: tr('Proveedor', 'Provider'), width: 210, cell: (r) => r.isp ?? NONE, title: (r) => r.isp },
+  { id: 'asn', label: 'ASN', width: 96, cell: (r) => (r.asn ? <span className="text-ink-3">AS{r.asn}</span> : NONE) },
+  { id: 'net', label: tr('Red', 'Network'), width: 120, cell: (r) => (r.nets.length ? <span className="text-warn">{r.vpn ?? r.nets.map((n) => (n === 'tor' ? 'Tor' : 'VPN')).join(', ')}</span> : NONE), title: (r) => r.vpn },
+  { id: 'browser', label: tr('Navegador', 'Browser'), width: 140, cell: (r) => browserName(r.agent) || NONE, title: (r) => browserName(r.agent) },
+  { id: 'system', label: tr('Sistema', 'System'), width: 110, cell: (r) => systemName(r.agent) || NONE },
+  { id: 'rule', label: tr('Regla', 'Rule'), width: 160, cell: (r) => (r.rule ? ruleName(r.rule) : NONE), title: (r) => r.rule && ruleName(r.rule) },
+  { id: 'sample', label: tr('Coincidió', 'Matched'), width: 200, cell: (r) => (r.sample ? <Mono>{r.sample}</Mono> : NONE), title: (r) => r.sample },
+  { id: 'agent', label: 'User-Agent', width: 340, cell: (r) => (r.agent ? <span className="text-ink-3">{r.agent}</span> : NONE), title: (r) => r.agent },
+]
+const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes(c.id))
+
+const Item = memo(function Item({ r, columns, fresh, onOpen }: { r: Live; columns: Column[]; fresh: boolean; onOpen: (r: Live) => void }) {
   const bad = isBad(r)
-  const marked = r.tag === 'origin' && !!r.ip && r.nets.length > 0
+  // la celda fija tapa el fondo del renglón: lleva encima el mismo
+  const look = `${fresh ? 'animate-fresh' : ''} ${bad ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'}`
   return (
-    <div className={`border-b border-fill/[.06] ${p.fresh ? 'animate-fresh' : ''} ${bad ? 'bg-bad/[.06]' : ''}`}>
-      <button
-        type="button"
-        onClick={() => p.onOpen(r)}
-        className="grid w-full grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-x-4 px-2 py-2 text-left text-[13px] hover:bg-fill/[.03] focus-visible:outline-offset-[-2px] sm:grid-cols-[64px_minmax(0,1fr)_40px_60px_210px_116px] md:grid-cols-[64px_minmax(0,1fr)_40px_60px_56px_210px_116px]"
-      >
-        <span className="text-ink-4">{new Date(r.at).toLocaleTimeString(LOCALE, { hour12: false })}</span>
-        <span className="truncate" title={r.url}>
-          <RouteName route={`${r.method} ${r.url}`} />
-        </span>
-        <span
-          className={`text-right max-sm:hidden ${(status ?? 0) >= 500 ? 'text-bad' : (status ?? 0) >= 400 ? 'text-warn' : 'text-ink-3'}`}
-        >
-          {status ?? '—'}
-        </span>
-        <span className="text-right text-ink-3 max-sm:hidden">{millis(r.ms)}</span>
-        <span className="max-md:hidden">
-          <AgentIcons agent={r.agent} />
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-ink-2 max-sm:hidden" title={r.place ? country(r.place.cc) : undefined}>
-          {r.place && <Flag cc={r.place.cc} />}
-          <span className="min-w-0 flex-1">
-            {r.who && (
-              <span className="flex items-center gap-1.5">
-                <span className="truncate font-medium text-ink" title={whoName(r.who)}>{whoName(r.who)}</span>
-                <RiskChip risk={r.who.risk} />
-              </span>
-            )}
-            {r.ip ? <Ip ip={r.ip} nets={r.nets} agent={r.agent} /> : tr('IP oculta', 'Hidden IP')}
-          </span>
-        </span>
-        {/* Tor o VPN ya lo dice el chip de la IP: aquí, qué pasó. En celular no está la IP */}
-        {marked && <Tagged tone={r.stopped ? tag : TAGS.clean} bad={bad} className="max-sm:hidden">{r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean.label}</Tagged>}
-        <Tagged tone={tag} bad={bad} className={marked ? 'sm:hidden' : ''}>{tagName(r)}</Tagged>
-      </button>
-    </div>
+    <tr onClick={() => onOpen(r)} className={`group cursor-pointer ${look}`}>
+      <td className={`${FIXED} border-b border-fill/[.06]`}>
+        {/* con el teclado se entra por aquí */}
+        <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(r))} title={r.ip} className={`flex h-9 w-full items-center px-2 text-left focus-visible:outline-offset-[-2px] ${look}`}>
+          <span className="truncate">{r.ip ? <Mono>{r.ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
+        </button>
+      </td>
+      {columns.map((c) => (
+        <td key={c.id} title={c.title?.(r) ?? undefined} className={`border-b border-fill/[.06] px-3 text-ink-2 ${c.right ? 'text-right' : ''} ${c.id === 'device' ? '' : 'truncate'}`}>
+          {c.cell(r)}
+        </td>
+      ))}
+    </tr>
   )
 })
-
-const Tagged = (p: { tone: { tone: string; dot: string }; bad: boolean; className: string; children: string }) => (
-  <span className={`flex min-w-0 items-center gap-1.5 ${p.tone.tone} ${p.bad ? 'font-semibold' : ''} ${p.className}`}>
-    <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.tone.dot}`} />
-    <span className="truncate">{p.children}</span>
-  </span>
-)
 
 /** Todo lo que se sabe de una solicitud; también se abre desde el mapa. */
 export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => void; find: (s: Partial<Search>) => void; onClose: () => void }) {
