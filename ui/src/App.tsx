@@ -134,9 +134,12 @@ function Panel({ onExit }: { onExit: () => void }) {
         <span className="flex-1" />
         <Busy />
         {pending(agent, home) && (
-          <TextButton tone="accent" onClick={() => setUpdating(true)}>
-            {tr('Actualizar', 'Update')}
-          </TextButton>
+          // en celular no cabe: ahí está al escoger el proyecto
+          <span className="max-sm:hidden">
+            <TextButton tone="accent" onClick={() => setUpdating(true)}>
+              {tr('Actualizar', 'Update')}
+            </TextButton>
+          </span>
         )}
         <Account email={home.email} onExit={exit} onAlerts={() => setAlerts(true)} />
       </header>

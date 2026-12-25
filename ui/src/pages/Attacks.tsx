@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ANYTHING, api, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentProps, choices, Download, Filters, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Prop, Sheet, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, whoName, WhoProps } from '../kit'
+import { act, AgentIcons, AgentProps, RobotMark, choices, Download, Filters, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Prop, Sheet, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
@@ -201,25 +201,7 @@ export function Attacks(p: {
       </Filters>
       </div>
       <div className={`transition-opacity ${stale && value && view === 'all' ? 'opacity-50' : ''}`}>
-        {items.length > 0 && (
-          <div aria-hidden className={`${COLUMNS} border-b border-fill/[.09] pb-2 pt-3 text-[12.5px] text-ink-3 max-md:hidden`}>
-            <span>{tr('Ataque', 'Attack')}</span>
-            <span>{tr('Quién', 'Who')}</span>
-            <span>{tr('Cuándo', 'When')}</span>
-            <span className="text-right">{tr('Resultado', 'Result')}</span>
-          </div>
-        )}
-        {byDay(items).map(([day, list]) => (
-          <section key={day}>
-            <h2 className="border-b border-fill/[.09] pb-2 pt-6 text-[13px] font-semibold">
-              {day}
-              <span className="pl-2 font-normal text-ink-3">{number(list.length)}{more && view === 'all' && list.at(-1) === items.at(-1) && '+'}</span>
-            </h2>
-            {list.map((i) => (
-              <Line key={i.key} i={i} elsewhere={i.b && i.b.app !== app ? nameOf(i.b.app) : null} onOpen={() => setOpen(i)} />
-            ))}
-          </section>
-        ))}
+        {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} />}
         {more && view === 'all' && (
           <div className="mt-4 text-center">
             <TextButton tone="accent" onClick={() => void loadMore()}>
@@ -248,16 +230,13 @@ export function Attacks(p: {
 
 /** Lo que sigue bloqueado lleva etiqueta roja; lo que solo se registró, apenas se ve. */
 function Result({ i: { e, b } }: { i: Item }) {
-  const chip = 'my-0.5 inline-block rounded-[5px] px-1.5 align-top text-[11px] font-semibold leading-[18px]'
-  const plain = 'inline-block align-top text-[12.5px] leading-[22px]'
+  const chip = 'inline-block rounded-[5px] px-1.5 align-middle text-[11px] font-semibold leading-[18px]'
+  const plain = 'text-[12.5px]'
   if (b) return <span className={`${chip} bg-bad/15 text-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
   if (e?.action === 'blocked') return <span className={`${plain} text-bad`}>{tr('Estuvo bloqueada', 'Was blocked')}</span>
   if (e?.action === 'denied') return <span className={`${chip} bg-warn/15 text-warn`}>{tr('Rechazado', 'Rejected')}</span>
   return <span className={`${plain} text-ink-3`}>{tr('Registrado', 'Logged')}</span>
 }
-
-/** Las columnas de la lista. En celular quedan dos: el ataque y su resultado, y debajo quién y cuándo. */
-const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-5 md:grid-cols-[minmax(0,1fr)_minmax(0,300px)_84px_128px]'
 
 /** Vienen de lo último a lo primero: cada día queda junto. */
 function byDay(items: Item[]): [string, Item[]][] {
@@ -277,56 +256,143 @@ function byDay(items: Item[]): [string, Item[]][] {
   ])
 }
 
-function Line({ i, elsewhere, onOpen }: { i: Item; elsewhere: string | null; onOpen: () => void }) {
-  const { e, b } = i
-  const o = (e ?? b)!
-  const from = [o.place && (o.place.city || country(o.place.cc)), o.isp].filter(Boolean).join(' · ')
-  const small = 'block truncate text-[12.5px] leading-5 text-ink-3'
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={`${COLUMNS} w-full items-start gap-y-1.5 border-b border-fill/[.07] py-3 text-left transition-colors hover:bg-fill/[.025] focus-visible:outline-offset-[-2px]`}
-    >
-      <span className="flex min-w-0 items-center gap-3">
-        <KindIcon kind={o.kind} className="h-[19px] w-[19px] text-ink-3" />
-        <span className="min-w-0">
-          <span className="block truncate text-[14px] font-medium leading-[22px]">{attackName(o)}</span>
-          <span className={small} title={e ? e.path : b?.detail}>
-            {elsewhere && tr(`En ${elsewhere} · `, `On ${elsewhere} · `)}
-            {e ? <Mono>{`${e.method} ${e.path}`}</Mono> : b?.detail}
-          </span>
-        </span>
-      </span>
-      <span className="min-w-0 max-md:order-3">
-        <span className="flex items-center gap-2 text-[13.5px] leading-[22px]">
-          {o.place && (
-            <span title={country(o.place.cc)} className="flex shrink-0">
-              <Flag cc={o.place.cc} className="h-[12px] w-[16px] rounded-[2.5px]" />
-            </span>
+type Column = { id: string; label: string; /** Hasta dónde crece; lo demás se corta y sale completo al pasar el cursor */ max: string; cell: (i: Item) => ReactNode; title?: (i: Item) => string | undefined }
+
+const one = ({ e, b }: Item) => (e ?? b)!
+const NONE = <span className="text-ink-4">—</span>
+
+/** Un dato por columna y una línea por ataque. Se desplaza de lado; quién y qué fue quedan fijos. */
+function Table({ items, more, elsewhere, onOpen }: { items: Item[]; /** Faltan por cargar */ more: boolean; elsewhere: (b?: Block) => string | null; onOpen: (i: Item) => void }) {
+  const known = items.some((i) => i.e?.who)
+  const nets = items.some((i) => one(i).nets.length > 0)
+  const all: (Column | false)[] = [
+    { id: 'kind', label: tr('Ataque', 'Attack'), max: 'max-w-[190px]', cell: (i) => <span className="font-medium">{attackName(one(i))}</span>, title: (i) => attackName(one(i)) },
+    { id: 'result', label: tr('Resultado', 'Result'), max: '', cell: (i) => <Result i={i} /> },
+    {
+      id: 'when',
+      label: tr('Cuándo', 'When'),
+      max: '',
+      cell: (i) => (
+        <>
+          <span className="inline-block w-[46px] text-ink-3">{new Date(i.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+          {ago(i.at)}
+        </>
+      ),
+      title: (i) => fullDate(i.at),
+    },
+    {
+      id: 'path',
+      label: tr('Ruta o motivo', 'Path or reason'),
+      max: 'max-w-[340px]',
+      cell: ({ e, b }) => (
+        <>
+          {elsewhere(b) && <span className="text-ink-3">{tr(`En ${elsewhere(b)} · `, `On ${elsewhere(b)} · `)}</span>}
+          {e ? (
+            <Mono>
+              <span className="text-ink-3">{e.method}</span> {e.path}
+            </Mono>
+          ) : (
+            b?.detail || NONE
           )}
-          {o.ip ? <Ip ip={o.ip} nets={o.nets} agent={e?.agent} /> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}
-        </span>
-        {e?.who && (
-          <span className="flex items-center gap-1.5 text-[12.5px] leading-5">
-            <span className="truncate font-medium text-ink-2" title={whoName(e.who)}>{whoName(e.who)}</span>
+        </>
+      ),
+      title: ({ e, b }) => (e ? `${e.method} ${e.path}` : b?.detail),
+    },
+    known && {
+      id: 'user',
+      label: tr('Usuario', 'User'),
+      max: 'max-w-[190px]',
+      cell: ({ e }) =>
+        e?.who?.userId ? (
+          <span className="flex items-center gap-1.5">
+            <span className="truncate">{e.who.userName ?? e.who.userId}</span>
             <RiskChip risk={e.who.risk} />
           </span>
-        )}
-        {from && (
-          <span className={small} title={[o.place?.city, o.place && country(o.place.cc), o.isp].filter(Boolean).join(' · ')}>
-            {from}
+        ) : (
+          NONE
+        ),
+      title: ({ e }) => e?.who?.userName ?? e?.who?.userId ?? undefined,
+    },
+    known && { id: 'customer', label: tr('Cliente', 'Customer'), max: 'max-w-[170px]', cell: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? NONE, title: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? undefined },
+    {
+      id: 'country',
+      label: tr('País', 'Country'),
+      max: 'max-w-[170px]',
+      cell: (i) => {
+        const { place } = one(i)
+        return place ? (
+          <>
+            <Flag cc={place.cc} className="mr-2 h-[12px] w-[16px] rounded-[2.5px]" />
+            {country(place.cc)}
+          </>
+        ) : (
+          NONE
+        )
+      },
+    },
+    { id: 'city', label: tr('Ciudad', 'City'), max: 'max-w-[170px]', cell: (i) => one(i).place?.city || NONE, title: (i) => one(i).place?.city },
+    { id: 'isp', label: tr('Proveedor', 'Provider'), max: 'max-w-[230px]', cell: (i) => one(i).isp ?? NONE, title: (i) => one(i).isp ?? undefined },
+    nets && { id: 'net', label: tr('Red', 'Network'), max: 'max-w-[150px]', cell: (i) => (one(i).nets.length ? <span className="text-warn">{one(i).vpn ?? one(i).nets.map((n) => NET_NAMES[n]).join(', ')}</span> : NONE) },
+    {
+      id: 'device',
+      label: tr('Equipo', 'Device'),
+      max: '',
+      cell: ({ e }) =>
+        e?.agent ? (
+          <span className="flex items-center gap-2">
+            <AgentIcons agent={e.agent} />
+            <RobotMark agent={e.agent} />
           </span>
-        )}
-      </span>
-      <span className="whitespace-nowrap max-md:order-4 max-md:text-right" title={fullDate(i.at)}>
-        <span className="block text-[13px] leading-[22px] text-ink-2">{ago(i.at)}</span>
-        <span className={small}>{new Date(i.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
-      </span>
-      <span className="whitespace-nowrap text-right max-md:order-2">
-        <Result i={i} />
-      </span>
-    </button>
+        ) : (
+          NONE
+        ),
+    },
+    { id: 'rule', label: tr('Regla', 'Rule'), max: 'max-w-[200px]', cell: (i) => <span className="text-ink-3">{ruleName(one(i).rule)}</span>, title: (i) => ruleName(one(i).rule) },
+  ]
+  const columns = all.filter((c) => c !== false)
+  const fixed = 'sticky left-0 z-10 bg-page pr-4 transition-shadow group-data-[moved]/table:shadow-[1px_0_0_var(--edge)]'
+  return (
+    // al borde de la pantalla en celular: así se nota que sigue
+    <div className="group/table mt-1 overflow-x-auto max-sm:-mr-5" onScroll={(e) => e.currentTarget.toggleAttribute('data-moved', e.currentTarget.scrollLeft > 0)}>
+      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
+        <thead className="text-[12.5px] text-ink-3">
+          <tr>
+            <th scope="col" className={`${fixed} border-b border-fill/[.09] py-2 font-normal`}>IP</th>
+            {columns.map((c) => (
+              <th key={c.id} scope="col" className="border-b border-fill/[.09] px-4 py-2 font-normal">{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        {byDay(items).map(([day, list]) => (
+          <tbody key={day}>
+            <tr>
+              <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold">
+                <span className="sticky left-0">
+                  {day}
+                  <span className="pl-2 font-normal text-ink-3">{number(list.length)}{more && list.at(-1) === items.at(-1) && '+'}</span>
+                </span>
+              </th>
+            </tr>
+            {list.map((i) => (
+              <tr key={i.key} onClick={() => onOpen(i)} className="group cursor-pointer">
+                <td className={`${fixed} border-b border-fill/[.07] group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>
+                  {/* con el teclado se entra por aquí */}
+                  <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(i))} title={one(i).ip} aria-label={`${attackName(one(i))}, ${one(i).ip}`} className="flex h-10 w-[142px] items-center gap-2.5 sm:w-[172px]">
+                    <KindIcon kind={one(i).kind} className="h-[17px] w-[17px] text-ink-3" />
+                    <span className="truncate">{one(i).ip ? <Mono>{one(i).ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
+                  </button>
+                </td>
+                {columns.map((c) => (
+                  <td key={c.id} title={c.title?.(i)} className={`border-b border-fill/[.07] px-4 text-ink-2 group-hover:bg-fill/[.04] ${c.max} ${c.id === 'device' ? '' : 'truncate'}`}>
+                    {c.cell(i)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+    </div>
   )
 }
 

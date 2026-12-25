@@ -885,7 +885,7 @@ export const Prop = ({ label, children }: { label: string; children: ReactNode }
 )
 
 /** En una lista, donde no cabe la palabra. */
-function RobotMark({ agent }: { agent: string }) {
+export function RobotMark({ agent }: { agent: string }) {
   const kind = automated(agent)
   return (
     kind && (
