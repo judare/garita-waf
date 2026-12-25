@@ -197,7 +197,7 @@ function Panel({ onExit }: { onExit: () => void }) {
       </div>
       </div>
       <main key={`${agent.id}/${id}/${at.tab}`} className={hasMap ? 'pt-5' : 'animate-page pt-9'}>
-        {at.tab === 'resumen' && <Overview project={project} find={find} onTab={(tab) => go(id, tab)} />}
+        {at.tab === 'resumen' && <Overview project={project} reload={load} find={find} onTab={(tab) => go(id, tab)} />}
         {hasMap && (
           <div className="mb-12">
             <LiveMap project={project} onStream={(wanted) => (setWanted(wanted), go(id, 'stream'))} find={find} />

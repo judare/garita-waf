@@ -6,7 +6,7 @@ import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
 import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, IconButton, Ip, Mono, PageTitle, Part, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
-import { AccountSheet, accountOf, BlockAccount, type AccountId } from './AccountSheet'
+import { AccountSheet, BlockAccount, type AccountId } from './AccountSheet'
 import { Networks } from './Networks'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
@@ -354,8 +354,6 @@ const Item = memo(function Item({ r, columns, fresh, onOpen }: { r: Live; column
 export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => void; find: (s: Partial<Search>) => void; onClose: () => void }) {
   const { r } = p
   const tag = TAGS[r.tag]
-  const [open, setAccount] = useState(false)
-  const account = r.who ? accountOf(r.who) : null
   return (
     <Sheet
       title={
@@ -388,7 +386,7 @@ export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => v
           )}
         </Prop>
         <FromProps o={r} internet={r.ip && <Provider app={p.app} ip={r.ip} />} />
-        <WhoProps who={r.who} action={(by) => r.who && <DecideAccount app={p.app} account={by === 'user' ? { by, id: r.who.userId!, name: r.who.userName } : { by, id: r.who.customerId!, name: r.who.customerName }} />} />
+        <WhoProps who={r.who} action={(by) => r.who && <DecideAccount app={p.app} account={by === 'user' ? { by, id: r.who.userId!, name: r.who.userName } : { by, id: r.who.customerId!, name: r.who.customerName }} onStream={(f) => (p.onWanted(f), p.onClose())} />} />
         {r.ip && <AgentProps agent={r.agent} onSign={(sign) => (p.onWanted({ sign }), p.onClose())} />}
         {r.rule && (
           <Prop label={tr('Regla', 'Rule')}>
@@ -407,18 +405,10 @@ export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => v
           <TextButton tone="accent" onClick={() => (p.onWanted({ ip: r.ip }), p.onClose())}>
             {tr('Todas las suyas', 'All its requests')}
           </TextButton>
-          {account && (
-            <TextButton tone="accent" onClick={() => setAccount(true)}>
-              {tr('Ver la cuenta', 'See the account')}
-            </TextButton>
-          )}
           <TextButton onClick={() => p.find({ q: r.ip })}>
             {tr('Sus ataques', 'Its attacks')}
           </TextButton>
         </div>
-      )}
-      {open && account && (
-        <AccountSheet app={p.app} account={account} onStream={(f) => (p.onWanted(f), p.onClose())} onClose={() => setAccount(false)} />
       )}
     </Sheet>
   )
@@ -478,10 +468,11 @@ function Provider({ app, ip }: { app: string; ip: string }) {
   )
 }
 
-/** Al lado de un usuario o un cliente. Bloquear pregunta por cuánto y si también sus IP; desbloquear es un toque. */
-function DecideAccount({ app, account: a }: { app: string; account: AccountId }) {
+/** Al lado de un usuario o un cliente: verlo, bloquearlo o confiar en él. Bloquear pregunta por cuánto y si también sus IP; desbloquear es un toque. */
+function DecideAccount({ app, account: a, onStream }: { app: string; account: AccountId; onStream: (f: Find) => void }) {
   const { value, reload } = useLoad<AccountDetail>('account', { app, by: a.by, id: a.id }, false)
   const [blocking, setBlocking] = useState(false)
+  const [seeing, setSeeing] = useState(false)
   const [busy, setBusy] = useState(false)
   const has = (list?: { by: string }[]) => !!list?.some((o) => o.by === a.by)
   const [blocked, trusted] = [has(value?.blocks), has(value?.trusts)]
@@ -494,6 +485,7 @@ function DecideAccount({ app, account: a }: { app: string; account: AccountId })
   }
   return (
     <>
+      <IconButton icon="find" label={a.by === 'user' ? tr('Ver el usuario', 'See the user') : tr('Ver el cliente', 'See the customer')} onClick={() => setSeeing(true)} />
       <IconButton
         icon="block"
         tone="bad"
@@ -510,6 +502,7 @@ function DecideAccount({ app, account: a }: { app: string; account: AccountId })
         label={trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}
         onClick={() => void set(trusted ? 'distrust-account' : 'trust-account', trusted ? tr(`${name} se revisa de nuevo`, `${name} is checked again`) : tr(`${name} ya no se revisa`, `${name} is no longer checked`))}
       />
+      {seeing && <AccountSheet app={app} account={a} onStream={onStream} onChange={() => void reload()} onClose={() => setSeeing(false)} />}
       {blocking && <BlockAccount app={app} account={a} onDone={() => void reload()} onClose={() => setBlocking(false)} />}
     </>
   )

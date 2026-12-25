@@ -281,10 +281,13 @@ export function Toaster() {
 }
 
 // ─── Piezas ─────────────────────────────────────────────────────────────────
-export function PageTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
+export function PageTitle({ children, beside, right }: { children: ReactNode; /** Junto al título */ beside?: ReactNode; right?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-      <h1 className="text-[32px] font-bold leading-tight tracking-[-0.025em]">{children}</h1>
+      <div className="flex items-center gap-4">
+        <h1 className="text-[32px] font-bold leading-tight tracking-[-0.025em]">{children}</h1>
+        {beside}
+      </div>
       {right}
     </div>
   )

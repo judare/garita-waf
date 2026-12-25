@@ -4,6 +4,7 @@ import type { Tab } from '../App'
 import { ACTIONS, ago, country, kindName, millis, number, percent, plural } from '../format'
 import { barDate, Bars, type Bar, Flag, Heading, Ip, Mono, MODES, PageTitle, Segmented, Status, TextButton, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
+import { Score } from './Score'
 import { tr } from '../lang'
 
 const PERIODS = [
@@ -13,14 +14,14 @@ const PERIODS = [
 ] as const
 
 /** Cómo está el proyecto de un vistazo: si está protegido, qué pasó y qué ha cambiado. */
-export function Overview({ project, find, onTab }: { project: Project; find: (s: Partial<Search>) => void; onTab: (tab: Tab) => void }) {
+export function Overview({ project, reload, find, onTab }: { project: Project; reload: () => Promise<void>; find: (s: Partial<Search>) => void; onTab: (tab: Tab) => void }) {
   const app = project.id
   const [hours, setHours] = useState<number>(24)
   const [metric, setMetric] = useState('requests')
   const [at, setAt] = useState<number | null>(null)
   const { value: d, error } = useLoad<Data>('overview', { app, hours })
   const { value: t } = useLoad<TrafficDetail>('traffic', { app, hours })
-  const { value: rules } = useLoad<Rules>('rules', { app })
+  const { value: rules, reload: reloadRules } = useLoad<Rules>('rules', { app })
   const period = <Segmented label={tr('Período', 'Period')} options={PERIODS} value={hours} onChange={(h) => (setHours(h), setAt(null))} />
   if (!d)
     return (
@@ -86,7 +87,9 @@ export function Overview({ project, find, onTab }: { project: Project; find: (s:
   const now = metrics.find((m) => m.id === metric) ?? metrics[0]!
   return (
     <>
-      <PageTitle right={period}>{tr('Resumen', 'Overview')}</PageTitle>
+      <PageTitle right={period} beside={rules && <Score project={project} rules={rules} reload={() => Promise.all([reloadRules(), reload()])} find={find} onRules={() => onTab('reglas')} />}>
+        {tr('Resumen', 'Overview')}
+      </PageTitle>
       <Health project={project} blocks={d.blocks} attacks={d.total.attacks} onBlocks={() => find({ action: 'now' })} />
       <Alerts project={project} rules={rules} traffic={t} onTab={onTab} />
 

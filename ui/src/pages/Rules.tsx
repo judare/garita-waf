@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { api, type Custom, type Mode, type Project, type Rule, type Rules as Data, type Search } from '../api'
 import { Networks } from './Networks'
+import { Score } from './Score'
 import { Single } from './Single'
 import { RuleEditor } from './RuleEditor'
 import { country, kindName, number, plural } from '../format'
@@ -106,6 +107,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
             {tr('Crear regla', 'New rule')}
           </TextButton>
         }
+        beside={<Score project={p} rules={value} reload={() => Promise.all([reload(), reloadProject()])} find={find} onRules={() => setOpen('probe')} />}
       >
         {tr('Reglas', 'Rules')}
       </PageTitle>
