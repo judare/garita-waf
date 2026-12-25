@@ -2,7 +2,7 @@ import { memo, useEffect, useState, type ReactNode } from 'react'
 import { api, type AccountRow, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
 import { download, isoDate } from '../csv'
 import { deviceName, country, fullDate, millis, number, ruleName, TAGS, tagName } from '../format'
-import { BROWSER_NAMES, browserName, systemName, SYSTEMS } from '../agent'
+import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
 import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
@@ -313,11 +313,8 @@ const COLUMNS: Column[] = [
   { id: 'isp', label: tr('Proveedor', 'Provider'), width: 210, cell: (r) => r.isp ?? NONE, title: (r) => r.isp },
   { id: 'asn', label: 'ASN', width: 96, cell: (r) => (r.asn ? <span className="text-ink-3">AS{r.asn}</span> : NONE) },
   { id: 'net', label: tr('Red', 'Network'), width: 120, cell: (r) => (r.nets.length ? <span className="text-warn">{r.vpn ?? r.nets.map((n) => (n === 'tor' ? 'Tor' : 'VPN')).join(', ')}</span> : NONE), title: (r) => r.vpn },
-  { id: 'browser', label: tr('Navegador', 'Browser'), width: 140, cell: (r) => browserName(r.agent) || NONE, title: (r) => browserName(r.agent) },
-  { id: 'system', label: tr('Sistema', 'System'), width: 110, cell: (r) => systemName(r.agent) || NONE },
   { id: 'rule', label: tr('Regla', 'Rule'), width: 160, cell: (r) => (r.rule ? ruleName(r.rule) : NONE), title: (r) => r.rule && ruleName(r.rule) },
   { id: 'sample', label: tr('Coincidió', 'Matched'), width: 200, cell: (r) => (r.sample ? <Mono>{r.sample}</Mono> : NONE), title: (r) => r.sample },
-  { id: 'agent', label: 'User-Agent', width: 340, cell: (r) => (r.agent ? <span className="text-ink-3">{r.agent}</span> : NONE), title: (r) => r.agent },
 ]
 const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes(c.id))
 
