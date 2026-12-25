@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { api, type Custom, type Mode, type Project, type Rule, type Rules as Data, type Search } from '../api'
+import { api, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Networks } from './Networks'
 import { Score } from './Score'
 import { Single } from './Single'
@@ -8,6 +8,7 @@ import { country, kindName, number, plural } from '../format'
 import { act, Countries, Heading, Hint, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { EXAMPLES } from '../examples'
+import { suggestTraps } from '../traps'
 import { tr } from '../lang'
 
 /** Qué busca cada tipo, para quien no conoce los nombres. */
@@ -364,7 +365,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                   />
                 ))}
               </div>
-              <Traps key={value.traps.join('\n')} start={value.traps} rule={rules.find((r) => r.id === 'trap')} onSave={(t) => void setTraps(t)} onCount={() => find({ rule: 'trap' })} />
+              <Traps key={value.traps.join('\n')} app={app} start={value.traps} rule={rules.find((r) => r.id === 'trap')} onSave={(t) => void setTraps(t)} onCount={() => find({ rule: 'trap' })} />
             </div>
           )}
         </Sheet>
@@ -388,8 +389,16 @@ function About({ id, blocks }: { id: string; blocks: string }) {
 }
 
 /** Rutas falsas del proyecto: quien pida una queda bloqueado a la primera. */
-function Traps({ start, rule, onSave, onCount }: { start: string[]; rule?: Rule; onSave: (text: string) => void; onCount: () => void }) {
+function Traps({ app, start, rule, onSave, onCount }: { app: string; start: string[]; rule?: Rule; onSave: (text: string) => void; onCount: () => void }) {
   const [text, setText] = useState(start.join('\n'))
+  const [added, setAdded] = useState(0)
+  const { value: seen } = useLoad<{ routes: Route[] }>('routes', { app }, false)
+  const now = text.split('\n').map((t) => t.trim()).filter(Boolean)
+  const ideas = seen ? suggestTraps(seen.routes, now) : []
+  const suggest = () => {
+    setText([...now, ...ideas].join('\n'))
+    setAdded(ideas.length)
+  }
   return (
     <form className="mt-7" onSubmit={(e) => (e.preventDefault(), onSave(text))}>
       <Part label={tr('Tus rutas trampa', 'Your trap routes')} hint={tr('una por línea', 'one per line')}>
@@ -406,9 +415,15 @@ function Traps({ start, rule, onSave, onCount }: { start: string[]; rule?: Rule;
         <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
           {tr('Rutas que no existen y que nadie normal pide. Quien entre a una queda bloqueado a la primera, en todos los proyectos. No las enlaces en tu página: los buscadores las seguirían.', 'Routes that do not exist and no ordinary person asks for. Whoever opens one is blocked the first time, on all projects. Do not link them on your page: search engines would follow them.')}
         </p>
+        {added > 0 && text !== start.join('\n') && (
+          <p className="pt-2 text-[12.5px] leading-5 text-warn">
+            {tr('Nadie ha pedido las sugeridas en 30 días. Borra la que tu app sí tenga y guarda.', 'No one has asked for the suggested ones in 30 days. Delete any your app does have, then save.')}
+          </p>
+        )}
       </Part>
       <div className="-ml-2.5 flex items-center pt-1">
         <TextButton submit tone="accent" disabled={text === start.join('\n')}>{tr('Guardar', 'Save')}</TextButton>
+        <TextButton disabled={!ideas.length} onClick={suggest}>{tr('Sugeridas', 'Suggestions')}</TextButton>
         {!!rule?.count && <TextButton onClick={onCount}>{tr(`Ver quién cayó (${number(rule.count)})`, `See who fell for it (${number(rule.count)})`)}</TextButton>}
       </div>
     </form>
