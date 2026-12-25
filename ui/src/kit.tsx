@@ -1064,7 +1064,8 @@ export const flagOf = (cc: string) => <Flag cc={cc} />
 export const FIXED = 'sticky left-0 z-10 bg-page transition-shadow group-data-[moved]/table:shadow-[1px_0_0_var(--edge)]'
 /** Una tabla más ancha que la página. En celular llega al borde de la pantalla: así se nota que sigue. */
 export const SideScroll = ({ className = '', children }: { className?: string; children: ReactNode }) => (
-  <div className={`group/table overflow-x-auto max-sm:-mr-5 ${className}`} onScroll={(e) => e.currentTarget.toggleAttribute('data-moved', e.currentTarget.scrollLeft > 0)}>
+  // `isolate`: la columna fija queda por debajo de las pestañas de la página
+  <div className={`group/table isolate overflow-x-auto max-sm:-mr-5 ${className}`} onScroll={(e) => e.currentTarget.toggleAttribute('data-moved', e.currentTarget.scrollLeft > 0)}>
     {children}
   </div>
 )
