@@ -154,6 +154,7 @@ const Item = memo(function Item(p: {
   const tag = TAGS[r.tag]
   const status = r.status ?? null
   const bad = isBad(r)
+  const marked = r.tag === 'origin' && !!r.ip && r.nets.length > 0
   return (
     <div className={`border-b border-fill/[.06] ${p.fresh ? 'animate-fresh' : ''} ${bad ? 'bg-bad/[.06]' : ''}`}>
       <button
@@ -183,14 +184,20 @@ const Item = memo(function Item(p: {
             {r.ip ? <Ip ip={r.ip} nets={r.nets} agent={r.agent} /> : tr('IP oculta', 'Hidden IP')}
           </span>
         </span>
-        <span className={`flex min-w-0 items-center gap-1.5 ${tag.tone} ${bad ? 'font-semibold' : ''}`}>
-          <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${tag.dot}`} />
-          <span className="truncate">{tagName(r)}</span>
-        </span>
+        {/* Tor o VPN ya lo dice el chip de la IP: aquí, qué pasó. En celular no está la IP */}
+        {marked && <Tagged tone={r.stopped ? tag : TAGS.clean} bad={bad} className="max-sm:hidden">{r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean.label}</Tagged>}
+        <Tagged tone={tag} bad={bad} className={marked ? 'sm:hidden' : ''}>{tagName(r)}</Tagged>
       </button>
     </div>
   )
 })
+
+const Tagged = (p: { tone: { tone: string; dot: string }; bad: boolean; className: string; children: string }) => (
+  <span className={`flex min-w-0 items-center gap-1.5 ${p.tone.tone} ${p.bad ? 'font-semibold' : ''} ${p.className}`}>
+    <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.tone.dot}`} />
+    <span className="truncate">{p.children}</span>
+  </span>
+)
 
 /** Todo lo que se sabe de una solicitud; también se abre desde el mapa. */
 export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => void; find: (s: Partial<Search>) => void; onClose: () => void }) {
