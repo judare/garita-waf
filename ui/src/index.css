@@ -222,3 +222,8 @@ html:has(dialog:modal) {
   white-space: nowrap;
   pointer-events: none;
 }
+/* contra el borde izquierdo: centrado se cortaría */
+.tip-start:hover::after {
+  left: 0;
+  translate: 0;
+}

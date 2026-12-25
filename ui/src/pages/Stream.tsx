@@ -260,7 +260,7 @@ function PickUser({ app, value, onPick }: { app: string; value: string; onPick: 
 }
 
 type Column = { id: string; label: string; width: number; right?: boolean; cell: (r: Live) => ReactNode; title?: (r: Live) => string | null | undefined }
-const IP_WIDTH = 172
+const IP_WIDTH = 208
 const NONE = <span className="text-ink-4">—</span>
 
 /** Un dato por columna. Lo primero cabe sin desplazarse: qué pidió y cómo le fue. */
@@ -308,22 +308,7 @@ const COLUMNS: Column[] = [
   },
   { id: 'customer', label: tr('Cliente', 'Customer'), width: 160, cell: ({ who }) => who?.customerName ?? who?.customerId ?? NONE, title: ({ who }) => who?.customerName ?? who?.customerId },
   { id: 'role', label: tr('Rol', 'Role'), width: 120, cell: ({ who }) => who?.role ?? NONE, title: ({ who }) => who?.role },
-  { id: 'device', label: tr('Equipo', 'Device'), width: 112, cell: (r) => <span className="flex items-center gap-2"><AgentIcons agent={r.agent} /><RobotMark agent={r.agent} /></span> },
-  {
-    id: 'country',
-    label: tr('País', 'Country'),
-    width: 150,
-    cell: ({ place }) =>
-      place ? (
-        <>
-          <Flag cc={place.cc} className="mr-2 h-[12px] w-[16px] rounded-[2.5px]" />
-          {country(place.cc)}
-        </>
-      ) : (
-        NONE
-      ),
-    title: ({ place }) => place && country(place.cc),
-  },
+  { id: 'device', label: tr('Equipo', 'Device'), width: 88, cell: (r) => <AgentIcons agent={r.agent} /> },
   { id: 'city', label: tr('Ciudad', 'City'), width: 160, cell: (r) => r.place?.city || NONE, title: (r) => r.place?.city },
   { id: 'isp', label: tr('Proveedor', 'Provider'), width: 210, cell: (r) => r.isp ?? NONE, title: (r) => r.isp },
   { id: 'asn', label: 'ASN', width: 96, cell: (r) => (r.asn ? <span className="text-ink-3">AS{r.asn}</span> : NONE) },
@@ -344,8 +329,17 @@ const Item = memo(function Item({ r, columns, fresh, onOpen }: { r: Live; column
     <tr onClick={() => onOpen(r)} className={`group cursor-pointer ${look}`}>
       <td className={`${FIXED} border-b border-fill/[.06]`}>
         {/* con el teclado se entra por aquí */}
-        <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(r))} title={r.ip} className={`flex h-9 w-full items-center px-2 text-left focus-visible:outline-offset-[-2px] ${look}`}>
-          <span className="truncate">{r.ip ? <Mono>{r.ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
+        <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(r))} className={`flex h-9 w-full items-center gap-2 px-2 text-left focus-visible:outline-offset-[-2px] ${look}`}>
+          {/* sin país conocido queda el espacio: las IP siguen parejas */}
+          {r.place ? (
+            <span role="img" aria-label={country(r.place.cc)} data-tip={country(r.place.cc)} className="tip tip-start -m-1 flex shrink-0 p-1">
+              <Flag cc={r.place.cc} className="h-[12px] w-[16px] rounded-[2.5px]" />
+            </span>
+          ) : (
+            <span className="w-4 shrink-0" />
+          )}
+          <span className="truncate" title={r.ip}>{r.ip ? <Mono>{r.ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
+          <RobotMark agent={r.agent} />
         </button>
       </td>
       {columns.map((c) => (
