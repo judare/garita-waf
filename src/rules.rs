@@ -693,11 +693,14 @@ const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
         max,
     }
 }
-/// Cuántos ataques dudosos de una IP en una hora la bloquean. Los del cuerpo van aparte (`engine::BODY_STRIKES`).
+/// Cuántos ataques dudosos de una IP en una hora la bloquean.
 pub const STRIKES: &str = "strikes";
-pub static AMOUNTS: [Amount; 6] = [
+/// Los que llegan en el cuerpo van aparte: ahí cabe el código que alguien pega en un chat.
+pub const BODY_STRIKES: &str = "strikes-body";
+pub static AMOUNTS: [Amount; 7] = [
     amount(SIZE, 50, 1, 10_000),
     amount(STRIKES, 3, 1, 20),
+    amount(BODY_STRIKES, 10, 1, 100),
     amount(SCAN, 20, 5, 500),
     amount(COUNTRIES, 2, 2, 20),
     amount(IPS, 10, 1, 200),

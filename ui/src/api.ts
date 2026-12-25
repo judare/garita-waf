@@ -297,7 +297,7 @@ export type Trial = {
   faults: number
   last: Fault | null
 }
-export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
+export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
 export type Amount = { value: number; normal: number; min: number; max: number }
 export type Rule = {
   id: string

@@ -26,8 +26,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-/// Lo dudoso que llega en el cuerpo, en una hora, antes de bloquear la IP. Lo demás: `rules::STRIKES`.
-const BODY_STRIKES: usize = 10;
 /// Cuánto se frena una IP que pasó el tope de peticiones.
 const FLOOD_BAN: u64 = 10 * MINUTE;
 /// Eventos por IP y minuto que se guardan: un escáner manda miles iguales.
@@ -1392,16 +1390,19 @@ impl Engine {
     }
 
     /// ¿Ya son suficientes para bloquear la IP? En un cuerpo cabe el código que alguien pega en un chat: se rechaza,
-    /// pero solo bloquea a quien insiste mucho.
+    /// pero solo bloquea a quien insiste mucho, salvo que el proyecto pida menos.
     fn strike(&self, app: &str, client: IpNet, body: bool, instant: bool) -> bool {
         if instant && !body {
             return true;
         }
-        let limit = if body {
-            BODY_STRIKES
-        } else {
-            self.amount(app, rules::STRIKES)
-        };
+        let limit = self.amount(
+            app,
+            if body {
+                rules::BODY_STRIKES
+            } else {
+                rules::STRIKES
+            },
+        );
         let mut memory = lock(&self.memory);
         let hits = memory.strikes.entry((client, body)).or_default();
         hits.retain(|t| now() - t < HOUR);

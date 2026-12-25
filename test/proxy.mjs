@@ -270,6 +270,13 @@ try {
     await amount("strikes", 1);
     ok("con 1 ataque bloquea la IP", (await ask("/solr/", "31.9.1.3")) === 403 && (await ask("/x", "31.9.1.3")) === 403);
     await amount("strikes", null);
+    const sendForm = (ip) => call("/chat", { method: "POST", host: "who.co", ip, headers: { "content-type": "multipart/form-data; boundary=b" }, body: '--b\r\nContent-Disposition: form-data; name="q"\r\n\r\n\' HAVING 1=1\r\n--b--\r\n' }).then((x) => x.status);
+    const bodyMode = (body) => api("set-app", { id: "who", body }, token).then((x) => x.status);
+    ok("los datos enviados: se rechazan sin bloquear la IP", (await bodyMode("block")) === 200 && (await sendForm("31.9.1.6")) === 403 && (await ask("/x", "31.9.1.6")) === 200);
+    ok("con 1 en los datos bloquea la IP a la primera", (await amount("strikes-body", 1)) === 200 && (await sendForm("31.9.1.7")) === 403 && (await ask("/x", "31.9.1.7")) === 403);
+    ok("un dato normal no", (await call("/chat", { method: "POST", host: "who.co", ip: "31.9.1.8", headers: { "content-type": "application/json" }, body: '{"q":"having 2 cats"}' })).status === 200 && (await ask("/x", "31.9.1.8")) === 200);
+    await amount("strikes-body", null);
+    await bodyMode("monitor");
     await strictAll("off");
     const traps = (list) => api("set-traps", { app: "who", traps: list }, token).then((x) => x.status);
     ok("trampa mal escrita, o que la app usa", (await traps(["admin"])) === 400 && (await traps(["/*"])) === 400 && (await traps(["/private.key"])) === 409);

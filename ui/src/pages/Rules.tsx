@@ -98,10 +98,10 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
     )
   const body = p.mode === 'off' ? 'off' : p.body
   const strict = rules.filter((r) => r.kind === open && r.strict)
+  const after = (n: number) => (n === 1 ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : tr(`Bloquea la IP a las ${n} en una hora`, `Blocks the IP after ${n} in an hour`))
+  const inBody = value.strikes_body?.value ?? 10
   const blocksAt =
-    value.strikes.value === 1
-      ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time')
-      : tr(`Bloquea la IP a las ${value.strikes.value} en una hora`, `Blocks the IP after ${value.strikes.value} in an hour`)
+    value.strikes.value === inBody ? after(inBody) : `${after(value.strikes.value)}; ${tr(`en los datos enviados, ${inBody === 1 ? 'a la primera' : `a las ${inBody}`}`, `in the data sent, ${inBody === 1 ? 'the first time' : `after ${inBody}`}`)}`
   return (
     <>
       <PageTitle
@@ -252,10 +252,18 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
       <Table title={tr('Tipos de ataque', 'Attack types')}>
         <Line
           icon="strikes"
-          title={tr('Ataques antes de bloquear la IP', 'Attacks before blocking the IP')}
-          detail={tr('En una hora, los dudosos: cada uno se rechaza igual. Lo inconfundible bloquea a la primera, y lo que llega en los datos enviados, a las 10', 'Within an hour, the doubtful ones: each is rejected anyway. The unmistakable blocks the first time, and what comes in the data sent, after 10')}
-          end={<>{amount({ id: 'strikes', about: tr('Ataques antes de bloquear la IP', 'Attacks before blocking the IP'), amount: value.strikes })}<span className="w-[126px] max-sm:hidden" /></>}
+          title={tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP')}
+          detail={tr('En una hora, los dudosos: cada uno se rechaza igual. Lo inconfundible bloquea a la primera', 'Within an hour, the doubtful ones: each is rejected anyway. The unmistakable blocks the first time')}
+          end={<>{amount({ id: 'strikes', about: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'), amount: value.strikes })}<span className="w-[126px] max-sm:hidden" /></>}
         />
+        {value.strikes_body && (
+          <Line
+            icon="body"
+            title={tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP')}
+            detail={tr('En una hora, en formularios, JSON y archivos. Si tu app recibe código o texto libre, como un chat, un número bajo puede bloquear a alguien que solo lo pegó', 'Within an hour, in forms, JSON and files. If your app takes code or free text, like a chat, a low number can block someone who only pasted it')}
+            end={<>{amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body })}<span className="w-[126px] max-sm:hidden" /></>}
+          />
+        )}
         {kinds.map((kind) => {
           // el nivel exigente se prende adentro: aquí se quedaría encendido sin querer
           const own = rules.filter((r) => r.kind === kind && !r.strict)
@@ -339,7 +347,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                 <Line
                   key={r.id}
                   title={r.about}
-                  detail={<About id={r.id} blocks={r.kind === 'encoded' ? tr('Nunca bloquea la IP', 'Never blocks the IP') : r.kind === 'file' ? tr('Bloquea la IP a los 10 en una hora', 'Blocks the IP after 10 in an hour') : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} />}
+                  detail={<About id={r.id} blocks={r.kind === 'encoded' ? tr('Nunca bloquea la IP', 'Never blocks the IP') : r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} />}
                   count={r.count} onCount={() => find({ rule: r.id })}
                   end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
                 />

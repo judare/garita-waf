@@ -44,6 +44,8 @@ const ACCOUNT_TAGS: Record<string, string> = {
   'account-ips': tr('Muchas IP', 'Many IPs'),
   'account-countries': tr('Varios países', 'Several countries'),
   'account-race': tr('Solicitudes a la vez', 'Simultaneous requests'),
+  strikes: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'),
+  'strikes-body': tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'),
 }
 /** Una regla sin su descripción a la mano: la de una cuenta, un tipo, o el nombre que se le puso. */
 export const ruleName = (id: string) => ACCOUNT_TAGS[id] ?? kindName(id)

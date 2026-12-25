@@ -1897,17 +1897,19 @@ impl Admin {
             .iter()
             .map(|c| json!({ "id": c.id, "name": c.name, "code": c.code, "conditions": c.conditions, "mode": c.mode, "count": seen.get(c.name.as_str()).copied().unwrap_or(0), "failing": self.engine.scripts.failure(&c.id) }))
             .collect();
-        let strikes = rules::amount_of(rules::STRIKES).map(|a| {
-            let value = settings.amounts.get(a.id).copied().unwrap_or(a.normal);
-            json!({ "value": value, "normal": a.normal, "min": a.min, "max": a.max })
-        });
+        let strikes = |id: &str| {
+            rules::amount_of(id).map(|a| {
+                let value = settings.amounts.get(a.id).copied().unwrap_or(a.normal);
+                json!({ "value": value, "normal": a.normal, "min": a.min, "max": a.max })
+            })
+        };
         let single: Vec<_> = settings
             .routes
             .iter()
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes, "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "fields": has.then_some(settings.fields) })
     }
 }
 
