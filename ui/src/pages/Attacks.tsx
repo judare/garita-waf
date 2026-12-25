@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ANYTHING, api, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentIcons, AgentProps, RobotMark, choices, Download, Filters, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Prop, Sheet, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
+import { act, AgentIcons, AgentProps, RobotMark, Chip, choices, Download, Field, FilterButton, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, Prop, Sheet, Status, Switch, TextButton, TextMenu, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
@@ -27,6 +27,18 @@ const HOUR = 3_600_000
 const NOW = 'now'
 const RESULTS: Record<string, string> = { [NOW]: tr('Bloqueadas ahora', 'Blocked now'), blocked: tr('Causó un bloqueo', 'Caused a block'), denied: tr('Rechazado', 'Rejected'), monitored: tr('Registrado', 'Logged') }
 const NET_NAMES: Record<string, string> = { vpn: 'VPN', tor: 'Tor' }
+
+type Picked = Facet | 'rule' | 'hours'
+/** Cómo se dice cada filtro puesto. */
+const CHIPS: [Picked, (v: string) => string][] = [
+  ['kind', kindName],
+  ['rule', (v) => tr(`Regla: ${ruleName(v)}`, `Rule: ${ruleName(v)}`)],
+  ['action', (v) => RESULTS[v] ?? v],
+  ['hours', (v) => TIMES.find(([id]) => id === v)?.[1] ?? v],
+  ['cc', country],
+  ['isp', (v) => v],
+  ['net', (v) => NET_NAMES[v] ?? v],
+]
 
 const FACETS: Record<Facet, (b: Block) => string[]> = {
   kind: (b) => [b.kind],
@@ -153,6 +165,9 @@ export function Attacks(p: {
   }
   const results = [{ name: NOW, count: blocks.filter((b) => fits(b, { ...search, action: '' })).length }, ...counted('action')]
   const logged = results.find((r) => r.name === 'monitored')?.count ?? 0
+  const [choosing, setChoosing] = useState(false)
+  const chips = CHIPS.filter(([key]) => search[key])
+  const pick = (key: Picked, value: string) => setSearch({ ...search, q, [key]: value })
   const [countries, isps, nets] = [counted('cc'), counted('isp'), counted('net')]
 
   return (
@@ -166,40 +181,32 @@ export function Attacks(p: {
       >
         {tr('Ataques', 'Attacks')}
       </PageTitle>
-      <div className="mt-6">
-      <Filters
-        placeholder={tr('Buscar IP, ruta, regla o cuenta', 'Search IP, path, rule or account')}
-        q={q}
-        onQ={setQ}
-        onPick={(key, value) => setSearch({ ...search, q, [key]: value })}
-        onClear={() => (setQ(''), setSearch({ ...ANYTHING, logged: search.logged }))}
-        menus={[
-          { key: 'kind', label: tr('Tipo', 'Type'), value: search.kind, icon: (kind: string) => <KindIcon kind={kind} />, options: choices(tr('Todos los tipos', 'All types'), counted('kind'), search.kind, kindName) },
-          // solo cuando se llega desde Reglas
-          ...(search.rule ? [{ key: 'rule' as const, label: tr('Regla', 'Rule'), value: search.rule, options: [['', tr('Todas las reglas', 'All rules')], [search.rule, ruleName(search.rule)]] as const }] : []),
-          { key: 'action', label: tr('Resultado', 'Result'), value: search.action, options: choices(tr('Cualquier resultado', 'Any result'), results, search.action, (id) => RESULTS[id] ?? id) },
-          // un proyecto privado no guarda la IP: no hay por dónde filtrar
-          ...(countries.length || search.cc
-            ? [{ key: 'cc' as const, label: tr('País', 'Country'), value: search.cc, icon: flagOf, options: choices(tr('Todos los países', 'All countries'), countries, search.cc, country) }]
-            : []),
-          ...(isps.length || search.isp
-            ? [{ key: 'isp' as const, label: tr('Proveedor', 'Provider'), value: search.isp, options: choices(tr('Todos los proveedores', 'All providers'), isps, search.isp) }]
-            : []),
-          ...(nets.length || search.net
-            ? [{ key: 'net' as const, label: tr('Red', 'Network'), value: search.net, options: choices(tr('Cualquier red', 'Any network'), nets, search.net, (id) => NET_NAMES[id] ?? id) }]
-            : []),
-          { key: 'hours', label: tr('Cuándo', 'When'), value: search.hours, options: TIMES },
-        ]}
-      >
+      <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <label className="flex min-w-[220px] flex-1 items-center gap-2">
+          <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
+          </svg>
+          <Field type="search" className="flex-1" placeholder={tr('Buscar IP, ruta, regla o cuenta', 'Search IP, path, rule or account')} value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
         {!search.action && (
-          <Switch className="flex h-9 items-center gap-2 whitespace-nowrap px-2.5 text-[13px] text-ink-2" on={!!search.logged} onChange={(on) => setSearch({ ...search, q, logged: on ? '1' : '' })}>
+          <Switch className="flex h-9 items-center gap-2 whitespace-nowrap pr-2 text-[13px] text-ink-2" on={!!search.logged} onChange={(on) => setSearch({ ...search, q, logged: on ? '1' : '' })}>
             {tr('Solo registrados', 'Logged only')}
             {logged > 0 && <span className="text-ink-4"> {number(logged)}</span>}
           </Switch>
         )}
+        <FilterButton count={chips.length} onClick={() => setChoosing(true)} />
         <Download disabled={!items.length} onClick={save} />
-      </Filters>
       </div>
+      {chips.length > 0 && (
+        <div className="mb-2 mt-3 flex flex-wrap items-center gap-1.5">
+          {chips.map(([key, label]) => (
+            <Chip key={key} on onClick={() => pick(key, '')}>
+              {label(search[key])} ×
+            </Chip>
+          ))}
+        </div>
+      )}
       <div className={`transition-opacity ${stale && value && view === 'all' ? 'opacity-50' : ''}`}>
         {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} />}
         {more && view === 'all' && (
@@ -223,8 +230,58 @@ export function Attacks(p: {
           onClose={() => setOpen(null)}
         />
       )}
+      {choosing && (
+        <Choose
+          search={search}
+          counts={{ kind: counted('kind'), action: results, cc: countries, isp: isps, net: nets }}
+          onPick={pick}
+          onClear={() => setSearch({ ...ANYTHING, q, logged: search.logged })}
+          onClose={() => setChoosing(false)}
+        />
+      )}
       {adding && <BlockSheet app={app} onDone={() => void reload()} onClose={() => setAdding(false)} />}
     </>
+  )
+}
+
+/** Los filtros se suman; tocar el que ya está lo quita. Cada opción dice cuántos quedarían. */
+function Choose({ search, counts, onPick, onClear, onClose }: { search: Search; counts: Record<Facet, Count[]>; onPick: (key: Picked, value: string) => void; onClear: () => void; onClose: () => void }) {
+  const chips = (key: Picked, list: { name: string; count?: number }[], label: (id: string) => string, icon?: (id: string) => ReactNode) => (
+    <div className="flex flex-wrap gap-1.5">
+      {(search[key] && !list.some((c) => c.name === search[key]) ? [...list, { name: search[key], count: 0 }] : list).map(({ name, count }) => (
+        <Chip key={name} on={search[key] === name} onClick={() => onPick(key, search[key] === name ? '' : name)}>
+          <span className="flex items-center gap-1.5">
+            {icon?.(name)}
+            {label(name)}
+            {count !== undefined && <span className="font-normal opacity-60">{number(count)}</span>}
+          </span>
+        </Chip>
+      ))}
+    </div>
+  )
+  const menu = (key: 'cc' | 'isp', label: string, any: string, name?: (id: string) => string) =>
+    // un proyecto privado no guarda la IP: no hay por dónde filtrar
+    (counts[key].length > 0 || search[key]) && (
+      <Part label={label}>
+        <TextMenu filled label={label} icon={key === 'cc' ? flagOf : undefined} value={search[key]} options={choices(any, counts[key], search[key], name)} onChange={(v) => onPick(key, v)} />
+      </Part>
+    )
+  return (
+    <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Filtros', 'Filters')}</h2>} onClose={onClose}>
+      <div className="space-y-6">
+        {(counts.kind.length > 0 || search.kind) && <Part label={tr('Tipo', 'Type')}>{chips('kind', counts.kind, kindName, (kind) => <KindIcon kind={kind} className="h-[13px] w-[13px]" />)}</Part>}
+        {/* solo cuando se llega desde Reglas */}
+        {search.rule && <Part label={tr('Regla', 'Rule')}>{chips('rule', [{ name: search.rule }], ruleName)}</Part>}
+        <Part label={tr('Resultado', 'Result')}>{chips('action', counts.action, (id) => RESULTS[id] ?? id)}</Part>
+        <Part label={tr('Cuándo', 'When')}>{chips('hours', TIMES.filter(([id]) => id).map(([name]) => ({ name })), (id) => TIMES.find(([v]) => v === id)?.[1] ?? id)}</Part>
+        {(counts.net.length > 0 || search.net) && <Part label={tr('VPN y Tor', 'VPN and Tor')}>{chips('net', counts.net, (id) => NET_NAMES[id] ?? id)}</Part>}
+        {menu('cc', tr('País', 'Country'), tr('Todos los países', 'All countries'), country)}
+        {menu('isp', tr('Proveedor de internet', 'Internet provider'), tr('Todos los proveedores', 'All providers'))}
+        <div className="-ml-2.5">
+          <TextButton onClick={onClear}>{tr('Quitar filtros', 'Clear filters')}</TextButton>
+        </div>
+      </div>
+    </Sheet>
   )
 }
 

@@ -5,7 +5,7 @@ import { deviceName, country, fullDate, millis, number, TAGS, tagName } from '..
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
-import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, Flag, flagOf, FromProps, Ip, Mono, PageTitle, Part, RiskChip, whoName, WhoProps, Prop, Segmented, Sheet, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { RouteName } from './TrafficPage'
 import { LOCALE, tr } from '../lang'
@@ -121,17 +121,7 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <button
-          type="button"
-          onClick={() => setChoosing(true)}
-          className={`-mx-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors hover:bg-fill/[.07] ${filtered ? 'font-medium text-accent' : 'text-ink-3 hover:text-ink'}`}
-        >
-          <svg viewBox="0 0 20 20" aria-hidden className="h-4 w-4 fill-none stroke-current stroke-[1.6]" strokeLinecap="round">
-            <path d="M3 5.5h14M5.5 10h9M8.3 14.5h3.4" />
-          </svg>
-          {tr('Filtros', 'Filters')}
-          {filtered && ` · ${chips.length}`}
-        </button>
+        <FilterButton count={chips.length} onClick={() => setChoosing(true)} />
         <Download disabled={!shown.length} onClick={save} />
       </div>
       {filtered && (
