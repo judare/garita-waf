@@ -1,15 +1,20 @@
-import { useState, type FormEvent } from 'react'
-import type { AccountRow, AccountTrust, By, Group, Trusted } from '../api'
+import { useState } from 'react'
+import { WHOLE, written } from '../access'
+import { canEdit, type AccountRow, type AccountTrust, type By, type Group, type Route, type Trusted } from '../api'
 import { download } from '../csv'
 import { fullDate, plural } from '../format'
 import { AccountSheet, type AccountId } from './AccountSheet'
-import { act, Download, Field, Mono, PageTitle, Part, Prop, Segmented, Sheet, Status, Summary, TextButton, useLoad, useSolo } from '../kit'
+import { act, Box, Download, Field, Locked, MainButton, Mono, NameInput, PageTitle, Part, Prop, Segmented, Sheet, Status, Summary, TextButton, useLoad, useSolo } from '../kit'
+import { isGroup, pathOf } from '../routeTree'
 import { tr } from '../lang'
+import { Where } from './Routes'
 
 type Loose = Trusted['trusted'][number]
 
 /** Quién entra sin que lo revisen, o a qué rutas: una sola lista, sean grupos o IP sueltas. */
-export function TrustedIps({ app, accounts }: { app: string; /** La app dice de quién es cada sesión */ accounts: boolean }) {
+export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app dice de quién es cada sesión */ accounts: boolean; /** Abre los ajustes de una ruta */ onRoute: (route: string) => void }) {
+  const { value: seen30 } = useLoad<{ routes: Route[] }>('routes', { app }, false)
+  const routes = seen30?.routes ?? null
   const { value, error, reload } = useLoad<Trusted>('trusted', { app })
   const solo = useSolo()
   const [editing, setEditing] = useState<Group | 'new' | 'me' | null>(null)
@@ -39,7 +44,7 @@ export function TrustedIps({ app, accounts }: { app: string; /** La app dice de 
                   tr(`confianza-${app}`, `trust-${app}`),
                   [tr('IP o cuenta', 'IP or account'), tr('Nota', 'Note'), tr('Grupo', 'Group'), tr('Entra a', 'Access to'), ...(solo ? [] : [tr('Sirve en', 'Valid on')])],
                   [
-                    ...value!.groups.flatMap((g) => g.members.map((m) => [m.ip, m.note, g.name, g.full ? tr('Todo, sin revisión', 'Everything, unchecked') : tr('Rutas que lo piden', 'Routes that ask for it'), ...where(g.all)])),
+                    ...value!.groups.flatMap((g) => g.members.map((m) => [m.ip, m.note, g.name, g.full ? tr('Todo, sin revisión', 'Everything, unchecked') : routes ? routesOf(routes, g.id).map((r) => written(r.route)).join(' ') : tr('Rutas que lo piden', 'Routes that ask for it'), ...where(g.all)])),
                     ...value!.trusted.map((t) => [t.ip, t.note, '', tr('Todo, sin revisión', 'Everything, unchecked'), ...where(t.all)]),
                     ...value!.accounts.map((a) => [a.id, a.name, byName(a.by), tr('Sin revisión', 'Unchecked'), ...where(false)]),
                   ],
@@ -71,6 +76,7 @@ export function TrustedIps({ app, accounts }: { app: string; /** La app dice de 
               full={g.full}
               solo={solo}
               routes={g.routes}
+              where={routes ? routesOf(routes, g.id).map((r) => (r.route === WHOLE ? tr('Todo el proyecto', 'The whole project') : written(r.route))) : []}
               all={g.all}
               onOpen={() => setEditing(g)}
             />
@@ -124,6 +130,8 @@ export function TrustedIps({ app, accounts }: { app: string; /** La app dice de 
           group={typeof editing === 'string' ? null : editing}
           start={editing === 'me' ? value?.you : undefined}
           you={value?.you}
+          routes={routes}
+          onRoute={onRoute}
           onDone={() => void reload()}
           onClose={() => setEditing(null)}
         />
@@ -200,7 +208,7 @@ function AddAccount({ app, trusted, onDone, onClose }: { app: string; trusted: A
   )
 }
 
-const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; all: boolean; solo: boolean; onOpen: () => void }) => (
+const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; /** A cuáles, por su nombre */ where?: string[]; all: boolean; solo: boolean; onOpen: () => void }) => (
   <button
     type="button"
     onClick={p.onOpen}
@@ -215,6 +223,13 @@ const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; al
         <Mono>{p.ips.slice(0, 3).join('  ') || tr('Sin IP', 'No IPs')}</Mono>
         {p.ips.length > 3 && tr(` y ${p.ips.length - 3} más`, ` and ${p.ips.length - 3} more`)}
       </span>
+      {!p.full && !!p.where?.length && (
+        <span className="block truncate text-[13px] leading-5 text-ink-2" title={p.where.join('\n')}>
+          {tr('Entra a ', 'Gets into ')}
+          {p.where.slice(0, 3).join(' · ')}
+          {p.where.length > 3 && tr(` y ${p.where.length - 3} más`, ` and ${p.where.length - 3} more`)}
+        </span>
+      )}
     </span>
     <span className="shrink-0 text-right text-[13px] leading-5">
       <span className={`block ${p.full ? 'text-good' : p.routes ? 'text-ink' : 'text-ink-3'}`}>
@@ -225,14 +240,65 @@ const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; al
   </button>
 )
 
-/** `190.1.2.3 Oficina` por línea. */
-const toText = (g: Group | null) => g?.members.map((m) => `${m.ip} ${m.note}`.trim()).join('\n') ?? ''
-const toMembers = (text: string) =>
+type Member = { ip: string; note: string }
+/** `190.1.2.3 Oficina` por línea, como se pega de otra parte. */
+const toMembers = (text: string): Member[] =>
   text
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
     .map((l) => ({ ip: l.split(/[\s,;]+/)[0] ?? '', note: l.replace(/^\S+\s*/, '') }))
+const BLANK: Member = { ip: '', note: '' }
+
+/** Las rutas que son solo de unos grupos y donde entra este. */
+const routesOf = (routes: Route[], group: string) =>
+  routes.filter((r) => r.settings?.access === 'trusted' && r.settings.groups.includes(group)).sort((a, b) => pathOf(a.route).localeCompare(pathOf(b.route)))
+
+/** A qué entra un grupo que no es de confianza total. */
+function Access({ routes, group, onRoute }: { routes: Route[]; group: string; onRoute?: (route: string) => void }) {
+  const mine = routesOf(routes, group)
+  const whole = mine.some((r) => r.route === WHOLE)
+  const closed = routes.find((r) => r.route === WHOLE)?.settings?.access === 'trusted'
+  const count = (fits: (r: Route) => boolean | undefined) => routes.filter((r) => r.route !== WHOLE && r.settings && fits(r)).length
+  const others = count((r) => r.settings!.access === 'trusted' && !r.settings!.groups.includes(group))
+  const open = count((r) => r.settings!.access === 'open')
+  const except = others ? tr(`, menos ${plural(others, 'que es solo de otros grupos', 'que son solo de otros grupos')}`, `, except ${plural(others, 'reserved for other groups', 'reserved for other groups')}`) : ''
+  return (
+    <Box
+      hint={
+        whole
+          ? tr(`Entra a todo el proyecto${except}. Se le sigue revisando.`, `Gets into the whole project${except}. Still checked.`)
+          : closed
+            ? open
+              ? tr(`Además, ${plural(open, 'ruta abierta', 'rutas abiertas')} a todo internet. A lo demás no entra.`, `Also ${plural(open, 'route', 'routes')} open to the whole internet. Nothing else.`)
+              : tr('A lo demás no entra.', 'Nothing else.')
+            : tr(`Además, lo que está abierto para todos${except}. Se le sigue revisando.`, `Also whatever is open to everyone${except}. Still checked.`)
+      }
+    >
+      {mine.map((r) => {
+        const text = (
+          <>
+            <span className="min-w-0 flex-1 text-[13.5px]">
+              {r.route === WHOLE ? tr('Todo el proyecto', 'The whole project') : <Where route={r.route} />}
+              {isGroup(r.route) && r.route !== WHOLE && <span className="block text-[12.5px] text-ink-3">{tr('Con todo lo de adentro', 'With everything inside')}</span>}
+            </span>
+            {r.settings!.off && <span className="text-[12.5px] text-bad">{tr('Apagada', 'Off')}</span>}
+          </>
+        )
+        const look = 'flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left'
+        return onRoute ? (
+          <button key={r.route} type="button" onClick={() => onRoute(r.route)} className={`${look} transition-colors hover:bg-fill/[.05]`}>
+            {text}
+            <span aria-hidden className="text-ink-4">›</span>
+          </button>
+        ) : (
+          <div key={r.route} className={look}>{text}</div>
+        )
+      })}
+      {!mine.length && <p className="px-4 py-3 text-[13.5px] leading-5 text-ink-3">{tr('Todavía a ninguna en especial. En Rutas, abre una y elige este grupo en «Quién entra».', 'None in particular yet. In Routes, open one and pick this group under “Who gets in”.')}</p>}
+    </Box>
+  )
+}
 
 /** Crear o cambiar un grupo. También se abre encima de los ajustes de una ruta. */
 export function GroupSheet(p: {
@@ -241,112 +307,157 @@ export function GroupSheet(p: {
   you?: string
   /** IP con la que empieza uno nuevo */
   start?: string
+  /** Las del proyecto, para decir a cuáles entra */
+  routes?: Route[] | null
+  onRoute?: (route: string) => void
   onDone: () => void
   onClose: () => void
 }) {
   const { group } = p
   const solo = useSolo()
   const [name, setName] = useState(group?.name ?? '')
-  const [text, setText] = useState(p.start ?? toText(group))
+  // siempre queda un renglón vacío para escribir el siguiente
+  const [members, setMembers] = useState<Member[]>([...(group?.members ?? (p.start ? [{ ip: p.start, note: tr('Yo', 'Me') }] : [])), BLANK])
   const [full, setFull] = useState(group?.full ?? !!p.start)
   const [all, setAll] = useState(group?.all ?? false)
-  const mine = p.you && !toMembers(text).some((m) => m.ip === p.you) ? p.you : null
+  const [busy, setBusy] = useState(false)
+  const filled = members.map((m) => ({ ip: m.ip.trim(), note: m.note.trim() })).filter((m) => m.ip)
+  const mine = p.you && canEdit() && !filled.some((m) => m.ip === p.you) ? p.you : null
+  const used = group && p.routes ? routesOf(p.routes, group.id).length : (group?.routes ?? 0)
 
+  const put = (list: Member[]) => setMembers([...list.filter((m) => m.ip || m.note), BLANK])
+  const change = (i: number, m: Partial<Member>) => {
+    const list = members.map((x, at) => (at === i ? { ...x, ...m } : x))
+    setMembers(i === list.length - 1 ? [...list, BLANK] : list)
+  }
+  const [before] = useState(() => JSON.stringify([group?.name ?? '', members, full, all]))
+  const leave = (route: string) => {
+    if (JSON.stringify([name, members, full, all]) !== before && !confirm(tr('Hay cambios sin guardar. ¿Salir sin guardarlos?', 'There are unsaved changes. Leave without saving?'))) return
+    p.onRoute?.(route)
+  }
   const finish = (ok: boolean) => {
     if (!ok) return
     p.onDone()
     p.onClose()
   }
-  const save = async (e: FormEvent) => {
-    e.preventDefault()
-    finish(await act('set-group', { app: p.app, id: group?.id, name, full, all, members: toMembers(text) }, tr('Grupo guardado', 'Group saved')))
+  const save = async () => {
+    if (busy || !name.trim() || !canEdit()) return
+    setBusy(true)
+    finish(await act('set-group', { app: p.app, id: group?.id, name: name.trim(), full, all, members: filled }, tr('Grupo guardado', 'Group saved')))
+    setBusy(false)
   }
+  const remove = async () => {
+    if (used && !confirm(tr(`¿Eliminar ${group!.name}? Su gente deja de entrar a ${plural(used, 'ruta', 'rutas')}.`, `Delete ${group!.name}? Its people lose access to ${plural(used, 'route', 'routes')}.`))) return
+    finish(await act('remove-group', { app: p.app, id: group!.id }, tr(`${group!.name} eliminado`, `${group!.name} deleted`)))
+  }
+  const input = 'h-11 min-w-0 bg-transparent outline-none placeholder:text-ink-4'
   return (
     <Sheet
-      title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{group ? group.name : tr('Grupo nuevo', 'New group')}</h2>}
+      title={<NameInput autoFocus={!group} label={tr('Nombre del grupo', 'Group name')} value={name} onChange={setName} />}
       onClose={p.onClose}
-    >
-      <form onSubmit={save} className="space-y-6">
-        <Part label={tr('Nombre', 'Name')}>
-          <Field
-            autoFocus={!group}
-            className="w-full border-b border-fill/[.14]"
-            placeholder={tr('Oficina', 'Office')}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Part>
-        <Part label={tr('IP o rangos', 'IPs or ranges')} hint={tr('uno por línea; después, de quién es', 'one per line, followed by whose it is')}>
-          <textarea
-            aria-label={tr('IP o rangos', 'IPs or ranges')}
-            rows={6}
-            spellCheck={false}
-            placeholder={tr('190.1.2.3 Ana\n10.20.0.0/16 Oficina', '190.1.2.3 Ana\n10.20.0.0/16 Office')}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            className="block w-full resize-y rounded-[12px] bg-fill/[.06] px-3.5 py-3 font-mono text-[13px] leading-6 outline-none placeholder:text-ink-4 focus:bg-fill/[.09]"
-          />
-          {mine && (
-            <div className="-ml-2.5 pt-1">
-              <TextButton edits tone="accent" onClick={() => setText(tr(`${text.trimEnd()}${text.trim() ? '\n' : ''}${mine} Yo`, `${text.trimEnd()}${text.trim() ? '\n' : ''}${mine} Me`))}>
-                {tr('Agregar la mía', 'Add mine')}
+      footer={
+        canEdit() && (
+          <>
+            <MainButton disabled={busy || !name.trim()} onClick={() => void save()}>
+              {tr('Guardar', 'Save')}
+            </MainButton>
+            {!name.trim() && <span className="pl-1 text-[12.5px] text-ink-3">{tr('Ponle un nombre', 'Give it a name')}</span>}
+            <span className="flex-1" />
+            {group && (
+              <TextButton edits tone="bad" onClick={() => void remove()}>
+                {tr('Eliminar', 'Delete')}
               </TextButton>
+            )}
+          </>
+        )
+      }
+    >
+      <form onSubmit={(e) => (e.preventDefault(), void save())} className="space-y-7 pt-1">
+        <Box title={tr('IP o rangos, y de quién son', 'IPs or ranges, and whose they are')}>
+          {members.map((m, i) => (
+            <div key={i} className="flex items-center gap-3 pl-4 pr-1.5 focus-within:bg-fill/[.03]">
+              <input
+                readOnly={!canEdit()}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoComplete="off"
+                aria-label={tr('IP o rango', 'IP or range')}
+                placeholder={i ? tr('Otra IP', 'Another IP') : '190.1.2.3'}
+                title={m.ip || undefined}
+                value={m.ip}
+                onChange={(e) => change(i, { ip: e.target.value })}
+                onPaste={(e) => {
+                  // una lista, o una IP con su nombre: cada cosa en su lugar
+                  const list = toMembers(e.clipboardData.getData('text'))
+                  if (list.length < 2 && !list[0]?.note) return
+                  e.preventDefault()
+                  put([...members.slice(0, i), ...list, ...members.slice(i + 1)])
+                }}
+                className={`${input} w-[150px] shrink-0 font-mono text-[13px]`}
+              />
+              <input
+                readOnly={!canEdit()}
+                aria-label={tr('De quién es', 'Whose it is')}
+                placeholder={m.ip ? tr('De quién es', 'Whose it is') : ''}
+                value={m.note}
+                onChange={(e) => change(i, { note: e.target.value })}
+                className={`${input} flex-1 text-[14px] text-ink-2`}
+              />
+              {canEdit() && (m.ip || m.note) && (
+                <button type="button" aria-label={tr(`Quitar ${m.ip}`, `Remove ${m.ip}`)} onClick={() => put(members.filter((_, at) => at !== i))} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-4 transition-colors hover:bg-fill/[.08] hover:text-ink">
+                  <svg viewBox="0 0 12 12" aria-hidden className="h-2.5 w-2.5 stroke-current stroke-[1.8]" strokeLinecap="round">
+                    <path d="m2 2 8 8M10 2l-8 8" />
+                  </svg>
+                </button>
+              )}
             </div>
+          ))}
+          {mine && (
+            <button type="button" onClick={() => put([...members, { ip: mine, note: tr('Yo', 'Me') }])} className="flex h-11 w-full items-center gap-2 px-4 text-left text-[13.5px] font-medium text-accent transition-colors hover:bg-fill/[.05]">
+              {tr('Agregar la mía', 'Add mine')} <span className="truncate font-mono text-[12.5px] font-normal text-ink-3">{mine}</span>
+            </button>
           )}
-        </Part>
-        <Part label={tr('Cuánta confianza', 'How much trust')}>
-          <Segmented
-            small
-            label={tr('Cuánta confianza', 'How much trust')}
-            options={[
-              ['some', tr('Rutas que elija', 'Routes I choose')],
-              ['full', tr('Total', 'Full')],
-            ]}
-            value={full ? 'full' : 'some'}
-            onChange={(v) => setFull(v === 'full')}
-          />
-          <p className="pt-2 text-[13px] leading-5 text-ink-3">
-            {full
-              ? tr('Entra a todo. Nunca se revisa ni se bloquea.', 'Gets in everywhere. Never checked or blocked.')
-              : tr('Entra a las rutas donde pongas este grupo. Se le sigue revisando todo.', 'Gets into the routes where you add this group. Everything is still checked.')}
-          </p>
-        </Part>
-        {!solo && (
-          <Part label={tr('Dónde sirve', 'Where it is valid')}>
+        </Box>
+        <Locked>
+          <div className="space-y-3">
+            <h3 className="text-[13px] text-ink-3">{tr('A qué entra', 'What it can access')}</h3>
             <Segmented
               small
-              label={tr('Dónde sirve', 'Where it is valid')}
+              label={tr('A qué entra', 'What it can access')}
               options={[
-                ['one', tr('Este proyecto', 'This project')],
-                ['all', tr('Todos los proyectos', 'All projects')],
+                ['some', tr('Rutas que elija', 'Routes I choose')],
+                ['full', tr('Todo, sin revisión', 'Everything, unchecked')],
               ]}
-              value={all ? 'all' : 'one'}
-              onChange={(v) => setAll(v === 'all')}
+              value={full ? 'full' : 'some'}
+              onChange={(v) => setFull(v === 'full')}
             />
-          </Part>
+            {full && <p className="px-1 text-[12.5px] leading-[18px] text-ink-3">{tr('Nunca se revisa ni se bloquea. Úsalo solo con quien controles.', 'Never checked or blocked. Use it only for people you control.')}</p>}
+            {!full && !group && <p className="px-1 text-[12.5px] leading-[18px] text-ink-3">{tr('Las eliges en Rutas, en «Quién entra». Se le sigue revisando.', 'You choose them in Routes, under “Who gets in”. Still checked.')}</p>}
+          </div>
+        </Locked>
+        {!full && group && p.routes && (
+          <div className="!mt-3">
+            <Access routes={p.routes} group={group.id} onRoute={p.onRoute && leave} />
+          </div>
         )}
-        <div className="-ml-2.5 flex flex-wrap items-center gap-1">
-          <TextButton edits submit tone="accent">
-            {tr('Guardar', 'Save')}
-          </TextButton>
-          {group && (
-            <TextButton
-              edits
-              tone="bad"
-              onClick={() => void act('remove-group', { app: p.app, id: group.id }, tr(`${group.name} eliminado`, `${group.name} deleted`)).then(finish)}
-            >
-              {tr('Eliminar', 'Delete')}
-            </TextButton>
-          )}
-        </div>
-        {group && group.routes > 0 && (
-          <p className="text-[13px] leading-5 text-ink-3">
-            {tr(
-              `Lo ${group.routes === 1 ? 'usa' : 'usan'} ${plural(group.routes, 'ruta', 'rutas')}. Si lo eliminas, su gente deja de entrar ahí.`,
-              `Used by ${plural(group.routes, 'route', 'routes')}. If you delete it, its people lose access there.`,
-            )}
-          </p>
+        {!solo && (
+          <Locked>
+            <Part label={tr('Dónde sirve', 'Where it is valid')}>
+              <Segmented
+                small
+                label={tr('Dónde sirve', 'Where it is valid')}
+                options={[
+                  ['one', tr('Este proyecto', 'This project')],
+                  ['all', tr('Todos los proyectos', 'All projects')],
+                ]}
+                value={all ? 'all' : 'one'}
+                onChange={(v) => setAll(v === 'all')}
+              />
+            </Part>
+          </Locked>
         )}
+        {/* Enter en cualquier campo guarda */}
+        <button type="submit" hidden />
       </form>
     </Sheet>
   )

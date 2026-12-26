@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ANYTHING, api, canEdit, type Attack, type Block, type Count, type Search } from '../api'
+import { ANYTHING, api, canEdit, flip, many, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentIcons, AgentProps, RobotMark, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, Mono, PageTitle, Part, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, TextMenu, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
+import { act, AgentIcons, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
@@ -33,7 +33,7 @@ type Picked = Facet | 'rule' | 'hours'
 const CHIPS: [Picked, (v: string) => string][] = [
   ['kind', kindName],
   ['rule', (v) => tr(`Regla: ${ruleName(v)}`, `Rule: ${ruleName(v)}`)],
-  ['action', (v) => RESULTS[v] ?? v],
+  ['action', (v) => (v === 'blocked' ? tr('Solo lo que causó un bloqueo', 'Only what caused a block') : (RESULTS[v] ?? v))],
   ['hours', (v) => TIMES.find(([id]) => id === v)?.[1] ?? v],
   ['cc', country],
   ['isp', (v) => v],
@@ -51,16 +51,19 @@ const FACETS: Record<Facet, (b: Block) => string[]> = {
 /** ¿Este ataque fue el que la bloqueó? Se anotan con un instante de diferencia. */
 const caused = (e: Attack, b: Block) => e.action === 'blocked' && e.ip === b.ip && e.rule === b.rule && Math.abs(e.at - b.at) < 2000
 
+/** Igual que `among` en `src/stats.rs`. */
+const among = (wanted: string, value?: string | null) => !wanted || many(wanted).some((w) => w === value)
+
 /** Los mismos filtros que el servidor aplica a los ataques. */
 function fits(b: Block, s: Search) {
   const word = s.q.trim().toLowerCase()
   return (
     (!s.rule || b.rule === s.rule) &&
-    (!s.kind || b.kind === s.kind) &&
-    (!s.action || s.action === 'blocked' || s.action === NOW) &&
-    (!s.cc || b.place?.cc === s.cc) &&
-    (!s.isp || b.isp === s.isp) &&
-    (!s.net || b.nets.some((n) => n === s.net)) &&
+    among(s.kind, b.kind) &&
+    (among(s.action, 'blocked') || s.action === NOW) &&
+    among(s.cc, b.place?.cc) &&
+    among(s.isp, b.isp) &&
+    (!s.net || b.nets.some((n) => among(s.net, n))) &&
     (!s.hours || b.at > Date.now() - Number(s.hours) * HOUR) &&
     [b.ip, b.detail, b.rule].some((t) => t.toLowerCase().includes(word))
   )
@@ -71,6 +74,8 @@ export function Attacks(p: {
   search: Search
   setSearch: (s: Search) => void
   nameOf: (app: string) => string
+  /** El agente entiende un filtro con varias opciones */
+  several: boolean
 }) {
   const { app, search, setSearch, nameOf } = p
   const [adding, setAdding] = useState(false)
@@ -240,11 +245,13 @@ export function Attacks(p: {
       </div>
       {chips.length > 0 && (
         <div className="mb-2 mt-3 flex flex-wrap items-center gap-1.5">
-          {chips.map(([key, label]) => (
-            <Chip key={key} on onClick={() => pick(key, '')}>
-              {label(search[key])} ×
-            </Chip>
-          ))}
+          {chips.flatMap(([key, label]) =>
+            many(search[key]).map((v) => (
+              <Chip key={key + v} on onClick={() => pick(key, flip(search[key], v))}>
+                {key === 'action' && many(search[key]).length > 1 ? RESULTS[v] : label(v)} ×
+              </Chip>
+            )),
+          )}
         </div>
       )}
       <div className={`transition-opacity ${stale && value && view === 'all' ? 'opacity-50' : ''}`}>
@@ -258,7 +265,7 @@ export function Attacks(p: {
         )}
       </div>
       {!items.length && (
-        <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
+        <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : search.action === 'blocked' && JSON.stringify(search) === JSON.stringify({ ...ANYTHING, action: 'blocked' }) ? tr('Ningún bloqueo. Quita el filtro para ver los rechazos', 'No blocks. Remove the filter to see what was rejected') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
       )}
       {open && (
         <Detail
@@ -276,6 +283,7 @@ export function Attacks(p: {
       {choosing && (
         <Choose
           search={search}
+          several={p.several}
           counts={{ kind: counted('kind'), action: results, cc: countries, isp: isps, net: nets }}
           onPick={pick}
           onClear={() => setSearch({ ...ANYTHING, q, logged: search.logged })}
@@ -287,12 +295,12 @@ export function Attacks(p: {
   )
 }
 
-/** Los filtros se suman; tocar el que ya está lo quita. Cada opción dice cuántos quedarían. */
-function Choose({ search, counts, onPick, onClear, onClose }: { search: Search; counts: Record<Facet, Count[]>; onPick: (key: Picked, value: string) => void; onClear: () => void; onClose: () => void }) {
+/** Los de un mismo tipo se suman entre sí, y cada tipo le quita a los demás; tocar el que ya está lo quita. Cada opción dice cuántos quedarían. */
+function Choose({ search, several, counts, onPick, onClear, onClose }: { search: Search; several: boolean; counts: Record<Facet, Count[]>; onPick: (key: Picked, value: string) => void; onClear: () => void; onClose: () => void }) {
   const chips = (key: Picked, list: { name: string; count?: number }[], label: (id: string) => string, icon?: (id: string) => ReactNode) => (
     <div className="flex flex-wrap gap-1.5">
-      {(search[key] && !list.some((c) => c.name === search[key]) ? [...list, { name: search[key], count: 0 }] : list).map(({ name, count }) => (
-        <Chip key={name} on={search[key] === name} onClick={() => onPick(key, search[key] === name ? '' : name)}>
+      {[...list, ...many(search[key]).filter((v) => !list.some((c) => c.name === v)).map((name) => ({ name, count: 0 }))].map(({ name, count }) => (
+        <Chip key={name} on={many(search[key]).includes(name)} onClick={() => onPick(key, flip(search[key], name, several && key !== 'hours' && name !== NOW && search[key] !== NOW))}>
           <span className="flex items-center gap-1.5">
             {icon?.(name)}
             {label(name)}
@@ -306,7 +314,7 @@ function Choose({ search, counts, onPick, onClear, onClose }: { search: Search; 
     // un proyecto privado no guarda la IP: no hay por dónde filtrar
     (counts[key].length > 0 || search[key]) && (
       <Part label={label}>
-        <TextMenu filled label={label} icon={key === 'cc' ? flagOf : undefined} value={search[key]} options={choices(any, counts[key], search[key], name)} onChange={(v) => onPick(key, v)} />
+        <PickMany label={any} add={tr('Agregar', 'Add')} several={several} icon={key === 'cc' ? flagOf : undefined} name={name} value={search[key]} options={counts[key].map((c) => [c.name, name?.(c.name) ?? c.name, c.count])} onChange={(v) => onPick(key, v)} />
       </Part>
     )
   return (
@@ -536,11 +544,8 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
                 onClick={() => onOpen(i)}
                 onContextMenu={(ev) => {
                   if (!onMenu) return
-                  ev.preventDefault()
-                  // desde el teclado no hay puntero: sale bajo la fila
-                  const box = ev.currentTarget.getBoundingClientRect()
-                  const key = ev.button !== 2 && !ev.clientX
-                  onMenu(i, key ? box.left + 40 : ev.clientX, key ? box.bottom : ev.clientY)
+                  const { x, y } = menuPoint(ev)
+                  onMenu(i, x, y)
                 }}
                 className="group cursor-pointer">
                 <td className={`${fixed} border-b border-fill/[.07] group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>

@@ -216,7 +216,12 @@ pub struct Stats {
     next: u64,
 }
 
-/// Lo que se busca entre las últimas peticiones; vacío = todo.
+/// Un filtro del panel: vacío deja pasar todo; con varios, uno por renglón, basta con uno.
+pub fn among(wanted: &str, value: &str) -> bool {
+    wanted.is_empty() || wanted.split('\n').any(|w| w == value)
+}
+
+/// Lo que se busca entre las últimas peticiones; vacío = todo. País, equipo, cliente y usuario pueden ser varios (`among`).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Find {
@@ -238,7 +243,8 @@ impl Find {
     fn fits(&self, l: &Live) -> bool {
         let is = |wanted: &str, value: &str| wanted.is_empty() || wanted == value;
         let whose = |by: By, id: &String| {
-            id.is_empty() || l.who.as_ref().is_some_and(|w| by.id(w) == Some(id))
+            let own = l.who.as_ref().and_then(|w| by.id(w));
+            id.is_empty() || own.is_some_and(|own| among(id, own))
         };
         let q = self.q.trim().to_lowercase();
         // una VPN que solo se registra es una visita normal
@@ -246,8 +252,8 @@ impl Find {
         is(&self.ip, &l.ip)
             && whose(By::Customer, &self.customer)
             && whose(By::User, &self.user)
-            && is(&self.cc, l.place.as_ref().map_or("", |p| &p.cc))
-            && (self.device.is_empty() || self.device == device_of(&l.agent))
+            && among(&self.cc, l.place.as_ref().map_or("", |p| &p.cc))
+            && among(&self.device, device_of(&l.agent))
             && (self.route.is_empty() || self.route == route_of(&l.method, &l.url))
             && (q.is_empty()
                 || l.ip.contains(&q)
@@ -675,6 +681,14 @@ pub fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_filtro_puede_tener_varias_opciones() {
+        assert!(among("", "CO"));
+        assert!(among("CO", "CO") && !among("CO", "MX"));
+        // un proveedor puede llevar comas en el nombre
+        assert!(among("CO\nRed, S.A.", "Red, S.A.") && !among("CO\nMX", "C"));
+    }
 
     #[test]
     fn agrupa_rutas() {

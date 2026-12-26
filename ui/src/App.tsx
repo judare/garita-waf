@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ANYTHING, api, canEdit, counted, expired, hasSession, logout, lookAt, type Find, type Home, type Search } from './api'
+import { ANYTHING, FIRST, api, canEdit, counted, expired, hasSession, logout, lookAt, type Find, type Home, type Search } from './api'
 import { prune, remember, remembered } from './cache'
 import { ago } from './format'
 import { Account, Busy, DropMenu, Logo, MENU_ROW, Solo, Status, Toaster, TextButton } from './kit'
@@ -71,8 +71,10 @@ export function App() {
 
 function Panel({ onExit }: { onExit: () => void }) {
   const [at, setAt] = useState(fromHash)
-  const [search, setSearch] = useState(ANYTHING)
+  const [search, setSearch] = useState(FIRST)
   const [wanted, setWanted] = useState<Find>({})
+  /** La que se abre al llegar a Rutas */
+  const [route, setRoute] = useState<string | null>(null)
   const [home, setHome] = useState<Home | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [updating, setUpdating] = useState(false)
@@ -130,6 +132,8 @@ function Panel({ onExit }: { onExit: () => void }) {
     setSearch({ ...ANYTHING, logged: '1', ...s })
     go(id, 'ataques')
   }
+  // un agente anterior no entiende un filtro con varias opciones
+  const several = !agent.version || !older(agent.version, '1.7.0')
   // de un proyecto privado no se guarda desde dónde llegan
   const hasMap = at.tab === 'trafico' && !project.private
   const nameOf = (other: string) => projects.find((p) => p.id === other)?.name ?? other
@@ -142,7 +146,7 @@ function Panel({ onExit }: { onExit: () => void }) {
           <Logo className="h-[21px] w-[21px]" />
         </button>
         <span aria-hidden className="h-5 w-px rotate-[18deg] bg-fill/20" />
-        <ProjectMenu agents={home.agents} agent={agent} current={project} onPick={(server, app) => (setWanted({}), setSearch(ANYTHING), open(server, app, at.tab))} />
+        <ProjectMenu agents={home.agents} agent={agent} current={project} onPick={(server, app) => (setWanted({}), setSearch(FIRST), open(server, app, at.tab))} />
         {!canEdit() && <span className="rounded-[6px] bg-fill/[.09] px-2 text-[12px] font-medium leading-[22px] text-ink-2">{tr('Solo ves', 'View only')}</span>}
         <span className="flex-1" />
         <Busy />
@@ -214,11 +218,11 @@ function Panel({ onExit }: { onExit: () => void }) {
           </div>
         )}
         {at.tab === 'trafico' && <TrafficPage project={project} onFind={(f) => (setWanted(f), go(id, 'stream'))} />}
-        {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={wanted} onWanted={setWanted} />}
-        {at.tab === 'rutas' && <Routes project={project} />}
-        {at.tab === 'ataques' && <Attacks app={id} search={search} setSearch={setSearch} nameOf={nameOf} />}
-        {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} />}
-        {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} />}
+        {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={wanted} onWanted={setWanted} several={several} onRoute={(route) => (setRoute(route), go(id, 'rutas'))} />}
+        {at.tab === 'rutas' && <Routes project={project} first={route} onFirst={() => setRoute(null)} find={find} onStream={(f) => (setWanted(f), go(id, 'stream'))} />}
+        {at.tab === 'ataques' && <Attacks app={id} search={search} setSearch={setSearch} nameOf={nameOf} several={several} />}
+        {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} onRoute={(route) => (setRoute(route), go(id, 'rutas'))} />}
+        {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} several={several} />}
         {at.tab === 'configuracion' && <SettingsPage agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
         {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} />}
       </main>

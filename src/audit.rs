@@ -186,7 +186,7 @@ impl Log {
         }
         let has = |text: &str| text.to_lowercase().contains(&q);
         let mut found = mine().filter(|e| {
-            (s.by.is_empty() || e.by == s.by)
+            crate::stats::among(&s.by, &e.by)
                 && (s.actions.is_empty() || s.actions.contains(&e.action))
                 && s.before.is_none_or(|id| e.id < id)
                 && (q.is_empty()

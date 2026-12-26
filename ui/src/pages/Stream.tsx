@@ -1,14 +1,15 @@
-import { memo, useEffect, useState, type ReactNode } from 'react'
-import { api, type AccountDetail, type AccountRow, type Block, type Count, type Find, type Live, type Search, type TrafficDetail, type Trusted } from '../api'
+import { memo, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { api, canEdit, flip, many, type AccountDetail, type AccountRow, type Block, type Count, type Find, type Live, type Search, type TrafficDetail, type Trusted } from '../api'
 import { download, isoDate } from '../csv'
 import { deviceName, country, fullDate, millis, number, ruleName, TAGS, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
-import { AgentIcons, AgentProps, inPanel, act, Chip, choices, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, IconButton, Ip, Mono, PageTitle, Part, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, TextMenu, toast, useLoad, useStream } from '../kit'
+import { AgentIcons, AgentProps, inPanel, act, Chip, copy, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, IconButton, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, RiskChip, RobotMark, WhoProps, Prop, Segmented, Sheet, SideScroll, Status, TextButton, toast, useLoad, useStream } from '../kit'
 import { AccountSheet, BlockAccount, type AccountId } from './AccountSheet'
 import { Networks } from './Networks'
 import { RouteName } from './TrafficPage'
+import { pathOf, routeOf } from '../routeTree'
 import { LOCALE, tr } from '../lang'
 
 /** Las que se guardan aquí, y las que se dibujan: con más, el navegador se atrasa. El archivo las trae todas. */
@@ -51,13 +52,17 @@ const isBad = (r: Live) => r.stopped || !['clean', 'trusted', 'origin'].includes
 const names = (list?: Count[]) => list?.map(({ name }) => ({ name })) ?? []
 
 /** Cada solicitud apenas termina, con su etiqueta. */
-export function Stream({ app, accounts, find, wanted, onWanted }: {
+export function Stream({ app, accounts, find, wanted, onWanted, onRoute, several }: {
   app: string
   /** La app dice de quién es cada sesión */
   accounts: boolean
   find: (s: Partial<Search>) => void
   wanted: Find
   onWanted: (f: Find) => void
+  /** Abre los ajustes de una ruta */
+  onRoute: (route: string) => void
+  /** El agente entiende un filtro con varias opciones */
+  several: boolean
 }) {
   const [playing, setPlaying] = useState(true)
   const [list, setList] = useState<Live[] | null>(null)
@@ -74,8 +79,13 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
   // guarda la solicitud misma: sigue abierta aunque ya no esté entre las que se ven
   const [open, setOpen] = useState<Live | null>(null)
   const [times, setTimes] = useState<number[]>([])
+  const [menu, setMenu] = useState<Pointed | null>(null)
+  const onMenu = useCallback((r: Live, e: MouseEvent<HTMLElement>) => setMenu({ r, ...menuPoint(e) }), [])
+  /** Lo que se abrió desde el menú */
+  const [account, setAccount] = useState<{ id: AccountId; block: boolean } | null>(null)
 
-  const error = useStream(app, playing, (news, first) => {
+  // con el menú abierto no entra nada: la fila se movería debajo
+  const error = useStream(app, playing && !menu, (news, first) => {
     setFresh({ count: first ? 0 : news.length, id: news[0]?.id ?? 0 })
     setList((old) => [...news.toReversed(), ...(first ? [] : (old ?? []))].slice(0, KEEP))
     const since = Date.now() - 60_000
@@ -134,11 +144,13 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
       </div>
       {filtered && (
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          {chips.map(([key, label]) => (
-            <Chip key={key} on onClick={() => onWanted({ ...wanted, [key]: '' })}>
-              {label(wanted[key] ?? '')} ×
-            </Chip>
-          ))}
+          {chips.flatMap(([key, label]) =>
+            many(wanted[key]).map((v) => (
+              <Chip key={key + v} on onClick={() => onWanted({ ...wanted, [key]: flip(wanted[key], v) })}>
+                {label(v)} ×
+              </Chip>
+            )),
+          )}
           <span className="pl-1.5 text-[13px] text-ink-3">{tr('En la última media hora o más', 'In the last half hour or more')}</span>
         </div>
       )}
@@ -157,7 +169,7 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
             </thead>
             <tbody>
               {shown.slice(0, drawn).map((r) => (
-                <Item key={r.id} r={r} columns={columns} onOpen={setOpen} />
+                <Item key={r.id} r={r} columns={columns} onOpen={setOpen} onMenu={onMenu} />
               ))}
             </tbody>
           </table>
@@ -177,16 +189,65 @@ export function Stream({ app, accounts, find, wanted, onWanted }: {
       {!shown.length && (
         <Status loading={!list} error={null} empty={q || filtered || show !== 'all' ? tr('Nada coincide', 'No matches') : tr('Esperando solicitudes', 'Waiting for requests')} />
       )}
-      {choosing && <Choose app={app} accounts={accounts} wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
+      {choosing && <Choose app={app} several={several} accounts={accounts} wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
       {open && <RequestSheet r={open} app={app} onWanted={onWanted} find={find} onClose={() => setOpen(null)} />}
+      {menu && <RowMenu key={menu.r.id} at={menu} app={app} wanted={wanted} onWanted={onWanted} find={find} onOpen={setOpen} onRoute={onRoute} onAccount={(id, block) => setAccount({ id, block })} onClose={() => setMenu(null)} />}
+      {account && (account.block ? <BlockAccount app={app} account={account.id} onDone={() => {}} onClose={() => setAccount(null)} /> : <AccountSheet app={app} account={account.id} onStream={(f) => (onWanted(f), setAccount(null))} onChange={() => {}} onClose={() => setAccount(null)} />)}
     </>
   )
 }
 
-/** Los filtros se suman; tocar el que ya está lo quita. Lo de atrás cambia de una vez. */
-function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: string; accounts: boolean; wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
+type Pointed = { r: Live; x: number; y: number }
+
+/** El clic derecho en una solicitud: ver más de lo mismo, copiarla o decidir sobre su IP, su usuario y su ruta. */
+function RowMenu(p: {
+  at: Pointed
+  app: string
+  wanted: Find
+  onWanted: (f: Find) => void
+  find: (s: Partial<Search>) => void
+  onOpen: (r: Live) => void
+  onRoute: (route: string) => void
+  onAccount: (a: AccountId, block: boolean) => void
+  onClose: () => void
+}) {
+  const { r } = p.at
+  const ip = useIp(p.app, r.ip)
+  const route = routeOf(r.method, r.url)
+  const who = r.who?.userId ? { by: 'user' as const, id: r.who.userId, name: r.who.userName } : null
+  const name = who && short(who.name ?? who.id)
+  const only = (change: Find) => p.onWanted({ ...p.wanted, ...change })
+  const items: MenuItem[] = [
+    { label: tr('Ver detalle', 'See details'), onPick: () => p.onOpen(r) },
+    ...(who ? [{ label: tr(`Ver a ${name}`, `See ${name}`), onPick: () => p.onAccount(who, false) }] : []),
+    ...(r.ip ? [{ label: tr('Ver ataques de esta IP', 'See attacks from this IP'), onPick: () => p.find({ q: r.ip }) }] : []),
+    'line',
+    ...(r.ip && p.wanted.ip !== r.ip ? [{ label: tr('Solo esta IP', 'Only this IP'), onPick: () => only({ ip: r.ip }) }] : []),
+    ...(p.wanted.route !== route ? [{ label: tr('Solo esta ruta', 'Only this route'), onPick: () => only({ route }) }] : []),
+    ...(who && p.wanted.user !== who.id ? [{ label: tr('Solo este usuario', 'Only this user'), onPick: () => only({ user: who.id }) }] : []),
+    'line',
+    ...(r.ip ? [{ label: tr('Copiar IP', 'Copy IP'), onPick: () => copy(r.ip) }] : []),
+    { label: tr('Copiar dirección', 'Copy URL'), onPick: () => copy(r.url) },
+    'line',
+    { label: tr('Ajustes de la ruta', 'Route settings'), onPick: () => p.onRoute(route) },
+    ...(canEdit() && r.ip
+      ? [
+          { label: ip.trusted ? tr('Quitar la confianza a la IP', 'Stop trusting this IP') : tr('Confiar en esta IP', 'Trust this IP'), onPick: () => void ip.trust() },
+          { label: ip.blocked ? tr('Desbloquear IP', 'Unblock IP') : tr('Bloquear IP 7 días', 'Block IP for 7 days'), tone: ip.blocked ? undefined : ('bad' as const), onPick: () => void ip.block() },
+        ]
+      : []),
+    ...(canEdit() && who ? [{ label: tr('Bloquear usuario…', 'Block user…'), tone: 'bad' as const, onPick: () => p.onAccount(who, true) }] : []),
+  ]
+  // todo lo de filtrar puede estar ya puesto: no quedan dos líneas seguidas
+  return <PointMenu at={p.at} label={r.ip || pathOf(route)} items={items.filter((i, n) => i !== 'line' || items[n - 1] !== 'line')} onClose={p.onClose} />
+}
+
+const short = (name: string) => (name.length > 26 ? `${name.slice(0, 25)}…` : name)
+
+/** Los de un mismo tipo se suman entre sí, y cada tipo le quita a los demás; tocar el que ya está lo quita. Lo de atrás cambia de una vez. */
+function Choose({ app, several, accounts, wanted, countries, onWanted, onClose }: { app: string; several: boolean; accounts: boolean; wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
   const chip = (key: 'device' | 'system' | 'browser' | 'net' | 'method' | 'reply', value: string, icon: ReactNode, label = value) => (
-    <Chip key={value} on={wanted[key] === value} onClick={() => onWanted({ ...wanted, [key]: wanted[key] === value ? '' : value })}>
+    <Chip key={value} on={many(wanted[key]).includes(value)} onClick={() => onWanted({ ...wanted, [key]: flip(wanted[key], value, several || key !== 'device') })}>
       <span className="flex items-center gap-1.5">
         {icon}
         {label}
@@ -200,7 +261,7 @@ function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: 
         <Part label="IP">
           <Typed key={`ip ${wanted.ip}`} label="IP" placeholder={tr('Completa, como 203.0.113.7', 'In full, like 203.0.113.7')} value={wanted.ip} onDone={(ip) => onWanted({ ...wanted, ip })} />
         </Part>
-        {accounts && <PickUser app={app} value={wanted.user ?? ''} onPick={(user) => onWanted({ ...wanted, user })} />}
+        {accounts && <PickUser app={app} several={several} value={wanted.user ?? ''} onPick={(user) => onWanted({ ...wanted, user })} />}
         <Part label={tr('VPN y Tor', 'VPN and Tor')}>
           <div className="flex flex-wrap gap-1.5">{NETS.map(([id, label]) => chip('net', id, null, label))}</div>
         </Part>
@@ -218,12 +279,14 @@ function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: 
         </Part>
         {(countries.length > 0 || wanted.cc) && (
           <Part label={tr('País', 'Country')}>
-            <TextMenu
-              filled
-              label={tr('País', 'Country')}
+            <PickMany
+              label={tr('Todos los países', 'All countries')}
+              add={tr('Agregar', 'Add')}
+              several={several}
               icon={flagOf}
+              name={country}
               value={wanted.cc ?? ''}
-              options={choices(tr('Todos los países', 'All countries'), countries, wanted.cc ?? '', country)}
+              options={countries.map(({ name }) => [name, country(name)])}
               onChange={(cc) => onWanted({ ...wanted, cc })}
             />
           </Part>
@@ -254,18 +317,18 @@ function Typed({ label, placeholder, value = '', onDone }: { label: string; plac
 }
 
 /** Los de más actividad en 30 días; los demás, buscándolos. */
-function PickUser({ app, value, onPick }: { app: string; value: string; onPick: (id: string) => void }) {
+function PickUser({ app, several, value, onPick }: { app: string; several: boolean; value: string; onPick: (ids: string) => void }) {
   const [q, setQ] = useState('')
   const { value: v } = useLoad<{ accounts: AccountRow[] }>('accounts', { app, by: 'user', q }, false)
   const top = v?.accounts.slice(0, 8) ?? []
   const list = top.map((r) => ({ id: r.id, name: r.who.userName ?? r.id }))
-  if (value && !list.some((u) => u.id === value)) list.unshift({ id: value, name: v?.accounts.find((r) => r.id === value)?.who.userName ?? value })
+  for (const id of many(value)) if (!list.some((u) => u.id === id)) list.unshift({ id, name: v?.accounts.find((r) => r.id === id)?.who.userName ?? id })
   return (
     <Part label={tr('Usuario', 'User')}>
       <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar nombre, ID o IP', 'Search name, ID or IP')} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="flex flex-wrap gap-1.5 pt-2.5">
         {list.map((u) => (
-          <Chip key={u.id} on={u.id === value} onClick={() => onPick(u.id === value ? '' : u.id)}>
+          <Chip key={u.id} on={many(value).includes(u.id)} onClick={() => onPick(flip(value, u.id, several))}>
             {u.name}
           </Chip>
         ))}
@@ -338,12 +401,12 @@ const COLUMNS: Column[] = [
 ]
 const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes(c.id))
 
-const Item = memo(function Item({ r, columns, onOpen }: { r: Live; columns: Column[]; onOpen: (r: Live) => void }) {
+const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; columns: Column[]; onOpen: (r: Live) => void; onMenu: (r: Live, e: MouseEvent<HTMLElement>) => void }) {
   const bad = isBad(r)
   // la celda fija tapa el fondo del renglón: lleva encima el mismo
   const look = bad ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
   return (
-    <tr onClick={() => onOpen(r)} className={`group cursor-pointer ${look}`}>
+    <tr onClick={() => onOpen(r)} onContextMenu={(e) => onMenu(r, e)} className={`group cursor-pointer ${look}`}>
       <td className={`${FIXED} border-b border-fill/[.06]`}>
         {/* con el teclado se entra por aquí */}
         <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(r))} className={`flex h-9 w-full items-center gap-2 px-2 text-left focus-visible:outline-offset-[-2px] ${look}`}>
@@ -432,8 +495,8 @@ export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => v
   )
 }
 
-/** Al lado de una IP: bloquearla o confiar en ella. Prendido = ya está así, y tocarlo lo quita. */
-function Decide({ app, ip }: { app: string; ip: string }) {
+/** Si una IP está bloqueada o es de confianza, y cómo cambiarlo. */
+function useIp(app: string, ip: string) {
   const { value: held, reload: reloadHeld } = useLoad<{ blocks: Block[] }>('blocks', { app }, false)
   const { value: known, reload: reloadKnown } = useLoad<Trusted>('trusted', { app }, false)
   const blocked = !!held?.blocks.some((b) => b.ip === ip && (b.all || b.app === app))
@@ -446,7 +509,18 @@ function Decide({ app, ip }: { app: string; ip: string }) {
     setBusy(false)
   }
   const note = tr('Desde Stream', 'From Stream')
-  const wait = busy || !held || !known
+  return {
+    blocked,
+    trusted,
+    wait: busy || !held || !known,
+    block: () => (blocked ? set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) : set('block', { note, minutes: 10_080 }, tr(`${ip} bloqueada 7 días`, `${ip} blocked for 7 days`))),
+    trust: () => (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`))),
+  }
+}
+
+/** Al lado de una IP: bloquearla o confiar en ella. Prendido = ya está así, y tocarlo lo quita. */
+function Decide({ app, ip }: { app: string; ip: string }) {
+  const { blocked, trusted, wait, block, trust } = useIp(app, ip)
   return (
     <>
       <IconButton
@@ -455,7 +529,7 @@ function Decide({ app, ip }: { app: string; ip: string }) {
         on={blocked}
         disabled={wait}
         label={blocked ? tr('Dejar entrar', 'Allow') : tr('Bloquear 7 días', 'Block 7 days')}
-        onClick={() => void (blocked ? set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) : set('block', { note, minutes: 10_080 }, tr(`${ip} bloqueada 7 días`, `${ip} blocked for 7 days`)))}
+        onClick={() => void block()}
       />
       <IconButton
         icon="trust"
@@ -463,7 +537,7 @@ function Decide({ app, ip }: { app: string; ip: string }) {
         on={trusted}
         disabled={wait}
         label={trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}
-        onClick={() => void (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`)))}
+        onClick={() => void trust()}
       />
     </>
   )

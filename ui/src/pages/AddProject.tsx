@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Field, Part, Segmented, Sheet, TextButton, toast } from '../kit'
+import { Field, Part, Segmented, Sheet, TextButton, copy } from '../kit'
 import { tr } from '../lang'
 
 type Kind = 'api' | 'static'
@@ -40,7 +40,6 @@ function Highlight({ text, lang }: { text: string; lang: Lang }) {
 
 export const INSTALLER = 'https://github.com/judare/garita-waf/releases/latest/download/install.sh'
 
-export const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(tr('Copiado', 'Copied')))
 
 /** Un pedazo de código, con su botón de copiar. */
 export const Snippet = ({ label, text, lang }: { label: string; text: string; lang: Lang }) => (

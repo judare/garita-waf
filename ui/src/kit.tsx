@@ -9,9 +9,10 @@ import {
   useSyncExternalStore,
   type InputHTMLAttributes,
   type KeyboardEvent,
+  type MouseEvent as PointerEvent,
   type ReactNode,
 } from 'react'
-import { canEdit, api, busy, counted, type By, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
+import { canEdit, many, api, busy, counted, type By, lookingAt, type Find, type PanelFind, type Live, type Mode, type Origin, type Project, type Who } from './api'
 import { automated, browserName, machineOf, readAgent, systemName, signature } from './agent'
 import { BrandIcon } from './BrandIcon'
 import { KindIcon } from './KindIcon'
@@ -150,7 +151,7 @@ const panelOnly = (find: Find) => (Object.keys(PANEL) as (keyof PanelFind)[]).fi
 /** Los filtros que el servidor no hace. */
 export const inPanel = (list: Live[], find: Find) => {
   const keys = panelOnly(find)
-  return keys.length ? list.filter((r) => keys.every((key) => PANEL[key](r, find[key]!))) : list
+  return keys.length ? list.filter((r) => keys.every((key) => many(find[key]).some((v) => PANEL[key](r, v)))) : list
 }
 
 /** Lo que va entrando a un proyecto, cada segundo. `onNew` recibe solo lo nuevo; la primera vez, lo último que hubo. */
@@ -808,13 +809,13 @@ export const Chip = (p: { on: boolean; children: ReactNode; onClick: () => void 
 )
 
 /** Un panel que entra por la derecha (en celular, desde abajo). Cierra con Escape o tocando afuera. */
-export function Sheet({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Sheet({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; /** `mid`: un formulario con aire */ wide?: boolean | 'mid' }) {
   const box = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = box.current!
     el.showModal()
     // sin un campo que lo pida, el foco va al panel: el botón de cerrar no aparece marcado
-    if (document.activeElement?.hasAttribute('data-close')) el.focus()
+    if (document.activeElement?.matches('[data-close], [data-calm]')) el.focus()
   }, [])
   return (
     <dialog
@@ -825,7 +826,7 @@ export function Sheet({ title, onClose, children, footer, wide }: { title: React
       }}
       onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
       tabIndex={-1}
-      className={`${wide ? 'w-[min(780px,calc(100vw-24px))]' : 'w-[440px]'} fixed inset-y-3 left-auto right-3 m-0 h-auto max-h-none max-w-none animate-sheet overflow-hidden rounded-[24px] bg-panel text-ink shadow-[0_0_0_.5px_var(--edge),0_30px_80px_var(--shade)] outline-none backdrop:bg-black/55 max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:max-h-[88dvh] max-sm:w-full max-sm:rounded-b-none`}
+      className={`${wide === 'mid' ? 'w-[min(620px,calc(100vw-24px))]' : wide ? 'w-[min(780px,calc(100vw-24px))]' : 'w-[440px]'} fixed inset-y-3 left-auto right-3 m-0 h-auto max-h-none max-w-none animate-sheet overflow-hidden rounded-[24px] bg-panel text-ink shadow-[0_0_0_.5px_var(--edge),0_30px_80px_var(--shade)] outline-none backdrop:bg-black/55 max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:max-h-[88dvh] max-sm:w-full max-sm:rounded-b-none`}
     >
       <div className="flex h-full max-h-[inherit] flex-col">
         <header className="flex items-start gap-4 px-6 pb-3 pt-5">
@@ -879,6 +880,15 @@ export function Countries({ value, onChange }: { value: string[]; onChange: (lis
   )
 }
 
+/** Dónde sale el menú de una fila. Desde el teclado no hay puntero: sale bajo ella. */
+export const menuPoint = (e: PointerEvent<HTMLElement>) => {
+  e.preventDefault()
+  const box = e.currentTarget.getBoundingClientRect()
+  const key = e.button !== 2 && !e.clientX
+  return { x: key ? box.left + 40 : e.clientX, y: key ? box.bottom : e.clientY }
+}
+export const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(tr('Copiado', 'Copied')))
+
 export type MenuItem = { label: string; tone?: 'bad' | 'accent'; onPick: () => void } | 'line'
 /** El menú del clic derecho: sale en el puntero, siempre dentro de la ventana. */
 export function PointMenu({ at, label, items, onClose }: { at: { x: number; y: number }; label: string; items: MenuItem[]; onClose: () => void }) {
@@ -888,9 +898,6 @@ export function PointMenu({ at, label, items, onClose }: { at: { x: number; y: n
   useLayoutEffect(() => {
     const el = box.current!
     el.showPopover()
-    const { width, height } = el.getBoundingClientRect()
-    el.style.left = `${Math.max(12, Math.min(at.x, innerWidth - width - 12))}px`
-    el.style.top = `${Math.max(12, Math.min(at.y, innerHeight - height - 12))}px`
     el.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
     const moved = () => close.current()
     addEventListener('scroll', moved, true)
@@ -900,6 +907,12 @@ export function PointMenu({ at, label, items, onClose }: { at: { x: number; y: n
       removeEventListener('resize', moved)
     }
   }, [at])
+  // también cuando le llegan más opciones: no se sale de la pantalla. `offset…` no cuenta la animación con que abre
+  useLayoutEffect(() => {
+    const el = box.current!
+    el.style.left = `${Math.max(12, Math.min(at.x, innerWidth - el.offsetWidth - 12))}px`
+    el.style.top = `${Math.max(12, Math.min(at.y, innerHeight - el.offsetHeight - 12))}px`
+  })
   const onKeyDown = (e: KeyboardEvent) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
     if (!step) return
@@ -933,6 +946,61 @@ export function PointMenu({ at, label, items, onClose }: { at: { x: number; y: n
           </button>
         ),
       )}
+    </div>
+  )
+}
+
+/** Renglones que van juntos en un `Sheet`: un solo fondo y una línea entre ellos. */
+export const Box = ({ title, action, hint, children }: { title?: string; /** Al lado del título */ action?: ReactNode; hint?: ReactNode; children: ReactNode }) => (
+  <section>
+    {(title || action) && (
+      <div className="flex min-h-8 items-center justify-between gap-3 pb-1">
+        <h3 className="text-[13px] text-ink-3">{title}</h3>
+        {action}
+      </div>
+    )}
+    <div className="divide-y divide-fill/[.07] overflow-hidden rounded-[14px] bg-fill/[.055]">{children}</div>
+    {hint && <p className="px-1 pt-2 text-[12.5px] leading-[18px] text-ink-3">{hint}</p>}
+  </section>
+)
+
+/** El botón que termina un formulario, al pie de un `Sheet`. */
+export const MainButton = ({ children, disabled, onClick }: { children: ReactNode; disabled?: boolean; onClick: () => void }) =>
+  canEdit() ? (
+    <button type="button" disabled={disabled} onClick={onClick} className="h-9 rounded-full bg-accent px-5 text-[14px] font-semibold text-white transition-opacity disabled:opacity-35">
+      {children}
+    </button>
+  ) : null
+
+/** El nombre de algo, que se escribe en el título de su `Sheet`. */
+export const NameInput = ({ label, value, autoFocus, onChange }: { label: string; value: string; autoFocus?: boolean; onChange: (v: string) => void }) => (
+  <input
+    autoFocus={autoFocus}
+    data-calm={autoFocus ? undefined : ''}
+    readOnly={!canEdit()}
+    aria-label={label}
+    placeholder={label}
+    value={value}
+    onChange={(e) => onChange(e.target.value)}
+    className="w-full bg-transparent text-[20px] font-bold leading-8 tracking-[-0.02em] outline-none placeholder:text-ink-4"
+  />
+)
+
+/** Escoger de una lista larga: lo elegido, con su equis, y un menú para agregar. */
+export function PickMany(p: { label: string; add: string; value: string; options: Option[]; icon?: (value: string) => ReactNode; name?: (value: string) => string; several: boolean; onChange: (value: string) => void }) {
+  const on = many(p.value)
+  const left = p.options.filter(([v]) => !on.includes(v))
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {on.map((v) => (
+        <Chip key={v} on onClick={() => p.onChange(on.filter((x) => x !== v).join('\n'))}>
+          <span className="flex items-center gap-1.5">
+            {p.icon?.(v)}
+            {p.name?.(v) ?? v} ×
+          </span>
+        </Chip>
+      ))}
+      {left.length > 0 && <TextMenu filled={!on.length} label={on.length ? (p.several ? p.add : tr('Cambiar', 'Change')) : p.label} icon={p.icon} value="" options={left} onChange={(v) => p.onChange((p.several ? [...on, v] : [v]).join('\n'))} />}
     </div>
   )
 }

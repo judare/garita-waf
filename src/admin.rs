@@ -15,7 +15,7 @@ use crate::{
     proxy::{Out, full},
     rules::{self, RULES},
     scripts,
-    stats::{Find, Perf, route_of},
+    stats::{Find, Perf, among, route_of},
     store::{
         AccountBlock, AccountTrust, Action, AppSettings, Block, Custom, DAY, Event, Group, HOUR,
         MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, kind_name, now,
@@ -104,11 +104,13 @@ struct Period {
 #[derive(Deserialize)]
 struct Search {
     app: String,
+    // tipo, resultado, país, proveedor y red pueden ser varios (`among`)
     #[serde(default)]
     kind: String,
     #[serde(default)]
     q: String,
-    action: Option<Action>,
+    /// `blocked`, `denied` o `monitored`
+    action: Option<String>,
     /// Sin lo que solo se registró, si no se pide un `action`
     #[serde(default)]
     stopped: bool,
@@ -1161,14 +1163,14 @@ impl Admin {
                     Action::Monitored => "monitored",
                 };
                 let fits = [
-                    s.kind.is_empty() || e.kind == s.kind,
-                    match s.action {
-                        Some(a) => e.action == a,
+                    among(&s.kind, &e.kind),
+                    match &s.action {
+                        Some(a) => among(a, action),
                         None => !s.stopped || e.action != Action::Monitored,
                     },
-                    s.cc.is_empty() || cc == Some(&s.cc),
-                    s.isp.is_empty() || isp == Some(&s.isp),
-                    s.net.is_empty() || nets.contains(&s.net.as_str()),
+                    s.cc.is_empty() || cc.is_some_and(|cc| among(&s.cc, cc)),
+                    s.isp.is_empty() || isp.is_some_and(|isp| among(&s.isp, isp)),
+                    s.net.is_empty() || nets.iter().any(|n| among(&s.net, n)),
                 ];
                 let missing = fits.iter().filter(|f| !**f).count();
                 let values = [Some(e.kind.as_str()), Some(action), cc, isp];

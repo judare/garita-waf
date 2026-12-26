@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { api, type Audited, type Mode, type Rules } from '../api'
+import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, country, fullDate, kindName, number, ruleName } from '../format'
-import { choices, Download, Field, List, MODES, Mono, PageTitle, Part, Prop, Sheet, Status, Summary, TextButton, TextMenu, toast, useLoad } from '../kit'
+import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
 import { LOCALE, tr } from '../lang'
 
 type Page = { entries: Audited[]; more: boolean; people: string[] }
@@ -144,7 +144,7 @@ const Mark = ({ move, className = 'h-6 w-6' }: { move: Move; className?: string 
   </span>
 )
 
-const DOTS: Record<string, string> = { block: 'bg-good', monitor: 'bg-warn', off: 'bg-fill/30' }
+const DOTS: Record<string, string> = { block: 'bg-good', deny: 'bg-good/50', monitor: 'bg-warn', off: 'bg-fill/30' }
 /** Un valor; los modos llevan su punto de siempre. */
 const Value = ({ c, v, old }: { c: Change; v: unknown; old?: boolean }) => (
   <span className={old ? 'text-ink-4 line-through decoration-ink-4/60' : 'font-medium text-ink-2'}>
@@ -158,18 +158,19 @@ const arrow = (c: Change) => (typeof c.from === 'number' && typeof c.to === 'num
 /** Lo que la frase ya dice. */
 const SAID = new Set(['blocked', 'trusted', 'out', 'rule'])
 const NEW = new Set(['code', 'name'])
+const NONE = <span className="text-ink-4">—</span>
 function Changes({ e }: { e: Audited }) {
-  if (/^(unblock|distrust|remove)/.test(e.action)) return null
+  if (/^(unblock|distrust|remove)/.test(e.action)) return NONE
   const created = e.changes.every((c) => c.from === null)
   const list = e.changes.filter((c) => !SAID.has(c.field) && !(created && NEW.has(c.field)) && moveOf(c))
-  if (!list.length) return null
+  if (!list.length) return NONE
   return (
-    <span className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[13px] text-ink-3">
+    <span className="flex gap-x-4 text-ink-3">
       {list.map((c) => {
         const lists = listed(c)
         const [plus, less] = lists ? [lists.to.filter((x) => !lists.from.includes(x)), lists.from.filter((x) => !lists.to.includes(x))] : [[], []]
         return (
-          <span key={c.field} className="min-w-0 max-w-full truncate">
+          <span key={c.field} className="max-w-[340px] shrink-0 truncate">
             {fieldName(e, c.field)}
             {/* un código no cabe en un renglón */}
             {c.field !== 'code' && (
@@ -207,22 +208,23 @@ const dayOf = (at: number) => {
 }
 
 /** Quién cambió qué en Garita. Lo guarda el agente, desde la 1.2.0. */
-export function AuditPage({ app, old }: { app: string; old: boolean }) {
+export function AuditPage({ app, old, several }: { app: string; old: boolean; /** El agente entiende un filtro con varias opciones */ several: boolean }) {
   return (
     <>
       <PageTitle>{tr('Auditoría', 'Audit log')}</PageTitle>
       <Summary>{tr('Los cambios que hizo una persona o un asistente. Lo que Garita bloquea sola está en Ataques.', 'Changes made by a person or an assistant. What Garita blocks on its own is in Attacks.')}</Summary>
-      {old ? <Status loading={false} error={null} empty={tr('Este servidor aún no la guarda: actualiza Garita a la 1.2.0', 'This server does not keep it yet: update Garita to 1.2.0')} /> : <Entries app={app} />}
+      {old ? <Status loading={false} error={null} empty={tr('Este servidor aún no la guarda: actualiza Garita a la 1.2.0', 'This server does not keep it yet: update Garita to 1.2.0')} /> : <Entries app={app} several={several} />}
     </>
   )
 }
 
-function Entries({ app }: { app: string }) {
+function Entries({ app, several }: { app: string; several: boolean }) {
+  const [choosing, setChoosing] = useState(false)
   const [find, setFind] = useState(ANYTHING)
   const [q, setQ] = useState('')
   const [older, setOlder] = useState<Page | null>(null)
   const [open, setOpen] = useState<Audited | null>(null)
-  const query = { app, q: find.q, by: find.by, actions: GROUPS.find(([id]) => id === find.group)?.[2] ?? [] }
+  const query = { app, q: find.q, by: find.by, actions: GROUPS.filter(([id]) => many(find.group).includes(id)).flatMap(([, , actions]) => actions) }
   const { value, stale, error } = useLoad<Page>('audit', query, !older && !open)
   const { value: rules } = useLoad<Rules>('rules', { app }, false)
   const key = JSON.stringify(query)
@@ -262,6 +264,11 @@ function Entries({ app }: { app: string }) {
   }
   const days = new Map<string, Audited[]>()
   for (const e of entries) days.set(dayOf(e.at), [...(days.get(dayOf(e.at)) ?? []), e])
+  const chips = [
+    ...many(find.group).map((id) => ({ id, label: GROUPS.find(([g]) => g === id)?.[1] ?? id, off: () => setFind({ ...find, q, group: flip(find.group, id) }) })),
+    ...many(find.by).map((id) => ({ id, label: id, off: () => setFind({ ...find, q, by: flip(find.by, id) }) })),
+  ]
+  const people = [...new Set([...(value?.people ?? []).filter(Boolean), ...many(find.by)])]
 
   return (
     <>
@@ -273,38 +280,20 @@ function Entries({ app }: { app: string }) {
           </svg>
           <Field type="search" className="flex-1" placeholder={tr('Buscar IP, regla, ruta o persona', 'Search IP, rule, route or person')} value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <TextMenu label={tr('Todos los cambios', 'All changes')} value={find.group} options={[['', tr('Todos los cambios', 'All changes')], ...GROUPS.map(([id, label]) => [id, label] as const)]} onChange={(group) => setFind({ ...find, q, group })} />
-        <TextMenu label={tr('Todas las personas', 'Everyone')} value={find.by} options={choices(tr('Todas las personas', 'Everyone'), (value?.people ?? []).filter(Boolean).map((name) => ({ name })), find.by)} onChange={(by) => setFind({ ...find, q, by })} />
+        <FilterButton count={chips.length} onClick={() => setChoosing(true)} />
         <Download disabled={!entries.length} onClick={save} />
       </div>
+      {chips.length > 0 && (
+        <div className="mb-2 mt-3 flex flex-wrap items-center gap-1.5">
+          {chips.map((c) => (
+            <Chip key={c.id} on onClick={c.off}>
+              {c.label} ×
+            </Chip>
+          ))}
+        </div>
+      )}
       <div className={`transition-opacity ${stale && value ? 'opacity-50' : ''}`}>
-        {[...days].map(([day, list]) => (
-          <section key={day} className="mt-6">
-            <h2 className="pb-2 text-[13px] font-semibold">{day}</h2>
-            <List>
-              {list.map((e) => (
-                  <button key={e.id} type="button" onClick={() => setOpen(e)} className="flex w-full items-start gap-x-5 border-b border-fill/[.07] py-3 text-left text-[14px] leading-5 transition-colors hover:bg-fill/[.04] max-sm:flex-col">
-                    <span className="flex min-w-0 flex-1 gap-3 max-sm:w-full">
-                      <Mark move={moveOfAll(e)} />
-                      <span className="min-w-0 flex-1 pt-0.5">
-                      <span className="block truncate">
-                        <span className="text-ink-2">{done(e)}</span> <b className="font-semibold">{target(e)}</b>
-                      </span>
-                      <Changes e={e} />
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-right text-[12.5px] text-ink-3 max-sm:pl-9 max-sm:text-left">
-                      <span className="block max-w-[260px] truncate text-ink-2">{who(e)}</span>
-                      <span title={fullDate(e.at)}>
-                        {via(e) && e.via !== 'panel' && `${via(e)} · `}
-                        {new Date(e.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })} · {ago(e.at)}
-                      </span>
-                    </span>
-                  </button>
-              ))}
-            </List>
-          </section>
-        ))}
+        {entries.length > 0 && <Table days={[...days]} target={target} onOpen={setOpen} />}
         {more && (
           <div className="mt-4 text-center">
             <TextButton tone="accent" onClick={() => void loadMore()}>
@@ -313,9 +302,87 @@ function Entries({ app }: { app: string }) {
           </div>
         )}
       </div>
-      {!entries.length && <Status loading={!value} error={error} empty={find.q || find.by || find.group ? tr('Nada coincide', 'No matches') : tr('Aún no hay cambios', 'No changes yet')} />}
+      {!entries.length && <Status loading={!value} error={error} empty={find.q || chips.length ? tr('Nada coincide', 'No matches') : tr('Aún no hay cambios', 'No changes yet')} />}
+      {choosing && (
+        <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Filtros', 'Filters')}</h2>} onClose={() => setChoosing(false)}>
+          <div className="space-y-6">
+            <Part label={tr('Qué cambió', 'What changed')}>
+              <div className="flex flex-wrap gap-1.5">
+                {GROUPS.map(([id, label]) => (
+                  <Chip key={id} on={many(find.group).includes(id)} onClick={() => setFind({ ...find, q, group: flip(find.group, id) })}>
+                    {label}
+                  </Chip>
+                ))}
+              </div>
+            </Part>
+            {people.length > 0 && (
+              <Part label={tr('Quién', 'Who')}>
+                <div className="flex flex-wrap gap-1.5">
+                  {people.map((name) => (
+                    <Chip key={name} on={many(find.by).includes(name)} onClick={() => setFind({ ...find, q, by: flip(find.by, name, several) })}>
+                      {name}
+                    </Chip>
+                  ))}
+                </div>
+              </Part>
+            )}
+            <div className="-ml-2.5">
+              <TextButton onClick={() => setFind({ ...ANYTHING, q })}>{tr('Quitar filtros', 'Clear filters')}</TextButton>
+            </div>
+          </div>
+        </Sheet>
+      )}
       {open && <Detail e={open} target={target(open)} onClose={() => setOpen(null)} />}
     </>
+  )
+}
+
+const HEADS = [tr('A qué', 'To what'), tr('Cambio', 'Change'), tr('Quién', 'Who'), tr('Cuándo', 'When'), tr('Desde', 'From'), 'IP']
+/** Una línea por cambio, como en Ataques; qué se hizo queda fijo. */
+function Table({ days, target, onOpen }: { days: [string, Audited[]][]; target: (e: Audited) => string; onOpen: (e: Audited) => void }) {
+  const cell = 'border-b border-fill/[.07] px-3 text-ink-2 group-hover:bg-fill/[.04] truncate'
+  return (
+    <SideScroll className="mt-1">
+      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
+        <thead className="text-[12.5px] text-ink-3">
+          <tr>
+            <th scope="col" className={`${FIXED} border-b border-fill/[.09] py-2 pr-4 font-normal`}>{tr('Qué hizo', 'What')}</th>
+            {HEADS.map((label) => (
+              <th key={label} scope="col" className="border-b border-fill/[.09] px-3 py-2 font-normal">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        {days.map(([day, list]) => (
+          <tbody key={day}>
+            <tr>
+              <th scope="rowgroup" colSpan={HEADS.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold">
+                <span className="sticky left-0">{day}</span>
+              </th>
+            </tr>
+            {list.map((e) => (
+              <tr key={e.id} onClick={() => onOpen(e)} className="group cursor-pointer">
+                <td className={`${FIXED} border-b border-fill/[.07] pr-4 group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>
+                  {/* con el teclado se entra por aquí */}
+                  <button type="button" onClick={(ev) => (ev.stopPropagation(), onOpen(e))} title={done(e)} aria-label={`${done(e)} ${target(e)}`} className="flex h-10 w-[150px] items-center gap-2.5 sm:w-[180px]">
+                    <Mark move={moveOfAll(e)} className="h-[18px] w-[18px]" />
+                    <span className="truncate">{done(e)}</span>
+                  </button>
+                </td>
+                <td title={target(e)} className={`${cell} max-w-[220px] !text-ink font-medium`}>{target(e) || NONE}</td>
+                <td className={`${cell} max-w-[340px]`}><Changes e={e} /></td>
+                <td title={who(e)} className={`${cell} max-w-[180px]`}>{who(e)}</td>
+                <td title={fullDate(e.at)} className={cell}>
+                  <span className="inline-block w-[46px] text-ink-3">{new Date(e.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+                  {ago(e.at)}
+                </td>
+                <td title={via(e)} className={`${cell} max-w-[200px]`}>{via(e) || NONE}</td>
+                <td className={cell}>{e.ip && e.via !== 'cli' ? <Mono>{e.ip}</Mono> : NONE}</td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+    </SideScroll>
   )
 }
 

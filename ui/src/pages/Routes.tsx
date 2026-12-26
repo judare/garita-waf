@@ -1,11 +1,11 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { canEdit } from '../api'
-import type { Access, Group, Mode, Project, Route, RouteSettings, Trusted } from '../api'
+import type { Access, Find, Group, Mode, Project, Route, RouteSettings, Search, Trusted } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, KINDS, kindName, millis, number, plural } from '../format'
-import { act, Chip, Download, Field, Heading, Locked, Mono, NumberField, PageTitle, Part, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad } from '../kit'
+import { act, Chip, copy, Download, Field, Heading, Locked, type MenuItem, menuPoint, Mono, NumberField, PageTitle, Part, PointMenu, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad } from '../kit'
 import { GroupSheet } from './TrustedIps'
-import { findFolder, isGroup, methodOf, pathOf, routesIn, tree, type Folder } from '../routeTree'
+import { findFolder, fixedPart, isGroup, methodOf, pathOf, routesIn, tree, type Folder } from '../routeTree'
 import { tr } from '../lang'
 import { WHOLE } from '../access'
 import { AccessSheet } from './AccessSheet'
@@ -46,16 +46,27 @@ const special = (s: RouteSettings, groups: Group[]) =>
 const unused = (route: string): Route => ({ route, count: 0, errors: 0, ms: null, last: null, settings: null })
 
 /** Carpetas a la izquierda, sus rutas a la derecha y los ajustes en un panel aparte: cada cosa en su sitio. */
-export function Routes({ project }: { project: Project }) {
+export function Routes({ project, first, onFirst, find, onStream }: {
+  project: Project
+  /** La que se pidió ver desde otra pestaña */
+  first: string | null
+  onFirst: () => void
+  find: (s: Partial<Search>) => void
+  onStream: (f: Find) => void
+}) {
   const { value, error, reload } = useLoad<{ routes: Route[]; /** El agente sabe abrir una ruta dentro de lo cerrado */ open?: boolean; /** Y rutas con `{token}` */ slots?: boolean }>('routes', { app: project.id })
   const trust = useLoad<Trusted>('trusted', { app: project.id })
   const people = trust.value?.groups ?? []
   const [view, setView] = useState<'all' | 'special'>('all')
   const [path, setPath] = useState('')
   const [q, setQ] = useState('')
-  const [editing, setEditing] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(first)
+  const [menu, setMenu] = useState<{ route: string; x: number; y: number } | null>(null)
   const [adding, setAdding] = useState(false)
   const [choosing, setChoosing] = useState(false)
+
+  // al volver a esta pestaña no se abre otra vez
+  useEffect(onFirst, [])
 
   const all = value?.routes ?? []
   const root = useMemo(() => tree(value?.routes ?? []), [value])
@@ -70,6 +81,34 @@ export function Routes({ project }: { project: Project }) {
     const normal = JSON.stringify(settings) === JSON.stringify(NORMAL)
     await act('set-route', { app: project.id, route, settings: normal ? null : settings }, normal ? tr('Sin ajustes', 'No settings') : tr('Guardado', 'Saved'))
     await reload()
+  }
+  const onMenu: OnMenu = (route, e) => setMenu({ route, ...menuPoint(e) })
+  const menuOf = (route: string): MenuItem[] => {
+    const s = all.find((r) => r.route === route)?.settings
+    const [method, group] = [methodOf(route), isGroup(route)]
+    const start = fixedPart(route)
+    const change = (change: Partial<RouteSettings>) => void save(route, { ...NORMAL, ...s, ...change })
+    const where = route === WHOLE ? tr(`todo ${project.name}`, `all of ${project.name}`) : group ? tr(`todo ${start}`, `everything in ${start}`) : route
+    const sure = (text: string, go: () => void) => () => confirm(text) && go()
+    return [
+      { label: tr('Ver en Stream', 'See in Stream'), onPick: () => onStream(!group && method !== '*' ? (route.includes('{') ? { q: start, method } : { route }) : { ...(start !== '/' && { q: start }), ...(method !== '*' && { method }) }) },
+      { label: tr('Ver sus ataques', 'See its attacks'), onPick: () => find(start === '/' ? {} : { q: start }) },
+      { label: tr('Copiar ruta', 'Copy route'), onPick: () => copy(group ? start : pathOf(route)) },
+      'line',
+      { label: tr('Ajustes', 'Settings'), tone: 'accent', onPick: () => setEditing(route) },
+      ...(!canEdit()
+        ? []
+        : ([
+            ...(value?.open && route !== WHOLE && whole?.access === 'trusted' && s?.access !== 'open'
+              ? [{ label: tr('Abrir a todo internet', 'Open to the whole internet'), onPick: sure(tr(`¿Abrir ${where} a todo internet? Entrará cualquiera, no solo tus grupos.`, `Open ${where} to the whole internet? Anyone will get in, not only your groups.`), () => change({ access: 'open', groups: [] })) }]
+              : []),
+            ...(s?.access === 'open' ? [{ label: tr('Dejar de abrirla a todo internet', 'Stop opening it to the whole internet'), onPick: () => change({ access: 'all' }) }] : []),
+            s?.off
+              ? { label: tr('Encender', 'Turn on'), onPick: () => change({ off: false }) }
+              : { label: tr('Apagar', 'Turn off'), tone: 'bad', onPick: sure(tr(`¿Apagar ${where}? Responderá 503 a todos hasta que lo enciendas.`, `Turn off ${where}? It will answer 503 to everyone until you turn it back on.`), () => change({ off: true })) },
+            ...(s ? [{ label: tr('Quitar los ajustes', 'Remove the settings'), tone: 'bad', onPick: sure(tr(`¿Quitar los ajustes de ${where}?`, `Remove the settings of ${where}?`), () => void save(route, NORMAL)) }] : []),
+          ] as MenuItem[])),
+    ]
   }
   const add = (route: string) => {
     setAdding(false)
@@ -133,11 +172,11 @@ export function Routes({ project }: { project: Project }) {
       {!all.length ? (
         <Status loading={!value} error={error} empty={tr('Las rutas aparecen al usarse', 'Routes show up as they are used')} />
       ) : view === 'special' ? (
-        <SettingsTable people={people} routes={marked.filter(has)} onPick={setEditing} />
+        <SettingsTable people={people} routes={marked.filter(has)} onPick={setEditing} onMenu={onMenu} />
       ) : (
         <div className="mt-6 grid gap-x-10 gap-y-7 md:grid-cols-[208px_minmax(0,1fr)]">
           {/* buscando se mira en todas: la carpeta no filtra */}
-          <Folders root={root} current={word ? null : folder.path} onPick={(p) => (setPath(p), setQ(''))} />
+          <Folders root={root} current={word ? null : folder.path} onPick={(p) => (setPath(p), setQ(''))} onMenu={onMenu} />
           <section className="min-w-0">
             {word ? (
               <Heading>{tr('Resultados', 'Results')}</Heading>
@@ -150,6 +189,7 @@ export function Routes({ project }: { project: Project }) {
               routes={(word ? all.filter((r) => !isGroup(r.route) && has(r)) : routesIn(folder)).toSorted((a, b) => b.count - a.count)}
               inside={word ? '' : folder.path}
               onPick={setEditing}
+              onMenu={onMenu}
             />
           </section>
         </div>
@@ -157,7 +197,8 @@ export function Routes({ project }: { project: Project }) {
 
       {choosing && <AccessSheet slots={!!value?.slots} project={project} routes={all} people={people} you={trust.value?.you} onPeople={() => void trust.reload()} onDone={reload} onClose={() => setChoosing(false)} />}
       {adding && <Add onAdd={add} onClose={() => setAdding(false)} />}
-      {editing && (
+      {menu && value && <PointMenu at={menu} label={menu.route} items={menuOf(menu.route)} onClose={() => setMenu(null)} />}
+      {editing && value && (
         <Editor
           r={all.find((r) => r.route === editing) ?? unused(editing)}
           groups={marked.filter((r) => isGroup(r.route))}
@@ -174,13 +215,15 @@ export function Routes({ project }: { project: Project }) {
   )
 }
 
+type OnMenu = (route: string, e: MouseEvent<HTMLElement>) => void
+
 const FolderIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-folder">
     <path d="M1.5 4.2c0-.94.76-1.7 1.7-1.7h2.5c.45 0 .88.18 1.2.5l.7.7h5.2c.94 0 1.7.76 1.7 1.7v6.4c0 .94-.76 1.7-1.7 1.7H3.2a1.7 1.7 0 0 1-1.7-1.7z" />
   </svg>
 )
 
-function Folders({ root, current, onPick }: { root: Folder; current: string | null; onPick: (path: string) => void }) {
+function Folders({ root, current, onPick, onMenu }: { root: Folder; current: string | null; onPick: (path: string) => void; onMenu: OnMenu }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set(root.folders.length === 1 ? [root.folders[0]!.path] : []))
   /** En celular la lista se esconde hasta que se pide */
   const [shown, setShown] = useState(false)
@@ -191,6 +234,7 @@ function Folders({ root, current, onPick }: { root: Folder; current: string | nu
   }
   const row = (path: string, name: ReactNode, depth: number, sub?: Folder[]) => (
     <div
+      onContextMenu={(e) => onMenu(`* ${path}/*`, e)}
       className={`flex h-8 items-center rounded-[9px] transition-colors ${current === path ? 'bg-picked' : 'hover:bg-fill/[.04]'}`}
       style={{ paddingLeft: depth * 14 }}
     >
@@ -284,7 +328,7 @@ const pressable = (go: () => void) => ({
   onKeyDown: (e: { key: string }) => e.key === 'Enter' && go(),
 })
 
-function Table({ people, routes, inside, onPick }: { people: Group[]; routes: Route[]; inside: string; onPick: (route: string) => void }) {
+function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; routes: Route[]; inside: string; onPick: (route: string) => void; onMenu: OnMenu }) {
   const [limit, setLimit] = useState(SHOWN)
   if (!routes.length) return <p className="py-6 text-[14px] text-ink-4">{tr('Sin rutas todavía', 'No routes yet')}</p>
   return (
@@ -302,7 +346,7 @@ function Table({ people, routes, inside, onPick }: { people: Group[]; routes: Ro
         </thead>
         <tbody>
           {routes.slice(0, limit).map((r) => (
-            <tr key={r.route} className={LINE} {...pressable(() => onPick(r.route))}>
+            <tr key={r.route} className={LINE} {...pressable(() => onPick(r.route))} onContextMenu={(e) => onMenu(r.route, e)}>
               <td className="text-[12px] text-ink-3">{methodOf(r.route) === '*' ? tr('Todos', 'All') : methodOf(r.route)}</td>
               <td className="truncate" title={pathOf(r.route)}>
                 <Mono>{pathOf(r.route).slice(inside.length)}</Mono>
@@ -336,7 +380,7 @@ function Table({ people, routes, inside, onPick }: { people: Group[]; routes: Ro
 }
 
 /** Solo lo que tiene ajustes: dónde y cuáles. */
-function SettingsTable({ people, routes, onPick }: { people: Group[]; routes: Route[]; onPick: (route: string) => void }) {
+function SettingsTable({ people, routes, onPick, onMenu }: { people: Group[]; routes: Route[]; onPick: (route: string) => void; onMenu: OnMenu }) {
   if (!routes.length) return <p className="py-6 text-[14px] text-ink-4">{tr('Nada con ajustes propios', 'Nothing with its own settings')}</p>
   return (
     <table className="mt-4 w-full table-fixed border-separate border-spacing-0 text-[13px]">
@@ -350,7 +394,7 @@ function SettingsTable({ people, routes, onPick }: { people: Group[]; routes: Ro
         {routes
           .toSorted((a, b) => pathOf(a.route).localeCompare(pathOf(b.route)))
           .map((r) => (
-            <tr key={r.route} className={`${LINE} align-top`} {...pressable(() => onPick(r.route))}>
+            <tr key={r.route} className={`${LINE} align-top`} {...pressable(() => onPick(r.route))} onContextMenu={(e) => onMenu(r.route, e)}>
               <td className="break-words pr-6">
                 <Where route={r.route} />
               </td>
@@ -363,7 +407,7 @@ function SettingsTable({ people, routes, onPick }: { people: Group[]; routes: Ro
 }
 
 /** `POST /v1/auth` o, si es una carpeta, su ícono y su nombre. */
-const Where = ({ route }: { route: string }) => (
+export const Where = ({ route }: { route: string }) => (
   <span className="inline-flex max-w-full items-center gap-2 align-bottom">
     {isGroup(route) && <FolderIcon />}
     {methodOf(route) !== '*' && <span className="text-[12px] text-ink-3">{methodOf(route)}</span>}

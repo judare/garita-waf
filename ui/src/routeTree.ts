@@ -17,6 +17,38 @@ export const pathOf = (route: string) => route.slice(route.indexOf(' ') + 1)
 export const methodOf = (route: string) => route.slice(0, route.indexOf(' '))
 export const isGroup = (route: string) => route.endsWith('/*')
 
+/** ¿Este trozo es un identificador? Igual que `is_id` en `src/stats.rs`; uno largo llega recortado (`masked`). */
+function isId(s: string) {
+  if (s.startsWith('{')) return false
+  if (s.endsWith('…')) return true
+  const digits = s.replace(/\D/g, '').length
+  const hyphens = s.split('-').length - 1
+  return (
+    s.includes('@') ||
+    (digits > 0 && digits === s.length) ||
+    (digits > 0 && s.length >= 12 && /^[\da-f-]+$/i.test(s)) ||
+    (digits >= 2 && s.length >= 16 && hyphens <= 1 && !s.includes('.')) ||
+    (s.length >= 40 && hyphens <= 2)
+  )
+}
+
+/** La ruta de una solicitud, con el nombre que le da el agente: igual que `route_of` en `src/stats.rs`. */
+export function routeOf(method: string, url: string) {
+  let path = url.split('?')[0]!
+  try {
+    path = decodeURIComponent(path)
+  } catch {
+    // mal escrita: se queda como llegó
+  }
+  const parts = path.replace(/\/+$/, '').split('/').map((s) => (isId(s) ? ':id' : s.slice(0, 80)))
+  const file = /\.(m?js|css|map|png|jpe?g|webp|svg|gif|ico|woff2?|mp[34]|wasm)$/.exec(parts.at(-1)!)
+  if (file) parts[parts.length - 1] = `*.${file[1]}`
+  return `${method === 'HEAD' ? 'GET' : method.toUpperCase()} ${parts.join('/') || '/'}`
+}
+
+/** El comienzo fijo de una ruta: lo que tienen en común sus solicitudes. */
+export const fixedPart = (route: string) => pathOf(route).split(/:id|\{|\*/)[0]!
+
 const empty = (path: string, name: string): Folder => ({
   path,
   name,

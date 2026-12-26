@@ -257,6 +257,12 @@ export type Past = {
 }
 /** Lo que se busca entre las últimas solicitudes (`Find` en `src/stats.rs`). */
 export type Find = { q?: string; ip?: string; cc?: string; device?: string; customer?: string; user?: string; route?: string; show?: string } & PanelFind
+/** Un filtro puede llevar varias opciones, una por renglón (`among` en `src/stats.rs`): basta con cumplir una. */
+export const many = (v?: string) => (v ? v.split('\n') : [])
+/** Pone o quita una opción. Sin `several`, la nueva reemplaza a la que estaba. */
+export const flip = (v: string | undefined, item: string, several = true) =>
+  many(v).includes(item) ? many(v).filter((x) => x !== item).join('\n') : [...(several ? many(v) : []), item].join('\n')
+
 /** Esto lo filtra el panel, no el servidor (`inPanel` en `kit.tsx`). */
 export type PanelFind = {
   /** `signature` de `agent.ts` */
@@ -273,7 +279,10 @@ export type PanelFind = {
 }
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
 export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Con lo que solo se registró */ logged: string }
+/** Lo que quedó sin filtrar. Ataques abre con `FIRST`. */
 export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '', logged: '' }
+/** Solo lo que causó un bloqueo: los rechazos son muchos. Se quita como cualquier filtro. */
+export const FIRST: Search = { ...ANYTHING, action: 'blocked' }
 /** Un cambio hecho en Garita (`src/audit.rs`). */
 export type Audited = {
   id: number
