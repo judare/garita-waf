@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { stops, type Attack, type Overview as Data, type Project, type Rules, type Search, type TrafficDetail } from '../api'
 import type { Tab } from '../App'
 import { ACTIONS, ago, country, kindName, millis, number, percent, plural } from '../format'
-import { barDate, Bars, type Bar, Flag, Heading, Ip, Mono, MODES, PageTitle, Segmented, Status, TextButton, useLoad } from '../kit'
+import { barDate, CARD, Flag, Heading, Ip, Metrics, type Metric, Mono, MODES, PageTitle, Segmented, Status, TextButton, Title, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { Score } from './Score'
 import { tr } from '../lang'
@@ -13,16 +13,14 @@ const PERIODS = [
   [720, tr('30 días', '30 days')],
 ] as const
 
-/** Cómo está el proyecto de un vistazo: si está protegido, qué pasó y qué ha cambiado. */
+/** Cómo está el proyecto de un vistazo: el tráfico, qué tan protegido está y los ataques. */
 export function Overview({ project, reload, find, onTab }: { project: Project; reload: () => Promise<void>; find: (s: Partial<Search>) => void; onTab: (tab: Tab) => void }) {
   const app = project.id
   const [hours, setHours] = useState<number>(24)
-  const [metric, setMetric] = useState('requests')
-  const [at, setAt] = useState<number | null>(null)
   const { value: d, error } = useLoad<Data>('overview', { app, hours })
   const { value: t } = useLoad<TrafficDetail>('traffic', { app, hours })
   const { value: rules, reload: reloadRules } = useLoad<Rules>('rules', { app })
-  const period = <Segmented label={tr('Período', 'Period')} options={PERIODS} value={hours} onChange={(h) => (setHours(h), setAt(null))} />
+  const period = <Segmented label={tr('Período', 'Period')} options={PERIODS} value={hours} onChange={setHours} />
   if (!d)
     return (
       <>
@@ -36,7 +34,8 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
       id: 'requests',
       label: tr('Solicitudes', 'Requests'),
       value: number(d.total.requests),
-      detail: [d.total.requests > 0 && tr(`${percent(d.total.requests - d.total.stopped, d.total.requests)} permitidas`, `${percent(d.total.requests - d.total.stopped, d.total.requests)} allowed`), changed(d.total.requests, d.before.requests)].filter(Boolean).join(' · '),
+      change: changed(d.total.requests, d.before.requests),
+      detail: d.total.requests > 0 ? tr(`${percent(d.total.requests - d.total.stopped, d.total.requests)} permitidas`, `${percent(d.total.requests - d.total.stopped, d.total.requests)} allowed`) : '',
       bars: d.series.map((s) => ({ value: s.requests, text: number(s.requests) })),
       when: barDate(d.from, d.step),
       color: 'bg-bar',
@@ -45,7 +44,8 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
       id: 'stopped',
       label: tr('Detenidas', 'Stopped'),
       value: number(d.total.stopped),
-      detail: [percent(d.total.stopped, d.total.requests), changed(d.total.stopped, d.before.stopped)].filter(Boolean).join(' · '),
+      change: changed(d.total.stopped, d.before.stopped),
+      detail: tr(`${percent(d.total.stopped, d.total.requests)} del total`, `${percent(d.total.stopped, d.total.requests)} of the total`),
       bars: d.series.map((s) => ({ value: s.stopped, text: number(s.stopped) })),
       when: barDate(d.from, d.step),
       color: 'bg-bad',
@@ -56,7 +56,8 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
       id: 'attacks',
       label: tr('Ataques', 'Attacks'),
       value: number(d.total.attacks),
-      detail: changed(d.total.attacks, d.before.attacks),
+      change: changed(d.total.attacks, d.before.attacks),
+      detail: '',
       bars: d.series.map((s) => ({ value: s.attacks, text: number(s.attacks) })),
       when: barDate(d.from, d.step),
       color: 'bg-bad',
@@ -68,7 +69,7 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
         id: 'errors',
         label: tr('Errores 5xx', '5xx errors'),
         value: t ? number(t.status[3]) : '…',
-        detail: t ? percent(t.status[3], answered) : '',
+        detail: t ? tr(`${percent(t.status[3], answered)} del total`, `${percent(t.status[3], answered)} of the total`) : '',
         bars: t?.series.map((s) => ({ value: s.errors, text: number(s.errors) })) ?? [],
         when,
         color: 'bg-bad',
@@ -84,73 +85,67 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
       },
     )
   }
-  const now = metrics.find((m) => m.id === metric) ?? metrics[0]!
   return (
     <>
-      <PageTitle right={period} beside={rules && <Score project={project} rules={rules} reload={() => Promise.all([reloadRules(), reload()])} find={find} onRules={() => onTab('reglas')} />}>
-        {tr('Resumen', 'Overview')}
-      </PageTitle>
-      <Health project={project} blocks={d.blocks} attacks={d.total.attacks} onBlocks={() => find({ action: 'now' })} />
+      <PageTitle right={period}>{tr('Resumen', 'Overview')}</PageTitle>
       <Alerts project={project} rules={rules} traffic={t} onTab={onTab} />
 
-      <section className="mt-7 overflow-hidden rounded-[20px] shadow-[inset_0_0_0_1px_var(--edge)]">
-        <div role="tablist" className={`grid grid-cols-2 border-b border-fill/[.09] ${project.proxied ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
-          {metrics.map((m) => {
-            const on = m === now
-            const bar = on && at !== null ? m.bars[at] : undefined
-            return (
-              <button
-                key={m.id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => (setMetric(m.id), setAt(null))}
-                className={`relative min-w-0 px-5 pb-4 pt-4 text-left transition-colors ${on ? '' : 'hover:bg-fill/[.03]'}`}
-              >
-                <span className={`block text-[13px] ${on ? 'font-medium text-ink' : 'text-ink-3'}`}>{m.label}</span>
-                {/* al pasar por una barra, la cifra es la de esa barra */}
-                <span className="block text-[26px] font-bold leading-9 tracking-[-0.03em]">{bar ? bar.text : m.value}</span>
-                <span className="block min-h-5 truncate text-[12.5px] leading-5 text-ink-3">{bar ? m.when(at!) : m.detail}</span>
-                {on && <i aria-hidden className="absolute inset-x-5 bottom-0 h-0.5 rounded-full bg-ink" />}
-              </button>
-            )
-          })}
-        </div>
-        <div className="px-5 pb-4 pt-5">
-          <Bars bare axis key={now.id} label={now.label} value={now.value} bars={now.bars} at={at} onAt={setAt} when={now.when} color={now.color} height={150} />
-        </div>
-      </section>
+      <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <Metrics label={tr('Tráfico', 'Traffic')} list={metrics} />
 
-      <div className="mt-9 grid gap-x-12 gap-y-9 md:grid-cols-2">
-        <section>
-          <More title={tr('Últimos ataques', 'Latest attacks')} onClick={() => onTab('ataques')} />
-          <div className="mt-2 border-t border-fill/[.09]">
-            {d.recent.slice(0, 5).map((e) => (
-              <Recent key={e.id} e={e} onOpen={() => find({ q: e.ip || e.rule })} />
-            ))}
-            {!d.recent.length && <p className="py-3 text-[14px] text-ink-4">{tr('Ninguno', 'None')}</p>}
-          </div>
+        <section aria-label={tr('Protección', 'Protection')} className={`${CARD} flex min-w-0 flex-col`}>
+          {rules && (
+            <>
+              <Score project={project} rules={rules} reload={() => Promise.all([reloadRules(), reload()])} find={find} onRules={() => onTab('reglas')} state={<State project={project} />} />
+              <dl className="grid gap-x-10 border-t border-fill/[.09] px-5 py-2.5 sm:max-lg:grid-cols-2">
+                <Protection project={project} rules={rules} />
+              </dl>
+              <button type="button" onClick={() => onTab('reglas')} className="mt-auto border-t border-fill/[.09] px-5 py-3 text-left text-[13px] font-medium text-accent transition-colors hover:bg-fill/[.03]">
+                {tr('Ver las reglas', 'See the rules')}
+              </button>
+            </>
+          )}
         </section>
-        <Breakdown d={d} find={find} />
       </div>
 
-      <section className="mt-9">
-        <More title={tr('Protección', 'Protection')} onClick={() => onTab('reglas')} />
-        <dl className="mt-2 grid grid-cols-2 gap-x-8 gap-y-4 border-t border-fill/[.09] pt-4 sm:grid-cols-4">
-          {rules && <Protection project={project} rules={rules} />}
-        </dl>
+      <section className="mt-12">
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <Title>{tr('Ataques', 'Attacks')}</Title>
+          <TextButton tone="accent" onClick={() => onTab('ataques')}>
+            {tr('Ver todos', 'See all')}
+          </TextButton>
+        </div>
+        <p className="text-[14px] text-ink-3">
+          {d.total.attacks ? tr(`${number(d.total.attacks)} en este período`, `${number(d.total.attacks)} in this period`) : tr('Ninguno en este período', 'None in this period')}
+          {' · '}
+          <button type="button" disabled={!d.blocks} onClick={() => find({ action: 'now' })} className="transition-colors enabled:hover:text-accent">
+            {tr(`${plural(d.blocks, 'IP bloqueada', 'IP bloqueadas')} ahora`, `${plural(d.blocks, 'blocked IP', 'blocked IPs')} now`)}
+          </button>
+        </p>
+        <div className="mt-6 grid gap-x-14 gap-y-9 lg:grid-cols-2">
+          <section className="min-w-0">
+            <div className="flex h-8 items-center">
+              <Heading>{tr('Los últimos', 'Latest')}</Heading>
+            </div>
+            <div className="mt-1">
+              {d.recent.slice(0, 5).map((e) => (
+                <Recent key={e.id} e={e} onOpen={() => find({ q: e.ip || e.rule })} />
+              ))}
+              {!d.recent.length && <p className="py-3 text-[14px] text-ink-4">{tr('Ninguno', 'None')}</p>}
+            </div>
+          </section>
+          <Breakdown d={d} find={find} />
+        </div>
       </section>
     </>
   )
 }
 
-type Metric = { id: string; label: string; value: string; detail: string; bars: Bar[]; when: (i: number) => string; color: string }
-
 /** Cuánto cambió frente al período anterior. */
 function changed(now: number, before: number) {
   if (!before) return ''
   const change = Math.round((now / before - 1) * 100)
-  return Math.abs(change) < 1 ? tr('igual que antes', 'same as before') : `${change > 0 ? '↑' : '↓'} ${number(Math.abs(change))}${tr(' %', '%')}`
+  return Math.abs(change) < 1 ? tr('igual', 'same') : `${change > 0 ? '↑' : '↓'} ${number(Math.abs(change))}${tr(' %', '%')}`
 }
 
 /** De dónde y cómo atacan: una pregunta a la vez. */
@@ -185,7 +180,7 @@ function Breakdown({ d, find }: { d: Data; find: (s: Partial<Search>) => void })
   const max = Math.max(1, ...rows.map((r) => r.count))
   return (
     <section className="min-w-0">
-      <div className="-my-1.5 flex min-h-8 items-center justify-between gap-3">
+      <div className="flex h-8 items-center justify-between gap-3">
         <Heading>{tr('Desglose', 'Breakdown')}</Heading>
         <div role="group" className="-mr-2 flex">
           {([
@@ -206,13 +201,13 @@ function Breakdown({ d, find }: { d: Data; find: (s: Partial<Search>) => void })
           ))}
         </div>
       </div>
-      <ul className="mt-2 space-y-1 border-t border-fill/[.09] pt-2">
+      <ul className="mt-1 space-y-1">
         {rows.map((r) => (
           <li key={r.id}>
             <button
               type="button"
               onClick={() => find(r.go)}
-              className="relative flex h-[46px] w-full items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]"
+              className="relative flex h-[50px] w-full items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]"
             >
               <span aria-hidden className="absolute inset-y-0 left-0 rounded-[8px] bg-fill/[.07]" style={{ width: `${(r.count / max) * 100}%` }} />
               <span className="relative min-w-0 flex-1 truncate">{r.label}</span>
@@ -226,22 +221,13 @@ function Breakdown({ d, find }: { d: Data; find: (s: Partial<Search>) => void })
   )
 }
 
-function Health({ project: p, blocks, attacks, onBlocks }: { project: Project; blocks: number; attacks: number; onBlocks: () => void }) {
-  const [dot, title] =
-    stops(p.mode)
-      ? ['bg-good', tr('Protegido', 'Protected')]
-      : p.mode === 'monitor'
-        ? ['bg-warn', tr('Solo registra: no detiene nada', 'Logging only: nothing is stopped')]
-        : ['bg-bad', tr('Sin protección', 'Not protected')]
+function State({ project: p }: { project: Project }) {
+  const [dot, title] = stops(p.mode) ? ['bg-good', tr('Protegido', 'Protected')] : p.mode === 'monitor' ? ['bg-warn', tr('Solo registra', 'Logging only')] : ['bg-bad', tr('Sin protección', 'Not protected')]
   return (
-    <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[14px] text-ink-3">
+    <span className="flex items-center gap-2 text-[17px] font-semibold leading-6 tracking-[-0.01em]">
+      {title}
       <i aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />
-      <span className="text-ink">{title}</span>
-      {`· ${attacks ? plural(attacks, tr('ataque', 'attack'), tr('ataques', 'attacks')) : tr('Sin ataques', 'No attacks')}`}
-      <button type="button" disabled={!blocks} onClick={onBlocks} className="transition-colors enabled:hover:text-accent">
-        {tr(`· ${plural(blocks, 'IP bloqueada', 'IP bloqueadas')} ahora`, `· ${plural(blocks, 'blocked IP', 'blocked IPs')} now`)}
-      </button>
-    </p>
+    </span>
   )
 }
 
@@ -253,6 +239,7 @@ function Alerts({ project: p, rules, traffic: t, onTab }: { project: Project; ru
   const errors = t?.status[3] ?? 0
   const list: [string, string, Tab][] = []
   if (p.mode === 'off') list.push(['bg-bad', tr('Los ataques no se revisan en este proyecto', 'Attacks are not being checked on this project'), 'reglas'])
+  if (p.mode === 'monitor') list.push(['bg-warn', tr('Solo registra: los ataques no se detienen', 'Logging only: attacks are not stopped'), 'reglas'])
   // con muy pocas, una sola falla ya sería un porcentaje alto
   if (p.proxied && errors >= 20 && errors / answered >= 0.05)
     list.push(['bg-bad', tr(`La app falla en el ${percent(errors, answered)} de las solicitudes`, `The app fails on ${percent(errors, answered)} of requests`), 'trafico'])
@@ -280,17 +267,8 @@ function Alerts({ project: p, rules, traffic: t, onTab }: { project: Project; ru
   )
 }
 
-const More = ({ title, onClick }: { title: string; onClick: () => void }) => (
-  <div className="-my-1.5 flex items-center justify-between">
-    <Heading>{title}</Heading>
-    <TextButton tone="accent" onClick={onClick}>
-      {tr('Ver', 'View')}
-    </TextButton>
-  </div>
-)
-
 const Recent = ({ e, onOpen }: { e: Attack; onOpen: () => void }) => (
-  <button type="button" onClick={onOpen} className="flex w-full items-center gap-4 border-b border-fill/[.07] py-2.5 text-left transition-colors hover:bg-fill/[.025]">
+  <button type="button" onClick={onOpen} className="-mx-3 flex h-[54px] w-[calc(100%+24px)] items-center gap-4 rounded-[10px] px-3 text-left transition-colors hover:bg-fill/[.04]">
     <KindIcon kind={e.kind} className="-mr-1 h-[19px] w-[19px] text-ink-3" />
     <span className="min-w-0 flex-1">
       <span className="flex items-center gap-2.5 text-[14px] leading-5">
@@ -323,9 +301,9 @@ function Protection({ project: p, rules: { rules, custom, countries } }: { proje
     ...(off ? [[tr('Reglas que no detienen', 'Rules not stopping'), number(off), 'bg-warn'] as [string, string, string]] : []),
   ]
   return rows.map(([name, value, dot]) => (
-    <div key={name} className="min-w-0">
-      <dt className="truncate text-[12.5px] leading-5 text-ink-3">{name}</dt>
-      <dd className="flex items-center gap-2 text-[14px] leading-6">
+    <div key={name} className="flex h-8 min-w-0 items-center justify-between gap-3 text-[13px]">
+      <dt className="truncate text-ink-3">{name}</dt>
+      <dd className="flex shrink-0 items-center gap-2">
         <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
         {value}
       </dd>

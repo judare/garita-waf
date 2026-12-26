@@ -159,7 +159,7 @@ export type Me = {
   at: number
   /** Códigos de respaldo que quedan; `null` = sin verificación en dos pasos */
   mfa: number | null
-  sessions: { at: number; ip: string; agent: string; this: boolean }[]
+  sessions: { /** Un cloud anterior no lo dice */ id?: string; at: number; ip: string; agent: string; this: boolean }[]
 }
 export type Project = {
   id: string

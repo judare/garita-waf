@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, type Project, type Rules, type Search } from '../api'
 import { plural } from '../format'
 import { act, Heading, saving, Sheet, TextButton } from '../kit'
@@ -30,8 +30,8 @@ function Ring({ value, className, width, text }: { value: number; className: str
 
 type Props = { project: Project; rules: Rules; /** Tras un cambio */ reload: () => Promise<unknown>; find: (s: Partial<Search>) => void; onRules?: () => void }
 
-/** La calificación, al lado del título; abre cómo subirla. */
-export function Score(p: Props) {
+/** La calificación: al lado del título o, con `state`, encabezando la protección. Abre cómo subirla. */
+export function Score({ state, ...p }: Props & { /** Cómo está el proyecto, en grande */ state?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const { value } = score(p.project, p.rules)
   return (
@@ -40,10 +40,14 @@ export function Score(p: Props) {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={tr(`Protección: ${value} de 100. Cómo subirla`, `Protection: ${value} out of 100. How to raise it`)}
-        className="group -my-1 flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3 text-left transition-colors hover:bg-fill/[.06]"
+        className={state ? 'group flex w-full items-center gap-3.5 px-5 pb-4 pt-5 text-left transition-colors hover:bg-fill/[.03]' : 'group -my-1 flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3 text-left transition-colors hover:bg-fill/[.06]'}
       >
-        <Ring value={value} width={9} className="h-9 w-9" text="text-[12.5px]" />
-        <span className="text-[13px] text-ink-3 transition-colors group-hover:text-ink">{grade(value)[0]}</span>
+        {state ? <Ring value={value} width={8} className="h-[52px] w-[52px]" text="text-[17px]" /> : <Ring value={value} width={9} className="h-9 w-9" text="text-[12.5px]" />}
+        <span className="min-w-0 flex-1">
+          {state}
+          <span className="block text-[13px] text-ink-3 transition-colors group-hover:text-ink">{grade(value)[0]}</span>
+        </span>
+        {state && <span aria-hidden className="text-ink-4">›</span>}
       </button>
       {open && <Tips {...p} onClose={() => setOpen(false)} />}
     </>

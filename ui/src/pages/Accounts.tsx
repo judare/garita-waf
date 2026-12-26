@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { AccountRow, By, Find } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, number } from '../format'
-import { Download, Field, Heading, RiskChip, Segmented, useLoad } from '../kit'
+import { Download, Field, RiskChip, Segmented, TextButton, Title, useLoad } from '../kit'
 import { AccountSheet, type AccountId } from './AccountSheet'
 import { tr } from '../lang'
 
@@ -11,19 +11,22 @@ const BY = [
   ['customer', tr('Clientes', 'Customers')],
 ] as const
 
+const FEW = 8
+
 /** Las cuentas que más usan la app; las bloqueadas, de primeras. */
 export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => void }) {
   const [by, setBy] = useState<By>('user')
   const [q, setQ] = useState('')
+  const [all, setAll] = useState(false)
   const [open, setOpen] = useState<AccountId | null>(null)
   const { value: v, reload } = useLoad<{ total: number; accounts: AccountRow[] }>('accounts', { app, by, q }, open === null)
   const list = v?.accounts ?? []
   const nameOf = (r: AccountRow) => (by === 'user' ? r.who.userName : r.who.customerName)
   const about = (r: AccountRow) => (by === 'user' ? [r.who.customerName ?? r.who.customerId, r.who.role, r.who.staff && tr('del equipo', 'staff')].filter(Boolean).join(' · ') : tr(`${number(r.users)} ${r.users === 1 ? 'usuario' : 'usuarios'}`, `${number(r.users)} ${r.users === 1 ? 'user' : 'users'}`))
   return (
-    <section className="mt-12">
+    <section className="mt-14">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Heading>{tr('Cuentas', 'Accounts')}</Heading>
+        <Title>{tr('Cuentas', 'Accounts')}</Title>
         <Field type="search" className="flex-1 !text-[14px]" placeholder={tr('Buscar nombre, ID o IP', 'Search name, ID or IP')} value={q} onChange={(e) => setQ(e.target.value)} />
         <Segmented small label={tr('Agrupar', 'Group')} options={BY} value={by} onChange={setBy} />
         <Download
@@ -37,13 +40,13 @@ export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => vo
           }
         />
       </div>
-      <ul className="mt-2 max-h-[560px] overflow-y-auto border-t border-fill/[.09]">
-        {list.map((r) => (
-          <li key={r.id} className="border-b border-fill/[.07]">
+      <ul className="mt-3">
+        {(all ? list : list.slice(0, FEW)).map((r) => (
+          <li key={r.id}>
             <button
               type="button"
               onClick={() => setOpen({ by, id: r.id, name: nameOf(r) })}
-              className="flex w-full items-center gap-4 py-2 text-left text-[13.5px] transition-colors hover:bg-fill/[.03]"
+              className="-mx-3 flex h-[54px] w-[calc(100%+24px)] items-center gap-4 rounded-[10px] px-3 text-left text-[13.5px] transition-colors hover:bg-fill/[.04]"
             >
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
@@ -61,6 +64,13 @@ export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => vo
         ))}
         {v && !list.length && <li className="py-3 text-[14px] text-ink-4">{q ? tr('Nada coincide', 'No matches') : tr('Aún no hay: salen cuando la app diga de quién es una sesión', 'None yet: they show up once the app says who a session belongs to')}</li>}
       </ul>
+      {list.length > FEW && (
+        <div className="mt-2 text-center">
+          <TextButton tone="accent" onClick={() => setAll(!all)}>
+            {all ? tr('Ver menos', 'See less') : tr(`Ver las ${number(list.length)}`, `See all ${number(list.length)}`)}
+          </TextButton>
+        </div>
+      )}
       <p className="pt-2 text-[12.5px] text-ink-3">
         {tr('Últimos 30 días', 'Last 30 days')}
         {v && v.total > list.length && tr(` · ${number(list.length)} de ${number(v.total)}: busca las demás`, ` · ${number(list.length)} of ${number(v.total)}: search for the rest`)}

@@ -480,15 +480,26 @@ impl Users {
         })
     }
 
-    /// Las sesiones abiertas de una cuenta, la última primero; `true` = esta.
-    pub fn sessions(&self, id: &str, token: &str) -> Vec<(Session, bool)> {
+    /// Cierra una de las sesiones de esa cuenta, por el id que da `sessions`. Si ya estaba cerrada, no pasa nada.
+    pub fn close(&self, id: &str, session: &str) -> Said<()> {
+        self.change(|d| {
+            d.sessions
+                .retain(|k, s| s.user != id || session_id(k) != session);
+            Ok(())
+        })
+    }
+
+    /// Las sesiones abiertas de una cuenta, con su id y la última primero; `true` = esta.
+    pub fn sessions(&self, id: &str, token: &str) -> Vec<(String, Session, bool)> {
         let (data, this) = (self.data(), sha256(token));
         let mine = data
             .sessions
             .iter()
             .filter(|(_, s)| s.user == id && s.until > now());
-        let mut list: Vec<_> = mine.map(|(k, s)| (s.clone(), *k == this)).collect();
-        list.sort_by_key(|(s, this)| (!this, std::cmp::Reverse(s.at)));
+        let mut list: Vec<_> = mine
+            .map(|(k, s)| (session_id(k).into(), s.clone(), *k == this))
+            .collect();
+        list.sort_by_key(|(_, s, this)| (!this, std::cmp::Reverse(s.at)));
         list
     }
 
@@ -896,6 +907,11 @@ impl Users {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         tries.retain(|_, t| t.last().is_some_and(|t| now() - t < HOUR));
     }
+}
+
+/// Con qué se nombra una sesión en el panel: un pedazo del hash de su token, que no sirve para entrar.
+fn session_id(key: &str) -> &str {
+    &key[..16]
 }
 
 impl Data {

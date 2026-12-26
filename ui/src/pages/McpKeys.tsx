@@ -18,18 +18,17 @@ export function McpKeys() {
     setRemoving(null)
   }
   return (
-    <section className="mt-10">
-      <div className="flex items-start gap-6 pb-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tr('Asistentes de IA', 'AI assistants')}</h2>
-          <p className="pt-1 text-[13.5px] leading-5 text-ink-3">
-            {tr('Conecta Claude Code, Cursor u otro por MCP: consulta los ataques, prueba reglas, bloquea.', 'Connect Claude Code, Cursor or another over MCP: it can look into attacks, try rules and block.')}
-          </p>
-        </div>
+    <section>
+      <div className="flex items-start gap-6 pb-4">
+        <p className="min-w-0 flex-1 pt-1.5 text-[13.5px] leading-5 text-ink-3">
+          {tr('Conecta Claude Code, Cursor u otro por MCP: consulta los ataques, prueba reglas, bloquea.', 'Connect Claude Code, Cursor or another over MCP: it can look into attacks, try rules and block.')}
+        </p>
         <TextButton tone="accent" onClick={() => setAdding(true)}>{tr('Crear llave', 'Create key')}</TextButton>
       </div>
       {!value ? (
         <Status loading error={error} empty={null} />
+      ) : !value.keys.length ? (
+        <Status loading={false} error={null} empty={tr('Aún no hay llaves', 'No keys yet')} />
       ) : (
         <List>
           {value.keys.map((k) => (

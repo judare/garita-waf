@@ -3,6 +3,7 @@ import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, country, fullDate, kindName, number, ruleName } from '../format'
 import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
+import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
 
 type Page = { entries: Audited[]; more: boolean; people: string[] }
@@ -16,7 +17,6 @@ const GROUPS: [string, string, string[]][] = [
   ['routes', tr('Rutas', 'Routes'), ['set-route']],
   ['settings', tr('Ajustes', 'Settings'), ['set-app', 'set-alerts']],
 ]
-const ANYTHING = { q: '', by: '', group: '' }
 
 const FIELDS: Record<string, string> = {
   blocked: tr('Bloqueado', 'Blocked'),
@@ -208,20 +208,19 @@ const dayOf = (at: number) => {
 }
 
 /** Quién cambió qué en Garita. Lo guarda el agente, desde la 1.2.0. */
-export function AuditPage({ app, old, several }: { app: string; old: boolean; /** El agente entiende un filtro con varias opciones */ several: boolean }) {
+export function AuditPage({ app, old, several, find, setFind }: { app: string; old: boolean; /** El agente entiende un filtro con varias opciones */ several: boolean; find: AuditFind; setFind: (f: AuditFind) => void }) {
   return (
     <>
       <PageTitle>{tr('Auditoría', 'Audit log')}</PageTitle>
       <Summary>{tr('Los cambios que hizo una persona o un asistente. Lo que Garita bloquea sola está en Ataques.', 'Changes made by a person or an assistant. What Garita blocks on its own is in Attacks.')}</Summary>
-      {old ? <Status loading={false} error={null} empty={tr('Este servidor aún no la guarda: actualiza Garita a la 1.2.0', 'This server does not keep it yet: update Garita to 1.2.0')} /> : <Entries app={app} several={several} />}
+      {old ? <Status loading={false} error={null} empty={tr('Este servidor aún no la guarda: actualiza Garita a la 1.2.0', 'This server does not keep it yet: update Garita to 1.2.0')} /> : <Entries app={app} several={several} find={find} setFind={setFind} />}
     </>
   )
 }
 
-function Entries({ app, several }: { app: string; several: boolean }) {
+function Entries({ app, several, find, setFind }: { app: string; several: boolean; find: AuditFind; setFind: (f: AuditFind) => void }) {
   const [choosing, setChoosing] = useState(false)
-  const [find, setFind] = useState(ANYTHING)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(find.q)
   const [older, setOlder] = useState<Page | null>(null)
   const [open, setOpen] = useState<Audited | null>(null)
   const query = { app, q: find.q, by: find.by, actions: GROUPS.filter(([id]) => many(find.group).includes(id)).flatMap(([, , actions]) => actions) }
@@ -234,7 +233,7 @@ function Entries({ app, several }: { app: string; several: boolean }) {
     if (q === find.q) return
     const id = setTimeout(() => setFind({ ...find, q }), 300)
     return () => clearTimeout(id)
-  }, [q, find])
+  }, [q, find, setFind])
 
   const entries = value ? [...value.entries, ...(older?.entries ?? [])] : []
   const more = (older ?? value)?.more ?? false
@@ -327,7 +326,7 @@ function Entries({ app, several }: { app: string; several: boolean }) {
               </Part>
             )}
             <div className="-ml-2.5">
-              <TextButton onClick={() => setFind({ ...ANYTHING, q })}>{tr('Quitar filtros', 'Clear filters')}</TextButton>
+              <TextButton onClick={() => setFind({ ...NO_AUDIT, q })}>{tr('Quitar filtros', 'Clear filters')}</TextButton>
             </div>
           </div>
         </Sheet>

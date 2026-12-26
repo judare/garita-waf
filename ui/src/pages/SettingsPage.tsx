@@ -5,48 +5,60 @@ import { tr } from '../lang'
 import { AlertsForm } from './Alerts'
 import { TeamList } from './Team'
 
-/** Lo del proyecto que no es de seguridad: cómo se ve, quién lo ve y de qué avisa. */
-export function SettingsPage({ agent, project, home, reload, onLeave }: { agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave: () => void }) {
+const TABS = [
+  ['proyecto', tr('Proyecto', 'Project')],
+  ['equipo', tr('Equipo', 'Team')],
+  ['avisos', tr('Avisos', 'Alerts')],
+] as const
+
+/** Lo del proyecto que no es de seguridad, por pestañas: cómo se ve, quién lo ve y de qué avisa. */
+export function SettingsPage({ part, agent, project, home, reload, onLeave }: { /** `#<servidor>/tienda/configuracion/<pestaña>` */ part: string; agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave: () => void }) {
+  // los avisos son del servidor, y los maneja su dueño
+  const tabs = TABS.filter(([id]) => id !== 'avisos' || !agent.owner)
+  const tab = tabs.find(([id]) => id === part)?.[0] ?? 'proyecto'
   return (
-    <>
+    <div className="max-w-[620px]">
       <PageTitle>{tr('Configuración', 'Settings')}</PageTitle>
-      <div className="mt-6">
-        <Section title={tr('Proyecto', 'Project')}>
-          <Photo agent={agent} project={project} reload={reload} />
-          <dl className="mt-5 border-t border-fill/[.09]">
-            <Prop label={tr('Nombre', 'Name')}>{project.name}</Prop>
-            <Prop label={tr('Dominios', 'Domains')}>{project.hosts.join(', ')}</Prop>
-            <Prop label={tr('Servidor', 'Server')}>
-              {agent.name}
-              {agent.owner && <span className="text-ink-3"> · {tr(`de ${agent.owner}`, `owned by ${agent.owner}`)}</span>}
-            </Prop>
-          </dl>
-          <p className="pt-2.5 text-[12.5px] leading-5 text-ink-3">{tr('El nombre y los dominios se cambian en el archivo del proyecto, en su servidor.', "The name and domains are changed in the project's file, on its server.")}</p>
-        </Section>
-        <Section title={tr('Equipo', 'Team')} about={tr('Quién ve este proyecto y qué puede hacer. No ven los demás.', 'Who sees this project and what they can do. They do not see the rest.')}>
-          <TeamList agent={agent} project={project} home={home} reload={reload} onLeave={onLeave} />
-        </Section>
-        {/* son del servidor, y los maneja su dueño */}
-        {!agent.owner && (
-          <Section title={tr('Avisos por correo', 'Email alerts')} about={tr(`Valen para todo el servidor ${agent.name}.`, `They apply to the whole ${agent.name} server.`)}>
+      <nav aria-label={tr('Configuración', 'Settings')} className="mt-5 flex gap-6 overflow-x-auto overflow-y-hidden border-b border-fill/[.1] text-[14px] [scrollbar-width:none]">
+        {tabs.map(([id, label]) => (
+          <a key={id} href={`#${agent.id}/${project.id}/configuracion/${id}`} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors focus-visible:text-accent focus-visible:outline-none ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
+            {label}
+          </a>
+        ))}
+      </nav>
+      <div key={tab} className="pt-6">
+        {tab === 'proyecto' && (
+          <>
+            <Photo agent={agent} project={project} reload={reload} />
+            <dl className="mt-6 border-t border-fill/[.09]">
+              <Prop label={tr('Nombre', 'Name')}>{project.name}</Prop>
+              <Prop label={tr('Dominios', 'Domains')}>{project.hosts.join(', ')}</Prop>
+              <Prop label={tr('Servidor', 'Server')}>
+                {agent.name}
+                {agent.owner && <span className="text-ink-3"> · {tr(`de ${agent.owner}`, `owned by ${agent.owner}`)}</span>}
+              </Prop>
+            </dl>
+            <p className="pt-2.5 text-[12.5px] leading-5 text-ink-3">{tr('El nombre y los dominios se cambian en el archivo del proyecto, en su servidor.', "The name and domains are changed in the project's file, on its server.")}</p>
+          </>
+        )}
+        {tab === 'equipo' && (
+          <>
+            <About>{tr('Quién ve este proyecto y qué puede hacer. No ven los demás.', 'Who sees this project and what they can do. They do not see the rest.')}</About>
+            <TeamList agent={agent} project={project} home={home} reload={reload} onLeave={onLeave} />
+          </>
+        )}
+        {tab === 'avisos' && (
+          <>
+            <About>{tr(`Llegan por correo y valen para todo el servidor ${agent.name}.`, `They arrive by email and apply to the whole ${agent.name} server.`)}</About>
             <AlertsForm home={home} projects={agent.apps ?? []} />
-          </Section>
+          </>
         )}
       </div>
-    </>
+    </div>
   )
 }
 
-/** El título a un lado y lo suyo al otro; en el celular, uno debajo del otro. */
-const Section = ({ title, about, children }: { title: string; about?: string; children: ReactNode }) => (
-  <section aria-label={title} className="grid gap-x-12 gap-y-5 border-t border-fill/[.09] py-9 md:grid-cols-[230px_minmax(0,560px)]">
-    <div>
-      <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{title}</h2>
-      {about && <p className="pt-1 text-[13px] leading-5 text-ink-3">{about}</p>}
-    </div>
-    <div className="min-w-0">{children}</div>
-  </section>
-)
+const About = ({ children }: { children: ReactNode }) => <p className="pb-6 text-[13.5px] leading-5 text-ink-3">{children}</p>
 
 /** Se ve chica: con esto sobra, también en pantallas densas. */
 const SIDE = 192

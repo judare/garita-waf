@@ -265,6 +265,12 @@ try {
   ana.password = reset.password;
   r = await api("me", {}, me);
   ok("la cuenta", r.email === ana.email && r.mfa === 8 && r.sessions.length === 1 && r.sessions[0].this && r.sessions[0].ip === "9.1.1.1", r);
+  const far = (await api("login", { ...ana, second: totp(secret, 2) })).token ?? (await api("login", { ...ana, second: backup[3] })).token;
+  const open = (await api("me", {}, me)).sessions;
+  const away = open.find((s) => !s.this)?.id;
+  await api("close-session", { session: away }, other);
+  ok("otra cuenta no puede cerrar una sesión ajena", !!away && (await api("me", {}, { token: far })).status === 200, open);
+  ok("cerrar una sesión a distancia la saca, y no toca esta", (await api("close-session", { session: away }, me)).status === 200 && (await api("me", {}, { token: far })).status === 401 && (await api("me", {}, me)).sessions.length === 1);
   ok("quitar el MFA pide un código", (await account("mfa-off", { code: "" })).status === 400 && (await account("mfa-off", { code: backup[2] })).status === 200 && !!(await api("login", ana)).token);
 
   // límites y borrar

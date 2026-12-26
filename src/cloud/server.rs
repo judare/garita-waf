@@ -55,6 +55,8 @@ struct Entry {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Mine {
+    /// La que se cierra con `close-session`
+    session: String,
     password: String,
     new: String,
     code: String,
@@ -611,6 +613,7 @@ impl Server {
             action,
             "me" | "set-password"
                 | "close-others"
+                | "close-session"
                 | "mfa-start"
                 | "mfa-on"
                 | "mfa-off"
@@ -851,7 +854,7 @@ impl Server {
             let sessions: Vec<_> = users
                 .sessions(&id, &token)
                 .into_iter()
-                .map(|(s, this)| json!({ "at": s.at, "ip": s.from.ip, "agent": s.from.agent, "this": this }))
+                .map(|(key, s, this)| json!({ "id": key, "at": s.at, "ip": s.from.ip, "agent": s.from.agent, "this": this }))
                 .collect();
             return Ok(json!({
                 "email": user.email,
@@ -862,6 +865,9 @@ impl Server {
         }
         if action == "close-others" {
             return users.close_others(&id, &token).map(|()| json!({}));
+        }
+        if action == "close-session" {
+            return users.close(&id, &input.session).map(|()| json!({}));
         }
         users.gate("cuenta", &user.email, 50, HOUR)?;
         if action == "set-password" {

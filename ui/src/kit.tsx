@@ -768,6 +768,84 @@ export const Figure = ({ label, value, tone = '' }: { label: string; value: stri
   </div>
 )
 
+/** El borde de lo que va arriba en Resumen y Tráfico. */
+export const CARD = 'overflow-hidden rounded-[20px] shadow-[inset_0_0_0_1px_var(--edge)]'
+/** El título de una parte de la página. */
+export const Title = ({ children }: { children: ReactNode }) => <h2 className="text-[20px] font-bold tracking-[-0.02em]">{children}</h2>
+
+export type Metric = { id: string; label: string; value: string; /** Frente al período anterior */ change?: string; detail: string; bars: Bar[]; when: (i: number) => string; color: string }
+/** Unas cifras y la gráfica de la que se escoja. */
+export function Metrics({ label, list }: { label: string; list: Metric[] }) {
+  const [id, setId] = useState('')
+  const [over, setAt] = useState<number | null>(null)
+  const now = list.find((m) => m.id === id) ?? list[0]!
+  // al cambiar de período puede haber menos barras
+  const at = over !== null && over < now.bars.length ? over : null
+  return (
+    <section aria-label={label} className={`${CARD} flex min-w-0 flex-col`}>
+      <div role="tablist" className={`grid border-b border-fill/[.09] ${{ 1: '', 3: 'grid-cols-2 sm:grid-cols-3' }[list.length] ?? 'grid-cols-2 sm:grid-cols-4'}`}>
+        {list.map((m) => {
+          const on = m === now
+          const bar = on && at !== null ? m.bars[at] : undefined
+          return (
+            <button
+              key={m.id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => (setId(m.id), setAt(null))}
+              className={`relative min-w-0 px-5 pb-4 pt-4 text-left transition-colors max-sm:last:odd:col-span-full ${on ? '' : 'hover:bg-fill/[.03]'}`}
+            >
+              <span className={`block text-[13px] ${on ? 'font-medium text-ink' : 'text-ink-3'}`}>{m.label}</span>
+              {/* al pasar por una barra, la cifra es la de esa barra */}
+              <span className="flex items-baseline gap-2 overflow-hidden whitespace-nowrap">
+                <span className="text-[24px] font-bold leading-9 tracking-[-0.03em]">{bar ? bar.text : m.value}</span>
+                {!bar && m.change && <span className="text-[12.5px] text-ink-3">{m.change}</span>}
+              </span>
+              <span title={m.detail} className="block min-h-5 truncate text-[12.5px] leading-5 text-ink-3">{bar ? m.when(at!) : m.detail}</span>
+              {on && list.length > 1 && <i aria-hidden className="absolute inset-x-5 bottom-0 h-0.5 rounded-full bg-ink" />}
+            </button>
+          )
+        })}
+      </div>
+      <div className="mt-auto px-5 pb-4 pt-6">
+        <Bars bare axis key={now.id} label={now.label} value={now.value} bars={now.bars} at={at} onAt={setAt} when={now.when} color={now.color} height={210} />
+      </div>
+    </section>
+  )
+}
+
+const TOP = 6
+/** Lo que más se repite: la barra de fondo dice cuánto frente al primero. */
+export function Tops(p: { title: string; items: { id: string; label: ReactNode; count: number }[]; onPick: (id: string) => void }) {
+  const [all, setAll] = useState(false)
+  const max = Math.max(1, ...p.items.map((i) => i.count))
+  return (
+    <section className="min-w-0">
+      <Heading>{p.title}</Heading>
+      <ul className="mt-3 space-y-1">
+        {(all ? p.items : p.items.slice(0, TOP)).map((i) => (
+          <li key={i.id}>
+            <button type="button" onClick={() => p.onPick(i.id)} className="relative flex h-10 w-full items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]">
+              <span aria-hidden className="absolute inset-y-0 left-0 rounded-[8px] bg-fill/[.07]" style={{ width: `${(i.count / max) * 100}%` }} />
+              <span className="relative min-w-0 flex-1 truncate">{i.label}</span>
+              <span className="relative text-[13px] tabular-nums text-ink-3">{number(i.count)}</span>
+            </button>
+          </li>
+        ))}
+        {!p.items.length && <li className="py-1 text-[14px] text-ink-4">{tr('Nada', 'Nothing')}</li>}
+      </ul>
+      {p.items.length > TOP && (
+        <div className="mt-1">
+          <TextButton tone="accent" onClick={() => setAll(!all)}>
+            {all ? tr('Ver menos', 'See less') : tr(`Ver ${number(p.items.length - TOP)} más`, `See ${number(p.items.length - TOP)} more`)}
+          </TextButton>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function Ranking(p: {
   title: string
   items: { id: string; label: ReactNode; count: number }[]

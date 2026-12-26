@@ -21,11 +21,10 @@ const OPTIONS = ROLES.map(([role, name]) => [role, name] as const)
 export function Teams({ home, reload }: { home: Home; reload: () => Promise<void> }) {
   const [open, setOpen] = useState<{ agent: Agent; project: Project } | null>(null)
   const all = home.agents.flatMap((agent) => (agent.apps ?? []).map((project) => ({ agent, project })))
-  if (!all.length) return null
+  if (!all.length) return <Status loading={false} error={null} empty={tr('Aún no hay proyectos', 'No projects yet')} />
   return (
-    <section className="mt-10">
-      <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tr('Equipo', 'Team')}</h2>
-      <p className="pb-3 pt-1 text-[13.5px] leading-5 text-ink-3">{tr('Invita a otros a un proyecto y elige qué pueden hacer. No ven los demás.', 'Invite others to a project and choose what they can do. They do not see the rest.')}</p>
+    <section>
+      <p className="pb-4 pt-1.5 text-[13.5px] leading-5 text-ink-3">{tr('Invita a otros a un proyecto y elige qué pueden hacer. No ven los demás.', 'Invite others to a project and choose what they can do. They do not see the rest.')}</p>
       <div className="border-t border-fill/[.09]">
         {all.map(({ agent, project }) => (
           <button key={`${agent.id}/${project.id}`} type="button" onClick={() => setOpen({ agent, project })} className="flex w-full items-center gap-3 border-b border-fill/[.07] py-2.5 text-left transition-colors hover:bg-fill/[.025]">

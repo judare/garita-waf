@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { canEdit, api, stops, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Networks } from './Networks'
 import { Score } from './Score'
@@ -52,7 +52,27 @@ const CUSTOM_MODES = [
   ['off', tr('Apagada', 'Off')],
 ] as const satisfies readonly (readonly [Mode, string])[]
 
-export function Rules({ project: p, reload: reloadProject, find }: { project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
+/** Dónde está una regla: en su fila, adentro de un tipo, o es una propia. */
+export type RulePlace = { line: string } | { kind: string } | { custom: string }
+const URL_LINE = tr('Ataques en la dirección', 'Attacks in the URL')
+const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent')
+const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
+/** Todas, con su nombre, para buscarlas. */
+export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
+  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'origin', 'identity', 'bot'].includes(r.kind))
+  const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
+  return [
+    ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
+    { icon: 'url', title: URL_LINE, at: { line: URL_LINE } },
+    ...(p.proxied ? [{ icon: 'body', title: BODY_LINE, at: { line: BODY_LINE } }] : []),
+    ...lines.map((r) => ({ icon: r.kind === 'origin' ? r.id : r.kind, title: r.about, at: { line: r.about } })),
+    ...(rules.some((r) => r.kind === 'errors') ? [{ icon: 'errors', title: ERRORS_LINE, about: '401 · 403 · 500', at: { kind: 'errors' } }] : []),
+    ...[...new Set(inside.map((r) => r.kind))].map((kind) => ({ icon: kind, title: kindName(kind), about: tr('Tipo de ataque', 'Attack type'), at: { kind } })),
+    ...inside.map((r) => ({ icon: r.kind, title: r.about, about: kindName(r.kind), at: { kind: r.kind } })),
+  ]
+}
+
+export function Rules({ project: p, reload: reloadProject, find, first, onFirst }: { /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
   const app = p.id
   const { value, error, reload } = useLoad<Data>('rules', { app })
   const [editing, setEditing] = useState<Custom | 'new' | null>(null)
@@ -61,6 +81,17 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
   const [single, setSingle] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const rules = value?.rules ?? []
+  const [start] = useState(first)
+  useEffect(onFirst, [])
+  const ready = !!value
+  useEffect(() => {
+    if (!start || !value) return
+    if ('kind' in start) return setOpen(start.kind)
+    if ('custom' in start) return setEditing(value.custom.find((c) => c.id === start.custom) ?? null)
+    const row = [...document.querySelectorAll<HTMLElement>('[data-line]')].find((el) => el.dataset.line === start.line)
+    row?.scrollIntoView({ block: 'center' })
+    row?.animate([{ backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' }, { backgroundColor: 'transparent' }], { duration: 1800, easing: 'ease-out' })
+  }, [ready])
   const general = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'origin'].includes(r.kind))
   const bots = rules.filter((r) => r.kind === 'bot')
   // salen solas cuando la app manda el dato que cada una necesita
@@ -183,14 +214,14 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
       <Table title="General">
         <Line
           icon="url"
-          title={tr('Ataques en la dirección', 'Attacks in the URL')}
+          title={URL_LINE}
           detail={tr(`La URL y el navegador: ${MEANS[p.mode]}`, `The URL and the browser: ${MEANS[p.mode]}`)}
           end={<ModeMenu label={tr('Ataques en la dirección', 'Attacks in the URL')} value={p.mode} onChange={(mode) => void setPart({ mode })} />}
         />
         {p.proxied && (
           <Line
             icon="body"
-            title={tr('Ataques en los datos enviados', 'Attacks in the data sent')}
+            title={BODY_LINE}
             detail={tr(`Formularios y JSON: ${MEANS[body]}`, `Forms and JSON: ${MEANS[body]}`)}
             end={<ModeMenu label={tr('Ataques en los datos enviados', 'Attacks in the data sent')} value={body} onChange={(mode) => void setPart({ body: mode })} />}
           />
@@ -255,7 +286,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
         {errors.length > 0 && (
           <Line
             icon="errors"
-            title={tr('Muchos errores de una IP', 'Many errors from one IP')}
+            title={ERRORS_LINE}
             detail={also(ABOUT.errors, lasts(errors[0]!.days))}
             more={errors.map((r) => `${r.id.slice(7)}: ${r.amount?.value}`).join(' · ')}
             onOpen={() => setOpen('errors')}
@@ -522,7 +553,7 @@ const Table = ({ title, hint, children }: { title: string; hint?: string; childr
 function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: string; more?: string; count?: number; onCount?: () => void; end: ReactNode; onOpen?: () => void }) {
   const last = p.title.lastIndexOf(' ') + 1
   return (
-    <div className="flex items-center gap-x-3 border-b border-fill/[.07]">
+    <div data-line={p.title} className="flex items-center gap-x-3 border-b border-fill/[.07]">
       {p.icon && <KindIcon kind={p.icon} className="h-[19px] w-[19px] text-ink-3" />}
       <div className="relative min-w-0 flex-1 py-3">
         {/* cubre toda la fila; la "i" queda encima */}

@@ -10,10 +10,24 @@ import { Teams } from './Team'
 
 type Open = 'password' | 'mfa-on' | 'mfa-off' | 'remove' | null
 
-/** La cuenta: la contraseña, la verificación en dos pasos, dónde está abierta, y borrarla. */
-export function AccountPage({ home, reload: reloadHome, onGone }: { /** `null` mientras llega */ home: Home | null; reload: () => Promise<void>; onGone: () => void }) {
+const TABS = [
+  ['seguridad', tr('Seguridad', 'Security')],
+  ['sesiones', tr('Sesiones', 'Sessions')],
+  ['equipo', tr('Equipo', 'Team')],
+  ['asistentes', tr('Asistentes de IA', 'AI assistants')],
+] as const
+
+/** La cuenta, por pestañas: seguridad, dónde está abierta, con quién se comparte y qué asistentes entran. */
+export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: { /** `#cuenta/<pestaña>` */ tab: string; /** `null` mientras llega */ home: Home | null; reload: () => Promise<void>; onGone: () => void }) {
   const { value: me, error, reload } = useLoad<Me>('me', {}, false)
   const [open, setOpen] = useState<Open>(null)
+  const tab = TABS.find(([id]) => id === wanted)?.[0] ?? 'seguridad'
+  /** La que se está por cerrar */
+  const [closing, setClosing] = useState<string | null>(null)
+  const closeSession = async (session: string) => {
+    if (await act('close-session', { session }, tr('Sesión cerrada', 'Session closed'))) await reload()
+    setClosing(null)
+  }
   const close = () => (setOpen(null), void reload())
   return (
     <main className="mx-auto max-w-[620px] animate-page px-5 pb-24">
@@ -31,45 +45,69 @@ export function AccountPage({ home, reload: reloadHome, onGone }: { /** `null` m
           <p className="pt-1 text-[14px] text-ink-3">
             {me.email} · {tr('desde el', 'since')} {new Date(me.at).toLocaleDateString(LOCALE, { dateStyle: 'long' })}
           </p>
-          <Block title={tr('Contraseña', 'Password')} about={tr('Al cambiarla se cierran las demás sesiones.', 'Changing it closes your other sessions.')}>
-            <TextButton tone="accent" onClick={() => setOpen('password')}>{tr('Cambiar', 'Change')}</TextButton>
-          </Block>
-          <Block
-            title={tr('Verificación en dos pasos', 'Two-step verification')}
-            about={
-              me.mfa === null
-                ? tr('Además de la contraseña, un código de una app como Google Authenticator o 1Password.', 'On top of your password, a code from an app like Google Authenticator or 1Password.')
-                : tr(`Activa: se pide al entrar. Te quedan ${me.mfa} códigos de respaldo.`, `On: required to sign in. You have ${me.mfa} backup codes left.`)
-            }
-            good={me.mfa !== null}
-          >
-            {me.mfa === null ? <TextButton tone="accent" onClick={() => setOpen('mfa-on')}>{tr('Activar', 'Turn on')}</TextButton> : <TextButton onClick={() => setOpen('mfa-off')}>{tr('Quitar', 'Turn off')}</TextButton>}
-          </Block>
-          {home && <Teams home={home} reload={reloadHome} />}
-          <section className="mt-10">
-            <div className="flex items-center gap-3 pb-1">
-              <h2 className="flex-1 text-[17px] font-semibold tracking-[-0.02em]">{tr('Sesiones abiertas', 'Open sessions')}</h2>
-              {me.sessions.length > 1 && <TextButton onClick={() => void act('close-others', {}, tr('Las demás quedaron cerradas', 'The others were closed')).then(reload)}>{tr('Cerrar las demás', 'Close the others')}</TextButton>}
-            </div>
-            <List>
-              {me.sessions.map((s, i) => {
-                const from = readAgent(s.agent)
-                return (
-                  <Row key={i}>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px]">{[from?.name, from?.system].filter(Boolean).join(' · ') || tr('Un programa', 'A program')}</span>
-                      <span className="block text-[12.5px] text-ink-3">{s.ip} · {tr('entró', 'signed in')} {ago(s.at)}</span>
-                    </span>
-                    {s.this && <span className="shrink-0 text-[12.5px] text-good">{tr('Esta', 'This one')}</span>}
-                  </Row>
-                )
-              })}
-            </List>
-          </section>
-          <McpKeys />
-          <Block title={tr('Borrar la cuenta', 'Delete account')} about={tr('Se borran tu cuenta y las llaves de tus servidores, y tus invitados dejan de verlos. Garita sigue protegiéndolos con los ajustes que tienen, sin panel.', 'Your account and your server keys are deleted, and the people you invited lose access. Garita keeps protecting your servers with their current settings, without a panel.')}>
-            <TextButton tone="bad" onClick={() => setOpen('remove')}>{tr('Borrar', 'Delete')}</TextButton>
-          </Block>
+          <nav aria-label={tr('Tu cuenta', 'Your account')} className="mt-7 flex gap-6 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-fill/[.1] text-[14px] max-sm:-mx-5 max-sm:px-5">
+            {TABS.map(([id, label]) => (
+              <a key={id} href={`#cuenta/${id}`} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
+                {label}
+              </a>
+            ))}
+          </nav>
+          <div key={tab} className="pt-6">
+            {tab === 'seguridad' && (
+              <div className="divide-y divide-fill/[.09]">
+                <Block title={tr('Contraseña', 'Password')} about={tr('Al cambiarla se cierran las demás sesiones.', 'Changing it closes your other sessions.')}>
+                  <TextButton tone="accent" onClick={() => setOpen('password')}>{tr('Cambiar', 'Change')}</TextButton>
+                </Block>
+                <Block
+                  title={tr('Verificación en dos pasos', 'Two-step verification')}
+                  about={
+                    me.mfa === null
+                      ? tr('Además de la contraseña, un código de una app como Google Authenticator o 1Password.', 'On top of your password, a code from an app like Google Authenticator or 1Password.')
+                      : tr(`Activa: se pide al entrar. Te quedan ${me.mfa} códigos de respaldo.`, `On: required to sign in. You have ${me.mfa} backup codes left.`)
+                  }
+                  good={me.mfa !== null}
+                >
+                  {me.mfa === null ? <TextButton tone="accent" onClick={() => setOpen('mfa-on')}>{tr('Activar', 'Turn on')}</TextButton> : <TextButton onClick={() => setOpen('mfa-off')}>{tr('Quitar', 'Turn off')}</TextButton>}
+                </Block>
+                <Block title={tr('Borrar la cuenta', 'Delete account')} about={tr('Se borran tu cuenta y las llaves de tus servidores, y tus invitados dejan de verlos. Garita sigue protegiéndolos con los ajustes que tienen, sin panel.', 'Your account and your server keys are deleted, and the people you invited lose access. Garita keeps protecting your servers with their current settings, without a panel.')}>
+                  <TextButton tone="bad" onClick={() => setOpen('remove')}>{tr('Borrar', 'Delete')}</TextButton>
+                </Block>
+              </div>
+            )}
+            {tab === 'sesiones' && (
+              <section>
+                <div className="flex items-center min-h-8 gap-6 pb-4">
+                  <p className="flex-1 text-[13.5px] leading-5 text-ink-3">{tr('Dónde está abierta tu cuenta. Si no reconoces una, ciérrala y cambia la contraseña.', 'Where your account is open. If you do not recognize one, close it and change your password.')}</p>
+                  {me.sessions.length > 1 && <TextButton onClick={() => void act('close-others', {}, tr('Las demás quedaron cerradas', 'The others were closed')).then(reload)}>{tr('Cerrar las demás', 'Close the others')}</TextButton>}
+                </div>
+                <List>
+                  {me.sessions.map((s, i) => {
+                    const from = readAgent(s.agent)
+                    return (
+                      <Row key={s.id ?? i}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px]">{[from?.name, from?.system].filter(Boolean).join(' · ') || tr('Un programa', 'A program')}</span>
+                          <span className="block text-[12.5px] text-ink-3">{s.ip} · {tr('entró', 'signed in')} {ago(s.at)}</span>
+                        </span>
+                        {s.this ? (
+                          <span className="shrink-0 text-[12.5px] text-good">{tr('Esta', 'This one')}</span>
+                        ) : !s.id ? null : closing === s.id ? (
+                          <span className="flex shrink-0">
+                            <TextButton tone="bad" onClick={() => void closeSession(s.id!)}>{tr('Sí, cerrar', 'Yes, close')}</TextButton>
+                            <TextButton onClick={() => setClosing(null)}>{tr('No', 'No')}</TextButton>
+                          </span>
+                        ) : (
+                          <TextButton onClick={() => setClosing(s.id!)}>{tr('Cerrar', 'Close')}</TextButton>
+                        )}
+                      </Row>
+                    )
+                  })}
+                </List>
+              </section>
+            )}
+            {tab === 'equipo' && (home ? <Teams home={home} reload={reloadHome} /> : <Status loading error={null} empty={null} />)}
+            {tab === 'asistentes' && <McpKeys />}
+          </div>
         </>
       )}
       {open === 'password' && <PasswordSheet onClose={close} />}
@@ -89,9 +127,9 @@ export function AccountPage({ home, reload: reloadHome, onGone }: { /** `null` m
 }
 
 const Block = (p: { title: string; about: string; good?: boolean; children: ReactNode }) => (
-  <section className="mt-10 flex items-start gap-6">
+  <section className="flex items-start gap-6 py-5 first:pt-0">
     <div className="min-w-0 flex-1">
-      <h2 className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.02em]">
+      <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
         {p.title}
         {p.good && <i aria-hidden className="h-2 w-2 rounded-full bg-good" />}
       </h2>
