@@ -637,7 +637,7 @@ pub static ACCOUNTS: [AccountRule; 6] = [
         needs: &["block", "limitPerMinute"],
         about: "Lo que pide tu app",
         detail: "Las cuentas que no deja entrar, y su límite por minuto",
-        mode: Mode::Block,
+        mode: Mode::Deny,
     },
     AccountRule {
         id: RISK,
@@ -672,7 +672,7 @@ pub static ACCOUNTS: [AccountRule; 6] = [
         id: TOKENS,
         needs: &[],
         about: "Probar tokens",
-        detail: "Tantos distintos que no abren sesión en 5 minutos: queda por fuera 10 minutos",
+        detail: "Tantos distintos que no abren sesión en 5 minutos",
         mode: Mode::Monitor,
     },
 ];
@@ -723,7 +723,7 @@ pub const ORIGINS: [Origin; 2] = [
         about: "Red Tor",
         mode: Mode::Block,
     },
-    // mucha gente navega con VPN sin mala intención: rechazarla es decisión de cada proyecto
+    // mucha gente navega con VPN sin mala intención: detenerla es decisión de cada proyecto
     Origin {
         id: "vpn",
         about: "VPN conocidas",
@@ -739,8 +739,12 @@ pub fn default_mode(id: &str) -> Option<Mode> {
     if id == SIZE {
         return Some(Mode::Monitor);
     }
-    if [FLOOD, SCAN, NETWORK].contains(&id) {
+    if [FLOOD, SCAN].contains(&id) {
         return Some(Mode::Block);
+    }
+    // detrás de un proveedor hay mucha gente común
+    if id == NETWORK {
+        return Some(Mode::Deny);
     }
     // hay quien los manda por trabajo: que decida cada proyecto
     if ["file-macro", "file-script", "file-zip"].contains(&id) {
@@ -751,7 +755,12 @@ pub fn default_mode(id: &str) -> Option<Mode> {
         return Some(Mode::Monitor);
     }
     if let Some(rule) = find(id) {
-        return Some(if rule.strict { Mode::Off } else { Mode::Block });
+        return Some(match rule.kind {
+            _ if rule.strict => Mode::Off,
+            // es un dato mal escrito: no dice que la IP ataque
+            Kind::Encoded => Mode::Deny,
+            _ => Mode::Block,
+        });
     }
     if let Some(rule) = ACCOUNTS.iter().find(|r| r.id == id) {
         return Some(rule.mode);
@@ -762,6 +771,40 @@ pub fn default_mode(id: &str) -> Option<Mode> {
         .find(|o| o.id == id)
         .map(|o| o.mode)
         .or_else(bot)
+}
+
+/// Lo que decide cada proyecto sobre quién entra, y no un ataque: bloquea solo ahí, y repetirlo no lo alarga.
+pub fn is_policy(kind: &str) -> bool {
+    [COUNTRY, NETWORK, SIZE, IDENTITY, bots::KIND].contains(&kind)
+        || ORIGINS.iter().any(|o| o.id == kind)
+}
+
+/// Las que en "Bloquear" solo rechazaban, antes de que existiera `Mode::Deny`.
+pub fn only_denied(id: &str) -> bool {
+    id != "tor"
+        && (is_policy(id)
+            || id != TOKENS && ACCOUNTS.iter().any(|r| r.id == id)
+            || bots::get(id).is_some()
+            || find(id).is_some_and(|r| r.kind == Kind::Encoded))
+}
+
+/// Cuántos días bloquea cada cosa la primera vez; `None` = hasta que alguien lo quite. Lo definitivo es solo para lo que
+/// nadie hace sin querer: detrás de una IP hay más gente.
+pub fn ban_days(rule: &str, kind: &str, body: bool) -> Option<u64> {
+    // en un cuerpo cabe el código que alguien pega en un chat
+    if body && kind != "file" {
+        return Some(1);
+    }
+    if rule == "trap" {
+        return None;
+    }
+    match kind {
+        "rce" | "tool" => None,
+        "sqli" | "traversal" | "operator" => Some(30),
+        "probe" | "xss" | "file" | "tor" => Some(7),
+        _ if rule == "bot-fake" => Some(7),
+        _ => Some(1),
+    }
 }
 
 /// Lo que se le puede dejar de revisar a una ruta: un tipo de ataque, un origen o el límite general.

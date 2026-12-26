@@ -1,4 +1,4 @@
-import type { Mode, Project, Rule, Rules } from './api'
+import { stops, type Mode, type Project, type Rule, type Rules } from './api'
 import { kindName } from './format'
 import { tr } from './lang'
 
@@ -24,7 +24,7 @@ export type Check = {
 }
 
 /** Registrar avisa, pero no detiene. */
-const WORTH: Record<Mode, number> = { block: 1, monitor: 0.4, off: 0 }
+const WORTH: Record<Mode, number> = { block: 1, deny: 1, monitor: 0.4, off: 0 }
 /** Los que nadie usa sin mala intención pesan más. */
 const KINDS: Record<string, number> = { sqli: 15, rce: 15, probe: 10, traversal: 10, xss: 8, tool: 6, operator: 6 }
 /** Hay quien los manda por trabajo: no se piden. */
@@ -35,7 +35,7 @@ export function score(p: Project, { rules, traps }: Rules): { value: number; che
   const checks: Check[] = []
   const add = (id: string, icon: string, title: string, about: string, weight: number, list: Rule[]) => {
     if (!list.length) return
-    const open = list.filter((r) => r.mode !== 'block')
+    const open = list.filter((r) => !stops(r.mode))
     checks.push({
       id, icon, title, about, weight,
       has: list.reduce((sum, r) => sum + WORTH[r.mode], 0) / list.length,
@@ -59,8 +59,8 @@ export function score(p: Project, { rules, traps }: Rules): { value: number; che
     const size = rules.find((r) => r.id === 'size')?.amount?.value
     add('size', 'size', tr('Tamaño máximo', 'Largest body'), tr(`Más de ${size} MB se rechaza. Si una ruta recibe algo más grande, cámbialo en Rutas`, `Over ${size} MB is rejected. If a route takes something larger, change it in Routes`), 4, one('size'))
   }
-  add('flood', 'flood', kindName('flood'), tr('Quien pide demasiado queda por fuera 10 minutos', 'Whoever asks for too much is kept out for 10 minutes'), 8, one('flood'))
-  add('scan', 'scan', kindName('scan'), tr('Quien prueba rutas que no existen queda por fuera 10 minutos', 'Whoever tries routes that do not exist is kept out for 10 minutes'), 5, one('scan'))
+  add('flood', 'flood', kindName('flood'), tr('Quien pide demasiado queda por fuera', 'Whoever asks for too much is kept out'), 8, one('flood'))
+  add('scan', 'scan', kindName('scan'), tr('Quien prueba rutas que no existen queda por fuera', 'Whoever tries routes that do not exist is kept out'), 5, one('scan'))
   add('tor', 'tor', tr('Red Tor', 'Tor network'), tr('Casi nadie compra ni trabaja desde Tor', 'Almost no one shops or works from Tor'), 4, one('tor'))
   add('fake', 'bot', tr('Falsos Google y Bing', 'Fake Google and Bing'), tr('Dicen ser un buscador desde una IP que no es suya', 'They claim to be a search engine from an IP that is not theirs'), 3, one('bot-fake'))
   add('tokens', 'identity', tr('Probar tokens', 'Trying tokens'), tr('Quien prueba muchas sesiones que no abren', 'Whoever tries many sessions that do not open'), 4, one('account-tokens'))
@@ -74,7 +74,7 @@ export function score(p: Project, { rules, traps }: Rules): { value: number; che
 
   const all = checks.reduce((sum, c) => sum + c.weight, 0)
   const value = (checks.reduce((sum, c) => sum + c.weight * c.has, 0) / all) * 100
-  if (p.mode !== 'block')
+  if (!stops(p.mode))
     // sin esto nada se rechaza, digan lo que digan las demás
     checks.unshift({
       id: 'mode', icon: 'url', title: tr('Bloquear ataques', 'Block attacks'),

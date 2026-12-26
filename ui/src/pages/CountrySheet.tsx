@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AccountRow, Count, Find, Mode, Origin, Project } from '../api'
+import { stops, type AccountRow, type Count, type Find, type Mode, type Origin, type Project } from '../api'
 import { ago, country, kindName, number, percent } from '../format'
 import { act, Field, Figure, Flag, Heading, Ip, Ranking, Segmented, Sheet, Status, TextButton, useLoad } from '../kit'
 import { tr } from '../lang'
@@ -48,7 +48,7 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
     onChange()
   }
   // con la regla apagada y una lista guardada, prenderla dejaría por fuera a otros: eso se decide en Reglas
-  const asleep = !!v && v.mode !== 'block' && v.chosen > 0
+  const asleep = !!v && !stops(v.mode) && v.chosen > 0
   return (
     <Sheet
       title={
@@ -104,8 +104,8 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
           )}
           {tab === 'about' && <p className="text-[13px] leading-5 text-ink-3">
             {asleep
-              ? tr('La regla Países tiene una lista guardada pero no está en Bloquear. Préndela en Reglas: aplicaría a toda la lista.', 'The Countries rule has a saved list but is not set to Block. Turn it on in Rules: it would apply to the whole list.')
-              : project.mode !== 'block'
+              ? tr('La regla Países tiene una lista guardada pero no está en Rechazar ni Bloquear. Préndela en Reglas: aplicaría a toda la lista.', 'The Countries rule has a saved list but is not set to Reject or Block. Turn it on in Rules: it would apply to the whole list.')
+              : !stops(project.mode)
                 ? tr('Este proyecto no está bloqueando: aunque lo elijas, por ahora solo queda registrado.', 'This project is not blocking: even if you choose it, for now it is only logged.')
                 : cc === 'US' && !v.out
                   ? tr('Google y otros buscadores llegan desde Estados Unidos: quedarían por fuera.', 'Google and other search engines come from the United States: they would be kept out.')
@@ -124,7 +124,7 @@ const SEARCH = /google|microsoft/i
 function Providers({ app, v, onChange }: { app: string; v: Data; onChange: () => void }) {
   const [asking, setAsking] = useState<string | null>(null)
   const set = async (name: string, out: boolean) => {
-    const done = !out ? tr(`${name} puede entrar`, `${name} is allowed`) : v.network_mode === 'block' ? tr(`${name} ya no entra`, `${name} is now blocked`) : tr(`${name} agregado: la regla no está en Bloquear`, `${name} added: the rule is not set to Block`)
+    const done = !out ? tr(`${name} puede entrar`, `${name} is allowed`) : stops(v.network_mode) ? tr(`${name} ya no entra`, `${name} is now blocked`) : tr(`${name} agregado: la regla no está en Rechazar ni Bloquear`, `${name} added: the rule is not set to Reject or Block`)
     if (!(await act('set-network', { app, id: `isp:${name}`, out }, done))) return
     setAsking(null)
     onChange()

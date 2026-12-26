@@ -122,16 +122,18 @@ El WAF responde 404 a quien pida esa ruta desde afuera. Aun así el secreto es n
 
 ## Reglas que se prenden solas
 
-En Reglas › Cuentas sale cada una cuando la app ya mandó el dato que usa. Empiezan en "solo registrar", salvo la primera, que bloquea, y "Solicitudes a la vez", que viene apagada. "Cuenta" en "No revisar aquí" las apaga en una ruta.
+En Reglas › Cuentas sale cada una cuando la app ya mandó el dato que usa. Empiezan en "solo registrar", salvo la primera, que rechaza, y "Solicitudes a la vez", que viene apagada. "Cuenta" en "No revisar aquí" las apaga en una ruta.
 
-| Regla | Necesita | Qué hace en "Bloquear" |
+| Regla | Necesita | Qué hace en "Rechazar" |
 | --- | --- | --- |
-| Lo que pide tu app | `block` o `limitPerMinute` | 403, o 429 al pasar el límite. Empieza bloqueando |
+| Lo que pide tu app | `block` o `limitPerMinute` | 403, o 429 al pasar el límite. Empieza rechazando |
 | Riesgo alto | `risk: "high"` | Rechaza |
 | Un usuario en varios países | `userId` | Rechaza si en la última hora entró desde 2 países o más. No cuenta VPN ni Tor |
 | Un usuario desde muchas IP | `userId` | Rechaza si pasa de 10 IP en una hora |
 | Solicitudes a la vez | `userId` | Solo en las rutas que elijas: 429 a la segunda mientras la app no responda la primera |
-| Probar tokens | nada más | 20 distintos que no abren sesión en 5 minutos: la IP queda por fuera 10 minutos |
+| Probar tokens | nada más | 20 distintos que no abren sesión en 5 minutos: no pasa ninguno más hasta que terminen |
+
+En "Bloquear", además, la IP queda por fuera 24 horas en ese proyecto, y con ella sus cuentas (ver abajo).
 
 Los mismos datos salen como condiciones al crear una regla propia: cliente, usuario, rol, riesgo, equipo, sesión y lo que mandes en `extra`.
 
@@ -160,6 +162,7 @@ Desde Tráfico › Cuentas, o al abrir una solicitud o un ataque con cuenta. Por
 
 - La cuenta no entra desde ninguna IP, ni las de ahora ni las que use después.
 - Con "también sus IP", cada IP desde donde aparezca queda además por fuera un día. En una oficina o con datos del celular eso alcanza a otras personas. Al dejar entrar la cuenta, esas IP también entran.
+- **Al bloquear una IP** (una regla o alguien a mano) quedan por fuera también los usuarios que la han usado en 30 días, desde cualquier IP; si tu app no manda `userId`, el cliente. Dura lo que dure ese bloqueo, y al quitarlo entran. A los de confianza no les pasa. En una oficina o con datos del celular alcanza a otras personas: si no lo quieres, usa "Rechazar".
 - Depende de que la ruta conteste: si no se sabe de quién es la sesión, el bloqueo no la reconoce. Para cerrarla del todo, suspéndela también en la app.
 
 ## Ejemplo (Node y Express)

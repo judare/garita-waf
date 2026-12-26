@@ -199,10 +199,10 @@ impl Proxy {
         // el que dice cuánto mide se decide sin leerlo; el que viene en trozos se cuenta mientras pasa
         let most = screen.as_ref().and_then(|s| s.most());
         let told = body.size_hint().exact();
-        if let (Some((mb, deny)), Some(size)) = (most, told)
+        if let (Some((mb, act)), Some(size)) = (most, told)
             && size > u64::from(mb) * MB
         {
-            let (verdict, found) = self.engine.too_big(&check, mb, deny);
+            let (verdict, found) = self.engine.too_big(&check, mb, act);
             if verdict != Verdict::Pass {
                 drain(body);
                 return end(found, refuse(verdict, html));
@@ -211,7 +211,7 @@ impl Proxy {
         }
         let limit = most
             .filter(|_| told.is_none())
-            .map(|(mb, deny)| (u64::from(mb) * MB, deny));
+            .map(|(mb, act)| (u64::from(mb) * MB, act.stops()));
         // lo que aparezca cuando el cuerpo ya va hacia la app
         let late = Late::default();
         let body = match body::reader(&parts.headers) {
@@ -326,8 +326,8 @@ impl Proxy {
             let (verdict, found) = match late {
                 Found::Hit(hit) => self.engine.found(&check, screen, hit),
                 Found::Big => {
-                    let (mb, deny) = most.unwrap_or_default();
-                    self.engine.too_big(&check, mb, deny)
+                    let (mb, act) = most.unwrap_or((0, crate::config::Mode::Monitor));
+                    self.engine.too_big(&check, mb, act)
                 }
             };
             if verdict != Verdict::Pass {

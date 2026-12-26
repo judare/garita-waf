@@ -77,7 +77,7 @@ export const EXAMPLES: Record<string, Example> = {
   'file-script': { what: tr('Programas en texto: peligrosos si alguien los abre', 'Programs as text: dangerous if someone opens them'), example: 'instalar.bat' },
   'file-zip': { what: tr('Se leen los nombres de adentro que caben en el comienzo del archivo', 'It reads the names inside that fit in the start of the file'), example: 'fotos.zip → foto.exe' },
   // otros
-  'encoded-number': { what: tr('Se convierten al llegar a la app y esconden un valor que otra revisión buscaba. Se rechaza sin bloquear la IP. Unos y ceros sin 0b son iguales a un entero: no se distinguen', 'They are converted by the app and hide a value another check was looking for. Rejected without blocking the IP. Ones and zeros without 0b look like an integer: they cannot be told apart'), example: '?id=0x1F  ·  {"id":"0b101"}' },
+  'encoded-number': { what: tr('Se convierten al llegar a la app y esconden un valor que otra revisión buscaba. Unos y ceros sin 0b son iguales a un entero: no se distinguen', 'They are converted by the app and hide a value another check was looking for. Ones and zeros without 0b look like an integer: they cannot be told apart'), example: '?id=0x1F  ·  {"id":"0b101"}' },
   'strange-charset': { what: tr('El texto llega en letras que el WAF no lee, pero la app sí', 'The text arrives in letters the WAF cannot read but the app can'), example: 'charset=ibm037' },
   'tool-user-agent': { what: tr('Programas para buscar fallas que dicen su nombre', 'Programs that look for flaws and say their name'), example: 'User-Agent: sqlmap/1.9' },
 }

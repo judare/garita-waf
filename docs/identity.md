@@ -122,16 +122,18 @@ The WAF answers 404 to anyone asking for that route from outside. The secret is 
 
 ## Rules that turn on by themselves
 
-Each one shows up in Rules › Accounts once the app has sent the value it uses. They start as "log only", except the first one, which blocks, and "Simultaneous requests", which comes off. "Account" under "Do not check here" turns them off on a route.
+Each one shows up in Rules › Accounts once the app has sent the value it uses. They start as "log only", except the first one, which rejects, and "Simultaneous requests", which comes off. "Account" under "Do not check here" turns them off on a route.
 
-| Rule | Needs | What it does on "Block" |
+| Rule | Needs | What it does on "Reject" |
 | --- | --- | --- |
-| What your app asks for | `block` or `limitPerMinute` | 403, or 429 over the limit. Starts blocking |
+| What your app asks for | `block` or `limitPerMinute` | 403, or 429 over the limit. Starts rejecting |
 | High risk | `risk: "high"` | Rejects |
 | One user in several countries | `userId` | Rejects if in the last hour they came from 2 countries or more. VPN and Tor do not count |
 | One user from many IPs | `userId` | Rejects over 10 IPs in an hour |
 | Simultaneous requests | `userId` | Only on the routes you choose: 429 to the second one until the app answers the first |
-| Trying tokens | nothing else | 20 different ones that open no session in 5 minutes: the IP is kept out for 10 minutes |
+| Trying tokens | nothing else | 20 different ones that open no session in 5 minutes: no more get in until those end |
+
+On "Block", the IP is also kept out for 24 hours on that project, and its accounts with it (see below).
 
 The same values appear as conditions when creating a custom rule: customer, user, role, risk, staff, session and whatever you send in `extra`.
 
@@ -160,6 +162,7 @@ From Traffic › Accounts, or by opening a request or an attack that has an acco
 
 - The account does not get in from any IP, neither the current ones nor the ones it uses later.
 - With "its IPs too", each IP it shows up from is also kept out for a day. In an office or on mobile data that reaches other people. Allowing the account lets those IPs in too.
+- **When an IP is blocked** (by a rule or by hand), the users seen on it in the last 30 days are kept out too, from any IP; if your app sends no `userId`, the customer. It lasts as long as that block, and lifting it lets them in. Trusted ones are not affected. In an office or on mobile data it reaches other people: if you do not want that, use "Reject".
 - It depends on the route answering: if the session's owner is unknown, the block cannot recognize it. To close it completely, suspend it in the app as well.
 
 ## Example (Node and Express)

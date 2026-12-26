@@ -7,7 +7,10 @@ import { translate } from './server'
  * (`src/admin.rs`). El token vive en `localStorage`; si ya no sirve, se vuelve a pedir la clave. */
 const KEY = 'garita.token'
 
-export type Mode = 'block' | 'monitor' | 'off'
+/** `block` también bloquea la IP y sus cuentas; `deny` solo rechaza */
+export type Mode = 'block' | 'deny' | 'monitor' | 'off'
+/** ¿Lo que encuentra no pasa? */
+export const stops = (mode?: Mode | null) => mode === 'block' || mode === 'deny'
 export type Traffic = { requests: number; stopped: number; attacks: number }
 export type Count = { name: string; count: number }
 export type Overview = {
@@ -67,7 +70,7 @@ export type AccountDetail = {
   users: Named[]
   customers: Named[]
   trusts: AccountTrust[]
-  blocks: { by: By; id: string; note: string; at: number; until: number | null; ips: boolean; hits: number }[]
+  blocks: { by: By; id: string; note: string; at: number; until: number | null; ips: boolean; hits: number; /** Las IP bloqueadas que la dejaron por fuera */ nets?: string[] }[]
 }
 export type Attack = Origin & {
   who?: Who
@@ -313,6 +316,8 @@ export type Rule = {
   instant?: boolean
   mode: Mode
   count: number
+  /** Cuántos días bloquea; `null` = definitivo. Un agente viejo no lo dice */
+  days?: number | null
   /** Solo el exceso: solicitudes por minuto e IP */
   limit?: number
   /** Las que cuentan algo: desde cuánto actúan */

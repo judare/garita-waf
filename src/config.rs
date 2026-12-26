@@ -65,11 +65,25 @@ fn real_ip() -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    /// Rechaza y bloquea
+    /// Rechaza y bloquea la IP, con las cuentas que la usan
     Block,
+    /// Solo rechaza: la IP puede seguir pidiendo otras cosas
+    Deny,
     /// Pasa, pero queda registrada: para estrenar un proyecto sin arriesgar tráfico bueno
     Monitor,
     Off,
+}
+
+impl Mode {
+    /// ¿La petición no pasa?
+    pub fn stops(self) -> bool {
+        matches!(self, Self::Block | Self::Deny)
+    }
+
+    /// Lo que de verdad se hace: si el proyecto no detiene nada, solo se anota.
+    pub fn when(self, stop: bool) -> Self {
+        if stop { self } else { Self::Monitor }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

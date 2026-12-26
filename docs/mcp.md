@@ -33,6 +33,7 @@ En los demás, la misma dirección y el mismo encabezado. Los conectores de clau
 
 - Con un solo servidor o proyecto no hay que decir cuál; con varios, `server` y `project` van por id o por nombre.
 - Una regla nueva queda en `monitor` si no se pide otra cosa, y un bloqueo dura un día.
+- `deny` solo rechaza; `block` además bloquea la IP y los usuarios que la han usado.
 - Nadie bloquea la IP desde la que se conecta.
 
 ## Qué tener en cuenta

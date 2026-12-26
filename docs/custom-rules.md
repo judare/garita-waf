@@ -95,7 +95,7 @@ It says what it answered in each case, and ends with an error if any did not giv
 | `set-custom` | `{app, name, code, conditions: null, mode: "monitor"}`; with `id`, changes that one | `{id}` or `{fault}` |
 | `remove-custom` | `{app, id}` | `{}` |
 
-`mode`: `block` (does what it says), `monitor` (never rejects, only logs) or `off`. Always check `fault`: it comes with code 200. When changing a rule, also send its `name` and `mode`. Keep a copy of `code` before changing it: there is no history. Never write the password or the token in a file or a message.
+`mode`: `block` (does what it says), `deny` (the same, but `ban` only rejects), `monitor` (never rejects, only logs) or `off`. Always check `fault`: it comes with code 200. When changing a rule, also send its `name` and `mode`. Keep a copy of `code` before changing it: there is no history. Never write the password or the token in a file or a message.
 
 After installing it, look at `failing` in `rules`: it tells you whether it is failing and on which line.
 

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Find, Live, MapData, Project, Rules, Search, Spot } from '../api'
+import { stops, type Find, type Live, type MapData, type Project, type Rules, type Search, type Spot } from '../api'
 import { since, number, TAGS, tagName } from '../format'
 import { Flag, Icon, Mono, Segmented, useLight, useLoad, useStream } from '../kit'
 import { CountrySheet } from './CountrySheet'
@@ -25,7 +25,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
   const { value: rules, error: noRules, reload } = useLoad<Rules>('rules', { app: project.id })
   // si solo se registra, igual entran: no están cerrados
   const closed =
-    rules?.countries.length && rules.rules.find((r) => r.id === 'country')?.mode === 'block'
+    rules?.countries.length && stops(rules.rules.find((r) => r.id === 'country')?.mode)
       ? { list: rules.countries, only: rules.countries_only }
       : null
   const light = useLight()

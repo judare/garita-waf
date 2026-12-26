@@ -178,10 +178,10 @@ try {
     const set = (id, mode) => api("set-rule", { app: "who", id, mode }, token);
     ok("riesgo alto: primero solo registra", (await as("rica", { ip: "31.3.1.1" })).status === 200 && (await ids()).includes("account-risk") && (await mineOf("events", { q: "rica" })).events[0].rule === "account-risk");
     ok("los datos que manda la app quedan para las condiciones", (await mineOf("rules", {})).fields.includes("extra.plan") && (await mineOf("rules", {})).fields.includes("staff"));
-    await set("account-risk", "block");
+    await set("account-risk", "deny");
     ok("y rechaza si se pide", (await as("rica", { ip: "31.3.1.1" })).status === 403);
     await set("account-risk", "off");
-    await set("account-ips", "block");
+    await set("account-ips", "deny");
     const from = [];
     for (let i = 1; i <= 11; i++) from.push((await as("viajera", { ip: `31.4.1.${i}` })).status);
     ok("un usuario desde muchas IP", from.slice(0, 10).every((x) => x === 200) && from[10] === 403, from.join());
@@ -212,7 +212,7 @@ try {
     await set("account-race", "monitor");
     await allPass("en solo registrar pasa");
     ok("y queda en Ataques", (await mineOf("events", { q: "ana" })).events.some((x) => x.rule === "account-race"));
-    await set("account-race", "block");
+    await set("account-race", "deny");
     await warm();
     most = 0;
     const raced = await burst();
@@ -229,6 +229,13 @@ try {
     ok("sin rutas elegidas no vale en ninguna", (await Promise.all([1, 2, 3].map((i) => send("viajera", `31.6.2.${i}`)))).every((x) => x === 200));
     await set("account-race", "off");
 
+    ok("para bloquear con su cuenta: entra", (await as("rica", { ip: "31.3.2.1" })).status === 200 && (await as("rica", { ip: "31.3.2.2" })).status === 200);
+    await call("/.env", { host: "who.co", ip: "31.3.2.1" });
+    ok("bloquear la IP deja por fuera a sus usuarios, desde cualquier otra", (await as("rica", { ip: "31.3.2.2" })).status === 403 && (await anon("31.3.2.2")) === 200);
+    ok("la ficha dice por cuál IP", (await mineOf("account", { by: "user", id: "5" })).blocks[0].nets.join() === "31.3.2.1/32");
+    await api("unblock", { app: "who", ip: "31.3.2.1" }, token);
+    ok("y al quitar el bloqueo, entran", (await as("rica", { ip: "31.3.2.2" })).status === 200);
+
     const trust = (action, by, id) => api(action, { app: "who", by, id, name: "Rica" }, token).then((x) => x.status);
     const inject = (tok, ip, method = "GET") => call("/x?q=1%20union%20select%202", { host: "who.co", ip, method, headers: { authorization: `Bearer ${tok}` } }).then((x) => x.status);
     const amount = (id, n) => api("set-amount", { app: "who", id, amount: n }, token).then((x) => x.status);
@@ -236,7 +243,7 @@ try {
     const rowOf = async (id) => (await mineOf("rules", {})).rules.find((x) => x.id === id);
     ok("una regla que cuenta trae su número normal", (await rowOf("account-ips")).amount.value === 10);
     await amount("account-ips", 2);
-    await set("account-ips", "block");
+    await set("account-ips", "deny");
     const seen3 = [];
     for (const i of [1, 2, 3]) seen3.push((await call("/x", { host: "who.co", ip: `31.6.9.${i}`, headers: { authorization: "Bearer viajera" } })).status);
     ok("cambiar el número cambia cuándo actúa", seen3.at(-1) === 403 && (await rowOf("account-ips")).amount.value === 2, seen3.join());
@@ -345,6 +352,9 @@ try {
     const live = (await api("stream", { after: 0 }, token)).json().requests;
     ok("etiqueta de Tor", live.some((x) => x.ip === "66.6.6.6" && x.nets[0] === "tor") && live.some((x) => x.ip !== "66.6.6.6" && !x.nets.length));
     await api("set-rule", { id: "tor", mode: "off" }, token);
+    ok("Tor en Bloquear: la IP queda por fuera aunque se apague la regla", (await call("/", { ip: "66.6.6.6" })).status === 403);
+    ok("buscar rutas no se puede poner en Rechazar", (await api("set-rule", { id: "scan", mode: "deny" }, token)).status === 400);
+    await api("unblock", { ip: "66.6.6.6" }, token);
     ok("Tor apagado sí", (await call("/", { ip: "66.6.6.6" })).status === 200);
     r = (await api("rules", {}, token)).json().rules;
     ok("límite y orígenes en reglas", r[0].limit === 1200 && r.some((x) => x.id === "tor" && x.mode === "off" && x.size === 1) && r.some((x) => x.id === "vpn" && x.mode === "monitor"));
@@ -384,16 +394,16 @@ try {
     ok("sin países por defecto", (await api("rules", {}, token)).json().rules.find((x) => x.id === "country").mode === "off");
     const cc = (code, out) => api("set-country", { cc: code, out }, token);
     const chosen = async () => { const r = (await api("rules", {}, token)).json(); return `${r.countries} ${r.countries_only} ${r.rules.find((x) => x.id === "country").mode}`; };
-    ok("bloquear un país desde el mapa", (await cc("CU", true)).status === 200 && (await chosen()) === "CU false block");
+    ok("bloquear un país desde el mapa", (await cc("CU", true)).status === 200 && (await chosen()) === "CU false deny");
     ok("el panel dice que no entra, y otro sí", (await api("country", { cc: "CU" }, token)).json().out === true && (await api("country", { cc: "CO" }, token)).json().out === false);
     await cc("CU", false);
-    ok("y dejarlo entrar", (await chosen()) === " false block");
+    ok("y dejarlo entrar", (await chosen()) === " false deny");
     await api("set-app", { id: "a", countries: ["CO", "MX"], countries_only: true }, token);
     await cc("CO", true);
-    ok("con «únicos que entran», bloquear lo saca de la lista", (await chosen()) === "MX true block" && (await api("country", { cc: "CO" }, token)).json().out === true);
-    ok("el último no se puede sacar: entrarían todos", (await cc("MX", true)).status === 409 && (await chosen()) === "MX true block");
+    ok("con «únicos que entran», bloquear lo saca de la lista", (await chosen()) === "MX true deny" && (await api("country", { cc: "CO" }, token)).json().out === true);
+    ok("el último no se puede sacar: entrarían todos", (await cc("MX", true)).status === 409 && (await chosen()) === "MX true deny");
     await cc("AR", false);
-    ok("dejar entrar lo suma", (await chosen()) === "AR,MX true block");
+    ok("dejar entrar lo suma", (await chosen()) === "AR,MX true deny");
     await api("set-rule", { id: "country", mode: "off" }, token);
     ok("con la regla apagada y lista guardada, no toca nada", (await cc("CU", true)).status === 409 && (await chosen()) === "AR,MX true off");
     await api("set-app", { id: "a", countries: [], countries_only: false }, token);
@@ -406,13 +416,13 @@ try {
     ok("y sale primero entre los elegidos", (await api("networks", {}, token)).json().networks[0].out === true);
     await api("set-rule", { id: "network", mode: "monitor" }, token);
     ok("solo registrar: entra", (await nord()) === 200);
-    await api("set-rule", { id: "network", mode: "block" }, token);
+    await api("set-rule", { id: "network", mode: "deny" }, token);
     await api("set-network", { id: "vpn-nord", out: false }, token);
     ok("al quitarla, entra", (await nord()) === 200);
     const robot = () => call("/", { ip: "78.1.1.1", headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36" } }).then((x) => x.status);
     ok("bots: solo registra", (await robot()) === 200 && (await api("events", { kind: "bot" }, token)).json().events[0]?.rule === "bot-automated");
-    await api("set-rule", { id: "bot-automated", mode: "block" }, token);
-    ok("bots: bloquea si se pide", (await robot()) === 403);
+    await api("set-rule", { id: "bot-automated", mode: "deny" }, token);
+    ok("bots: rechaza si se pide", (await robot()) === 403);
     await api("set-rule", { id: "bot-odd", mode: "block" }, token);
     const odd = await call("/", { ip: "78.1.1.2", headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36" } });
     ok("el dudoso nunca se bloquea", odd.status === 200);

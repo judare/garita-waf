@@ -32,7 +32,7 @@ Decidir quién entra
   garita distrust <ip>
 
 Proyectos y servicio
-  garita mode <proyecto> <modo>    block, monitor (solo anota) u off
+  garita mode <proyecto> <modo>    block, deny (rechaza sin bloquear la IP), monitor (solo anota) u off
   garita project add <archivo>     agrega o cambia un proyecto; reinicia el WAF
   garita project remove <id>       lo quita; reinicia el WAF
   garita check                     revisa la configuración sin aplicarla
@@ -422,7 +422,7 @@ async fn work(args: &[&str]) -> Result<(), String> {
             println!("{net} entra sin revisión {}", waf.place());
             Ok(())
         }
-        ["mode", app, mode @ ("block" | "monitor" | "off")] => {
+        ["mode", app, mode @ ("block" | "deny" | "monitor" | "off")] => {
             real(app)?;
             waf.ask("set-app", json!({ "id": app, "mode": mode }))
                 .await?;

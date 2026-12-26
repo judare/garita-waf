@@ -18,7 +18,7 @@ use crate::{
     stats::{Find, Perf, route_of},
     store::{
         AccountBlock, AccountTrust, Action, AppSettings, Block, Custom, DAY, Event, Group, HOUR,
-        MINUTE, Member, RouteSettings, Traffic, now,
+        MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, kind_name, now,
     },
 };
 use http_body_util::{BodyExt, Limited};
@@ -711,6 +711,10 @@ impl Admin {
                 let input: SetRule = read(body)?;
                 self.known(&input.app)?;
                 let normal = rules::default_mode(&input.id).ok_or(BAD)?;
+                // se sabe con la respuesta: ya no hay qué rechazar
+                if input.id == rules::SCAN && input.mode == Mode::Deny {
+                    return Err(BAD);
+                }
                 let mut store = self.engine.store();
                 let own = store.state.apps.entry(input.app).or_default();
                 if input.mode == normal {
@@ -905,7 +909,7 @@ impl Admin {
         let own = own.unwrap_or_default();
         let mode = own.rules.get(rules::COUNTRY).copied();
         let mode = mode.or(rules::default_mode(rules::COUNTRY));
-        let out = mode == Some(Mode::Block)
+        let out = mode.is_some_and(Mode::stops)
             && !own.countries.is_empty()
             && own.countries.contains(&input.cc) != own.countries_only;
         let here = |ip: &str| {
@@ -1015,10 +1019,12 @@ impl Admin {
         }
         let mut store = self.engine.store();
         let own = store.state.apps.entry(app).or_default();
-        if own.rules.get(rules::COUNTRY) != Some(&Mode::Block) && !own.countries.is_empty() {
+        let mode = own.rules.get(rules::COUNTRY).copied();
+        let stops = mode.is_some_and(Mode::stops);
+        if !stops && !own.countries.is_empty() {
             return Err((
                 StatusCode::CONFLICT,
-                "Pon la regla Países en Bloquear: tiene una lista guardada",
+                "Pon la regla Países en Rechazar o Bloquear: tiene una lista guardada",
             ));
         }
         if own.countries.is_empty() {
@@ -1033,7 +1039,9 @@ impl Admin {
         if listed {
             own.countries.push(cc);
             own.countries.sort();
-            own.rules.insert(rules::COUNTRY.into(), Mode::Block);
+            if !stops {
+                own.rules.insert(rules::COUNTRY.into(), Mode::Deny);
+            }
         }
         store.touch();
         Ok(json!({}))
@@ -1621,7 +1629,7 @@ impl Admin {
             ));
         }
         let at = now();
-        self.engine.store().block(Block {
+        let block = Block {
             net,
             rule: rules::MANUAL.into(),
             kind: rules::MANUAL.into(),
@@ -1632,7 +1640,8 @@ impl Admin {
             until: input.minutes.map(|m| at + m.min(365 * 24 * 60) * MINUTE),
             hits: 0,
             account: None,
-        });
+        };
+        self.engine.block(block, None);
         Ok(json!({}))
     }
 
@@ -1823,7 +1832,7 @@ impl Admin {
             return Err(BAD);
         }
         let mut store = self.engine.store();
-        if store.state.accounts.len() >= 5000 {
+        if store.state.accounts.len() >= MAX_ACCOUNTS {
             return Err((StatusCode::CONFLICT, "Ya hay demasiadas cuentas bloqueadas"));
         }
         let at = now();
@@ -1837,6 +1846,7 @@ impl Admin {
             until: input.minutes.map(|m| at + m.min(365 * 24 * 60) * MINUTE),
             ips: input.ips,
             hits: 0,
+            nets: vec![],
         });
         Ok(json!({}))
     }
@@ -1941,55 +1951,55 @@ impl Admin {
         }
         let settings = store.state.apps.get(app).cloned().unwrap_or_default();
         let own = &settings.rules;
-        let row = |id: &str, kind: Value, about: &str| {
+        let row = |id: &str, kind: &str, about: &str| {
             let mode = own.get(id).copied().or(rules::default_mode(id));
             let amount = rules::amount_of(id).map(|a| {
                 let value = settings.amounts.get(id).copied().unwrap_or(a.normal);
                 json!({ "value": value, "normal": a.normal, "min": a.min, "max": a.max })
             });
-            json!({ "id": id, "kind": kind, "about": about, "mode": mode, "amount": amount, "count": seen.get(id).copied().unwrap_or(0) })
+            json!({ "id": id, "kind": kind, "about": about, "mode": mode, "amount": amount, "count": seen.get(id).copied().unwrap_or(0), "days": rules::ban_days(id, kind, false) })
         };
-        let mut flood = row(rules::FLOOD, json!(rules::FLOOD), "Máximo por minuto e IP");
+        let mut flood = row(rules::FLOOD, rules::FLOOD, "Máximo por minuto e IP");
         flood["limit"] = json!(limit);
         let mut list = vec![flood];
-        let mut scan = row(rules::SCAN, json!(rules::SCAN), "Buscar rutas a ciegas");
-        scan["detail"] = json!("Tantas que no existen en 5 minutos: queda por fuera 10 minutos");
+        let mut scan = row(rules::SCAN, rules::SCAN, "Buscar rutas a ciegas");
+        scan["detail"] = json!("Tantas que no existen en 5 minutos");
         list.push(scan);
         if self.known(app).is_ok_and(|a| a.upstream.is_some()) {
             let about = "Tamaño máximo de lo que se envía, en MB";
-            let mut size = row(rules::SIZE, json!(rules::SIZE), about);
-            size["detail"] =
-                json!("Responde 413 sin bloquear la IP. En Rutas se puede cambiar para una sola");
+            let mut size = row(rules::SIZE, rules::SIZE, about);
+            size["detail"] = json!("Responde 413. En Rutas se puede cambiar para una sola");
             list.push(size);
         }
-        list.push(row(rules::COUNTRY, json!(rules::COUNTRY), "Países"));
+        list.push(row(rules::COUNTRY, rules::COUNTRY, "Países"));
         list.push(row(
             rules::NETWORK,
-            json!(rules::NETWORK),
+            rules::NETWORK,
             "Proveedores de internet",
         ));
         let has = self.known(app).is_ok_and(|a| a.identity.is_some());
         for r in rules::ACCOUNTS.iter().filter(|_| has) {
             // sin el dato que usa no serviría de nada
             if r.needs.is_empty() || r.needs.iter().any(|f| settings.fields.contains(*f)) {
-                let mut account = row(r.id, json!(rules::IDENTITY), r.about);
+                let mut account = row(r.id, rules::IDENTITY, r.about);
                 account["detail"] = json!(r.detail);
                 list.push(account);
             }
         }
         for o in &rules::ORIGINS {
-            let mut origin = row(o.id, json!("origin"), o.about);
+            let mut origin = row(o.id, "origin", o.about);
+            origin["days"] = json!(rules::ban_days(o.id, o.id, false));
             origin["size"] = json!(self.engine.lists.size(o.id));
             list.push(origin);
         }
         for b in &bots::BOTS {
-            let mut bot = row(b.id, json!(bots::KIND), b.about);
+            let mut bot = row(b.id, bots::KIND, b.about);
             bot["detail"] = json!(b.detail);
             bot["sure"] = json!(b.sure);
             list.push(bot);
         }
         for r in RULES.iter() {
-            let mut rule = row(r.id, json!(r.kind), r.about);
+            let mut rule = row(r.id, &kind_name(r.kind), r.about);
             rule["instant"] = json!(r.instant);
             rule["strict"] = json!(r.strict);
             if r.strict {

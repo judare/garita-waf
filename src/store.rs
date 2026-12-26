@@ -9,7 +9,7 @@ use crate::{
     config::Mode,
     identity::Who,
     ip,
-    rules::{Kind, Part},
+    rules::{self, Kind, Part},
 };
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ pub const HOUR: u64 = 60 * MINUTE;
 pub const DAY: u64 = 24 * HOUR;
 const KEEP: u64 = 30 * DAY;
 const MAX_EVENTS: usize = 50_000;
+/// Cuentas bloqueadas a la vez.
+pub const MAX_ACCOUNTS: usize = 5000;
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -115,6 +117,9 @@ pub struct AccountBlock {
     pub ips: bool,
     #[serde(default)]
     pub hits: u64,
+    /// Las IP bloqueadas que la dejaron por fuera: al dejarlas entrar, entra. Vacío = la bloqueó alguien a mano
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nets: Vec<IpNet>,
 }
 
 impl AccountBlock {
@@ -260,6 +265,8 @@ pub struct Traffic {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    /// Ya se separó "Rechazar" de "Bloquear" (`Store::split`)
+    pub split: bool,
     pub blocks: Vec<Block>,
     pub accounts: Vec<AccountBlock>,
     pub trusted_accounts: Vec<AccountTrust>,
@@ -326,8 +333,24 @@ impl Store {
             dirty: true,
         };
         store.compact().map_err(|e| e.to_string())?;
+        store.split();
         store.sweep();
         Ok(store)
+    }
+
+    /// Lo guardado como "Bloquear" donde solo se rechazaba pasa a "Rechazar", una vez: actualizar no deja a nadie más por
+    /// fuera.
+    fn split(&mut self) {
+        if std::mem::replace(&mut self.state.split, true) {
+            return;
+        }
+        for own in self.state.apps.values_mut() {
+            for (id, mode) in &mut own.rules {
+                if *mode == Mode::Block && rules::only_denied(id) {
+                    *mode = Mode::Deny;
+                }
+            }
+        }
     }
 
     fn reindex(&mut self) {
@@ -365,6 +388,7 @@ impl Store {
             self.events.iter().map(|e| e.id).collect()
         };
         self.state.cases.retain(|id, _| kept.contains(id));
+        self.release();
         self.reindex();
     }
 
@@ -403,6 +427,62 @@ impl Store {
         self.distrust_account(&block.app, block.by, &block.id);
         self.state.accounts.push(block);
         self.dirty = true;
+    }
+
+    /// Deja por fuera la cuenta que usa una IP bloqueada, mientras dure ese bloqueo. Con su usuario si se sabe, y si no
+    /// con su cliente: por uno no cae toda una empresa.
+    pub fn shut_with(&mut self, app: &str, who: &Who, net: IpNet, until: Option<u64>) {
+        let known = [By::User, By::Customer]
+            .into_iter()
+            .find_map(|by| Some((by, by.id(who)?.clone())));
+        let Some((by, id)) = known else { return };
+        if self.is_trusted_account(app, who) {
+            return;
+        }
+        self.dirty = true;
+        if let Some(old) = self.state.accounts.iter_mut().find(|b| b.is(app, by, &id)) {
+            // la que alguien bloqueó a mano queda como la dejó
+            if !old.nets.is_empty() {
+                if !old.nets.contains(&net) {
+                    old.nets.push(net);
+                }
+                old.until = old.until.zip(until).map(|(a, b)| a.max(b));
+            }
+            return;
+        }
+        if self.state.accounts.len() >= MAX_ACCOUNTS {
+            return;
+        }
+        self.state.accounts.push(AccountBlock {
+            app: app.into(),
+            by,
+            id,
+            name: by.name(who).cloned(),
+            note: String::new(),
+            at: now(),
+            until,
+            ips: false,
+            hits: 0,
+            nets: vec![net],
+        });
+    }
+
+    /// Deja entrar las cuentas que cayeron por una IP que ya no está bloqueada.
+    fn release(&mut self) {
+        let State {
+            accounts, blocks, ..
+        } = &mut self.state;
+        accounts.retain_mut(|a| {
+            if a.nets.is_empty() {
+                return true;
+            }
+            a.nets.retain(|net| {
+                blocks
+                    .iter()
+                    .any(|b| b.net == *net && b.scope.as_deref().is_none_or(|scope| scope == a.app))
+            });
+            !a.nets.is_empty()
+        });
     }
 
     /// Confiar también la deja entrar si estaba bloqueada.
@@ -505,6 +585,7 @@ impl Store {
         self.state
             .blocks
             .retain(|b| b.net != *net || b.scope.as_deref().is_some_and(|s| s != app));
+        self.release();
         self.reindex();
         before != self.state.blocks.len()
     }
@@ -523,6 +604,7 @@ impl Store {
             note,
             at: now(),
         });
+        self.release();
         self.reindex();
     }
 
@@ -533,9 +615,9 @@ impl Store {
         self.dirty = true;
     }
 
-    /// Un bloqueo automático dura un día más por cada uno anterior en 30 días, hasta una semana. Nunca para siempre:
-    /// detrás de una IP de celular o de oficina hay más gente.
-    pub fn next_ban(&mut self, net: &IpNet) -> u64 {
+    /// Cuánto dura un bloqueo de `days` días. Quien ya cayó en los últimos 30 días sube un escalón cada vez: 1, 7 y 30
+    /// días. Repetir no lo vuelve definitivo: detrás de una IP de celular o de oficina hay más gente.
+    pub fn next_ban(&mut self, net: &IpNet, days: u64) -> u64 {
         let entry = self
             .state
             .incidences
@@ -543,7 +625,10 @@ impl Store {
             .or_insert((0, 0));
         *entry = (entry.0 + 1, now());
         self.dirty = true;
-        DAY * u64::from(entry.0.min(7))
+        let again = entry.0.saturating_sub(1) as usize;
+        let steps = [1, 7, 30];
+        let first = steps.iter().position(|s| *s >= days).unwrap_or(2);
+        DAY * steps[(first + again).min(2)]
     }
 
     pub fn count(&mut self, app: &str, stopped: bool, attack: bool) {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { canEdit, api, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
+import { canEdit, api, stops, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Networks } from './Networks'
 import { Score } from './Score'
 import { Single } from './Single'
@@ -25,10 +25,22 @@ const ABOUT: Record<string, string> = {
 }
 /** Qué pasa con lo que se detecta. */
 const MEANS: Record<Mode, string> = {
-  block: tr('se rechaza', 'rejected'),
+  block: tr('se rechaza y se bloquea la IP', 'rejected and the IP is blocked'),
+  deny: tr('se rechaza, sin bloquear la IP', 'rejected, without blocking the IP'),
   monitor: tr('pasa y queda en Ataques', 'gets in and shows in Attacks'),
   off: tr('no se revisa', 'not checked'),
 }
+
+/** Cuánto dura el bloqueo de una regla. */
+const lasts = (days?: number | null) =>
+  days === undefined ? '' : days === null ? tr('El bloqueo es definitivo', 'The block is permanent') : tr(`El bloqueo dura ${days === 1 ? '24 horas' : `${days} días`}`, `The block lasts ${days === 1 ? '24 hours' : `${days} days`}`)
+const also = (...parts: (string | undefined)[]) => parts.filter(Boolean).join('. ')
+/** Las propias ya dicen en su código si rechazan o bloquean. */
+const CUSTOM_MODES = [
+  ['block', tr('Activa', 'On')],
+  ['monitor', tr('En prueba', 'Trial')],
+  ['off', tr('Apagada', 'Off')],
+] as const satisfies readonly (readonly [Mode, string])[]
 
 export function Rules({ project: p, reload: reloadProject, find }: { project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
   const app = p.id
@@ -129,7 +141,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
             count={c.count}
             onCount={() => find({ rule: c.name })}
             onOpen={() => setEditing(c)}
-            end={<ModeMenu label={c.name} value={c.mode} onChange={(m) => void setCustom(c, m)} />}
+            end={<ModeMenu label={c.name} value={c.mode} options={CUSTOM_MODES} onChange={(m) => void setCustom(c, m)} />}
           />
         ))}
         {!value.custom.length && (
@@ -157,7 +169,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
             key={r.id}
             icon="country"
             title={r.about}
-            detail={describe(value)}
+            detail={also(describe(value), lasts(r.days))}
             more={tr('Elegir', 'Choose')}
             onOpen={() => setChoosing(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
@@ -180,14 +192,15 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
             // Tor y VPN son del mismo tipo: los distingue su id
             icon={r.kind === 'origin' ? r.id : r.kind}
             title={r.about}
-            detail={
+            detail={also(
               r.detail ??
-              (r.limit !== undefined
-                ? tr('Quien se pasa queda por fuera 10 minutos', 'Whoever goes over is kept out for 10 minutes')
-                : r.size
-                  ? tr(`${plural(r.size, 'red conocida', 'redes conocidas')}: ${MEANS[r.mode]}`, `${plural(r.size, 'known network', 'known networks')}: ${MEANS[r.mode]}`)
-                  : undefined)
-            }
+                (r.limit !== undefined
+                  ? tr('Solicitudes de una IP en un minuto', 'Requests from one IP in a minute')
+                  : r.size
+                    ? tr(`${plural(r.size, 'red conocida', 'redes conocidas')}: ${MEANS[r.mode]}`, `${plural(r.size, 'known network', 'known networks')}: ${MEANS[r.mode]}`)
+                    : undefined),
+              lasts(r.days),
+            )}
             warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
             count={r.count} onCount={() => find({ rule: r.id })}
             end={
@@ -203,7 +216,8 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                   />
                 )}
                 {amount(r)}
-                <ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />
+                {/* se sabe con la respuesta de la app: ya no hay qué rechazar */}
+                <ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? MODES.filter(([m]) => m !== 'deny') : undefined} onChange={(m) => void setRules([r], m)} />
               </>
             }
           />
@@ -217,14 +231,14 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
               key={r.id}
               icon="identity"
               title={r.about}
-              detail={r.detail}
+              detail={also(r.detail, lasts(r.days))}
               more={value.single.length ? plural(value.single.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
               onOpen={() => setSingle(true)}
               count={r.count} onCount={() => find({ rule: r.id })}
               end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (m !== 'off' && !value.single.length ? setSingle(true) : void setRules([r], m))} />}
             />
           ) : (
-            <Line key={r.id} icon="identity" title={r.about} detail={r.detail} count={r.count} onCount={() => find({ rule: r.id })} end={<>{amount(r)}<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} /></>} />
+            <Line key={r.id} icon="identity" title={r.about} detail={also(r.detail, lasts(r.days))} count={r.count} onCount={() => find({ rule: r.id })} end={<>{amount(r)}<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} /></>} />
           ))}
         </Table>
       )}
@@ -235,13 +249,13 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
             key={r.id}
             icon="bot"
             title={r.about}
-            detail={r.detail}
+            detail={r.sure ? also(r.detail, lasts(r.days)) : r.detail}
             count={r.count} onCount={() => find({ rule: r.id })}
             end={
               <ModeMenu
                 label={r.about}
                 value={r.mode}
-                options={r.sure ? MODES : MODES.filter(([m]) => m !== 'block')}
+                options={r.sure ? MODES : MODES.filter(([m]) => !stops(m))}
                 onChange={(m) => void setRules([r], m)}
               />
             }
@@ -271,7 +285,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
               key={kind}
               icon={kind}
               title={kindName(kind)}
-              detail={ABOUT[kind]}
+              detail={also(ABOUT[kind], own[0] && lasts(own[0].days))}
               more={extra.some((r) => r.mode !== 'off') ? tr('Exigente', 'Strict') : plural(own.filter((r) => r.id !== 'trap').length, tr('regla', 'rule'), tr('reglas', 'rules'))}
               count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
               onCount={() => find({ kind })}
@@ -281,7 +295,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
           )
         })}
       </Table>
-      <p className="mt-4 text-[13px] text-ink-3">{tr('Para una sola carpeta o ruta, cámbialo en Rutas.', 'For a single folder or route, change it in Routes.')}</p>
+      <p className="mt-4 text-[13px] text-ink-3">{tr('Bloquear deja por fuera la IP y los usuarios que la han usado en 30 días; Rechazar solo detiene esa solicitud. Para una sola carpeta o ruta, cámbialo en Rutas.', 'Block keeps out the IP and the users seen on it in 30 days; Reject only stops that request. For a single folder or route, change it in Routes.')}</p>
 
       {editing && (
         <RuleEditor app={app} fields={value.fields} rule={editing === 'new' ? null : editing} onDone={() => void reload()} onClose={() => setEditing(null)} />
@@ -345,7 +359,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                 <Line
                   key={r.id}
                   title={r.about}
-                  detail={<About id={r.id} blocks={r.kind === 'encoded' ? tr('Nunca bloquea la IP', 'Never blocks the IP') : r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} />}
+                  detail={<About id={r.id} blocks={r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} days={r.days} />}
                   count={r.count} onCount={() => find({ rule: r.id })}
                   end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
                 />
@@ -364,7 +378,7 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                   <Line
                     key={r.id}
                     title={r.about}
-                    detail={<About id={r.id} blocks={blocksAt} />}
+                    detail={<About id={r.id} blocks={blocksAt} days={r.days} />}
                     warning={r.uses?.length ? tr(`Tu app sí usa ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` y ${r.uses.length - 3} más` : ''}`, `Your app does use ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` and ${r.uses.length - 3} more` : ''}`) : undefined}
                     count={r.count} onCount={() => find({ rule: r.id })}
                     end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
@@ -381,8 +395,9 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
 }
 
 /** Lo que sale en la "i" de una regla. Una más nueva que el panel solo dice cuándo bloquea. */
-function About({ id, blocks }: { id: string; blocks: string }) {
+function About({ id, blocks: when, days }: { id: string; blocks: string; days?: number | null }) {
   const e = EXAMPLES[id]
+  const blocks = tr(`En Bloquear: ${also(when, lasts(days))}`, `On Block: ${also(when, lasts(days))}`)
   if (!e) return blocks
   return (
     <span className="block py-0.5">
@@ -420,7 +435,7 @@ function Traps({ app, start, rule, onSave, onCount }: { app: string; start: stri
           className="block w-full resize-y rounded-[12px] bg-fill/[.06] px-3.5 py-3 font-mono text-[13px] leading-6 outline-none placeholder:text-ink-4 focus:bg-fill/[.09]"
         />
         <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
-          {tr('Rutas que no existen y que nadie normal pide. Quien entre a una queda bloqueado a la primera, en todos los proyectos. No las enlaces en tu página: los buscadores las seguirían.', 'Routes that do not exist and no ordinary person asks for. Whoever opens one is blocked the first time, on all projects. Do not link them on your page: search engines would follow them.')}
+          {tr('Rutas que no existen y que nadie normal pide. Quien entre a una queda bloqueado a la primera, para siempre y en todos los proyectos. No las enlaces en tu página: los buscadores las seguirían.', 'Routes that do not exist and no ordinary person asks for. Whoever opens one is blocked the first time, permanently and on all projects. Do not link them on your page: search engines would follow them.')}
         </p>
         {added > 0 && text !== start.join('\n') && (
           <p className="pt-2 text-[12.5px] leading-5 text-warn">
@@ -450,7 +465,7 @@ const named = (ids: string[]) =>
 /** El modo que comparten; `null` si hay de varios. */
 const shared = (list: Rule[]) => (list.every((r) => r.mode === list[0]?.mode) ? (list[0]?.mode ?? null) : null)
 
-const TONES: Record<Mode, string> = { block: 'bg-good', monitor: 'bg-warn', off: 'bg-fill/25' }
+const TONES: Record<Mode, string> = { block: 'bg-good', deny: 'bg-good/50', monitor: 'bg-warn', off: 'bg-fill/25' }
 
 const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode) => void; options?: readonly (readonly [Mode, string])[] }) => (
   <span className="flex w-[126px] items-center max-sm:w-auto">

@@ -40,6 +40,7 @@ export function BlockSheet({ app, onDone, onClose }: { app: string; onDone: () =
             <Segmented small label={tr('Dónde', 'Where')} options={[['one', tr('Este proyecto', 'This project')], ['all', tr('Todos los proyectos', 'All projects')]]} value={all} onChange={setAll} />
           </Part>
         )}
+        <p className="text-[12.5px] leading-5 text-ink-3">{tr('Los usuarios que la han usado en 30 días también quedan por fuera, hasta que se quite el bloqueo.', 'Users seen on it in 30 days are kept out too, until the block is lifted.')}</p>
         <div className="-ml-2.5">
           <TextButton submit tone="bad" disabled={!ip.trim()}>
             {tr('Bloquear', 'Block')}

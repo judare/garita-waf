@@ -95,7 +95,7 @@ Dice qué respondió en cada caso y termina con error si alguno no dio lo espera
 | `set-custom` | `{app, name, code, conditions: null, mode: "monitor"}`; con `id`, cambia esa | `{id}` o `{fault}` |
 | `remove-custom` | `{app, id}` | `{}` |
 
-`mode`: `block` (hace lo que dice), `monitor` (nunca rechaza, solo registra) u `off`. Revisa siempre `fault`: llega con código 200. Al cambiar una regla manda también su `name` y su `mode`. Guarda una copia de `code` antes de cambiarla: no hay historial. Nunca escribas la contraseña ni el token en un archivo o en un mensaje.
+`mode`: `block` (hace lo que dice), `deny` (igual, pero `ban` solo rechaza), `monitor` (nunca rechaza, solo registra) u `off`. Revisa siempre `fault`: llega con código 200. Al cambiar una regla manda también su `name` y su `mode`. Guarda una copia de `code` antes de cambiarla: no hay historial. Nunca escribas la contraseña ni el token en un archivo o en un mensaje.
 
 Después de instalarla, mira `failing` en `rules`: ahí sale si está fallando y en qué línea.
 

@@ -6,7 +6,7 @@ icon = "https://tienda.co/favicon.png"
 hosts = ["api.tienda.co", "*.tienda.co"] # o solo una carpeta: "tienda.co/blog"
 upstream = 5000                        # su puerto; en otra máquina, "10.0.0.5:5000". Sin él, nginx solo le consulta (sitio estático)
 private = false                        # true: no guarda la IP ni la ubicación de quien visita
-mode = "monitor"                       # block (por defecto) · monitor · off
+mode = "monitor"                       # block (por defecto) · deny (rechaza sin bloquear la IP) · monitor · off
 body = "monitor"
 flood_per_minute = 1200
 

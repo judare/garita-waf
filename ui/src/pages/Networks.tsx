@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { type Mode } from '../api'
+import { stops, type Mode } from '../api'
 import { number, plural } from '../format'
 import { act, Field, Locked, Part, Segmented, Sheet, Status, TextButton, useLoad, MODES } from '../kit'
 import { tr } from '../lang'
@@ -28,7 +28,7 @@ export function Networks({ app, ip, onChange, onClose }: { app: string; ip?: str
       ]
 
   const set = async (id: string, name: string, out: boolean) => {
-    const done = !out ? tr(`${name} puede entrar`, `${name} is allowed`) : value?.mode === 'block' ? tr(`${name} ya no entra`, `${name} is now blocked`) : tr(`${name} agregado: la regla no está en Bloquear`, `${name} added: the rule is not set to Block`)
+    const done = !out ? tr(`${name} puede entrar`, `${name} is allowed`) : stops(value?.mode) ? tr(`${name} ya no entra`, `${name} is now blocked`) : tr(`${name} agregado: la regla no está en Rechazar ni Bloquear`, `${name} added: the rule is not set to Reject or Block`)
     if (!(await act('set-network', { app, id, out }, done))) return
     setQ('')
     await reload()

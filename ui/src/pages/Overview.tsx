@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import type { Attack, Overview as Data, Project, Rules, Search, TrafficDetail } from '../api'
+import { stops, type Attack, type Overview as Data, type Project, type Rules, type Search, type TrafficDetail } from '../api'
 import type { Tab } from '../App'
 import { ACTIONS, ago, country, kindName, millis, number, percent, plural } from '../format'
 import { barDate, Bars, type Bar, Flag, Heading, Ip, Mono, MODES, PageTitle, Segmented, Status, TextButton, useLoad } from '../kit'
@@ -228,7 +228,7 @@ function Breakdown({ d, find }: { d: Data; find: (s: Partial<Search>) => void })
 
 function Health({ project: p, blocks, attacks, onBlocks }: { project: Project; blocks: number; attacks: number; onBlocks: () => void }) {
   const [dot, title] =
-    p.mode === 'block'
+    stops(p.mode)
       ? ['bg-good', tr('Protegido', 'Protected')]
       : p.mode === 'monitor'
         ? ['bg-warn', tr('Solo registra: no detiene nada', 'Logging only: nothing is stopped')]
@@ -308,9 +308,9 @@ const Recent = ({ e, onOpen }: { e: Attack; onOpen: () => void }) => (
 
 function Protection({ project: p, rules: { rules, custom, countries } }: { project: Project; rules: Rules }) {
   const of = (id: string) => rules.find((r) => r.id === id)
-  const off = rules.filter((r) => r.instant !== undefined && r.mode !== 'block').length
+  const off = rules.filter((r) => r.instant !== undefined && !stops(r.mode)).length
   const active = custom.filter((c) => c.mode !== 'off').length
-  const state = (mode?: string): [string, string] => [MODES.find(([m]) => m === mode)?.[1] ?? '—', mode === 'block' ? 'bg-good' : mode === 'monitor' ? 'bg-warn' : 'bg-fill/25']
+  const state = (mode?: string): [string, string] => [MODES.find(([m]) => m === mode)?.[1] ?? '—', mode === 'block' || mode === 'deny' ? 'bg-good' : mode === 'monitor' ? 'bg-warn' : 'bg-fill/25']
   const open = of('country')?.mode === 'off' || !countries.length
   const rows: [string, string, string][] = [
     [tr('Ataques en la dirección', 'Attacks in the URL'), ...state(p.mode)],
@@ -320,7 +320,7 @@ function Protection({ project: p, rules: { rules, custom, countries } }: { proje
     ['Tor', ...state(of('tor')?.mode)],
     ['VPN', ...state(of('vpn')?.mode)],
     [tr('Reglas tuyas', 'Your rules'), active ? plural(active, tr('activa', 'active'), tr('activas', 'active')) : tr('Ninguna', 'None'), active ? 'bg-good' : 'bg-fill/25'],
-    ...(off ? [[tr('Reglas sin bloquear', 'Rules not blocking'), number(off), 'bg-warn'] as [string, string, string]] : []),
+    ...(off ? [[tr('Reglas que no detienen', 'Rules not stopping'), number(off), 'bg-warn'] as [string, string, string]] : []),
   ]
   return rows.map(([name, value, dot]) => (
     <div key={name} className="min-w-0">

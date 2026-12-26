@@ -116,6 +116,7 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
                   b.by === 'customer' ? tr('Todo el cliente', 'The whole customer') : tr('Este usuario', 'This user'),
                   remaining(b.until),
                   b.ips && tr('también sus IP', 'its IPs too'),
+                  !!b.nets?.length && tr(`por usar ${ips(b.nets)}`, `for using ${ips(b.nets)}`),
                   plural(b.hits, tr('intento', 'attempt'), tr('intentos', 'attempts')),
                   b.note,
                 ].filter(Boolean).join(' · ')}
@@ -167,6 +168,8 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
     </Sheet>
   )
 }
+
+const ips = (nets: string[]) => nets.map((n) => n.replace(/\/32$/, '')).join(', ')
 
 export function BlockAccount({ app, account: a, onDone, onClose }: { app: string; account: AccountId; onDone: () => void; onClose: () => void }) {
   const [time, setTime] = useState<string>('10080')

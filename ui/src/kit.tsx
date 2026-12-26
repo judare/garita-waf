@@ -337,6 +337,7 @@ export function Segmented<T extends string | number>(p: {
 
 export const MODES = [
   ['block', tr('Bloquear', 'Block')],
+  ['deny', tr('Rechazar', 'Reject')],
   ['monitor', tr('Solo registrar', 'Log only')],
   ['off', tr('No revisar', 'Do not check')],
 ] as const satisfies readonly (readonly [Mode, string])[]

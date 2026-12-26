@@ -85,15 +85,15 @@ ok('ataques que le llegaron completos a la app:',reached,miss.length)
 { const ask=(action,data)=>new Promise(ok=>{ const q=http.request({socketPath:join(dir,'data/panel.sock'),path:'/'+action,method:'POST'},r=>{r.resume();r.on('end',()=>ok(r.statusCode))}); q.end(JSON.stringify({app:'a',...data})) })
   const send=(path,mb,chunked)=>{ const b=Buffer.alloc(mb*1048576,97); return call(path,{method:'POST',headers:{'content-type':'text/plain',...(chunked?{'transfer-encoding':'chunked'}:{})},body:chunked?[b.subarray(0,1000),b.subarray(1000)]:b}) }
   await ask('set-amount',{id:'size',amount:3}); const watch=[await send('/upload',4),await send('/upload',4,true)]
-  await ask('set-rule',{id:'size',mode:'block'}); await ask('set-route',{route:'POST /chat',settings:{max_mb:5}}); await ask('set-route',{route:'POST /login',settings:{max_mb:1}}); whole.length=0
-  ok('tamaño, solo registrando:',watch.join(),'200,200'); ok('tamaño, bloqueando:',[await send('/upload',4),await send('/upload',4,true),await send('/upload',2),await send('/upload',2,true)].join(),'413,413,200,200')
+  await ask('set-rule',{id:'size',mode:'deny'}); await ask('set-route',{route:'POST /chat',settings:{max_mb:5}}); await ask('set-route',{route:'POST /login',settings:{max_mb:1}}); whole.length=0
+  ok('tamaño, solo registrando:',watch.join(),'200,200'); ok('tamaño, rechazando:',[await send('/upload',4),await send('/upload',4,true),await send('/upload',2),await send('/upload',2,true)].join(),'413,413,200,200')
   ok('tamaño por ruta, mayor y menor:',[await send('/chat',4),await send('/chat',4,true),await send('/chat',6),await send('/login',2),await send('/login',2,true)].join(),'200,200,413,413,413'); ok('tamaño inválido:',await ask('set-route',{route:'POST /x',settings:{max_mb:0}}),400) }
 { const ask=(action,data)=>new Promise(ok=>{ const q=http.request({socketPath:join(dir,'data/panel.sock'),path:'/'+action,method:'POST'},r=>{r.resume();r.on('end',()=>ok(r.statusCode))}); q.end(JSON.stringify({app:'a',...data})) })
   const ways=(v,from)=>[['/search?a=1&id='+e(v),{from}],['/chat',{method:'POST',headers:J,body:JSON.stringify({a:1,id:v}),from}],['/chat',{method:'POST',headers:J,body:JSON.stringify({a:[v,'x']}),from}],['/chat',{method:'POST',headers:F,body:'id='+e(v)+'&a=1',from}],['/upload',{...form('',field('1','a'),field(v,'id'))[2],from}],['/chat',{method:'POST',headers:{'content-type':'application/xml'},body:`<a>${v}</a>`,from}]]
   const codes=async(list,from)=>{ const all=[]; for(const v of list) for(const w of ways(v,from)) all.push(await call(...w)); return [...new Set(all)].join() }
   const odd=['0x1F','0XFF','-0x1','0b1011','0o17',"x'4142'"," 0x1 "], fine=['31','-5','1e3','0','007','3.14','abc','0x','0xZZ','deadbeef','#ff0000','10x20','0b2','0x'+'a1'.repeat(20),'0x'+'b2'.repeat(32),'usa 0x1F aquí','a = 0x1F;']
-  ok('números disfrazados, solo registrando:',await codes(odd),'200'); await ask('set-rule',{id:'encoded-number',mode:'block'}); const from=ip()
-  ok('números disfrazados, bloqueando:',await codes(odd,from),'403'); ok('  y la IP sigue entrando:',await call('/',{from}),200); ok('  valores normales:',await codes(fine),'200') }
+  ok('números disfrazados, solo registrando:',await codes(odd),'200'); await ask('set-rule',{id:'encoded-number',mode:'deny'}); const from=ip()
+  ok('números disfrazados, rechazando:',await codes(odd,from),'403'); ok('  y la IP sigue entrando:',await call('/',{from}),200); ok('  valores normales:',await codes(fine),'200') }
 ok('ffuf disfrazado de Chrome:',await many(i=>'/x'+i.toString(36)+'q',300),'frenado en 20')
 ok('persona con 60 íconos que no existen:',await many(i=>i%6?`/v1/sites/icon/z${i}.com`:`/v1/sites/icon/a${i}.com`,60),'nunca frenado')
 ok('íconos, todos malos, como imagen:',await many(i=>`/v1/sites/icon/z${i}.com`,60,{headers:{'sec-fetch-dest':'image'}}),'nunca frenado')

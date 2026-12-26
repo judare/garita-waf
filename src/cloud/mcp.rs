@@ -87,7 +87,7 @@ fn texts(about: &str) -> Value {
     json!({ "type": "array", "items": { "type": "string" }, "description": about })
 }
 
-const MODES: [&str; 3] = ["block", "monitor", "off"];
+const MODES: [&str; 4] = ["block", "deny", "monitor", "off"];
 
 /// Las herramientas. Sus textos los lee el modelo de quien se conecta.
 static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
@@ -250,7 +250,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         ),
         set(
             "block_ip",
-            "Blocks an IP or range.",
+            "Blocks an IP or range, and the accounts seen on it in the last 30 days until the block is lifted.",
             true,
             json!({
                 "ip": ip(),
@@ -335,7 +335,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Changes how a project is protected. What is not sent stays the same.",
             true,
             json!({
-                "mode": one_of(&MODES, "block, monitor (only records) or off"),
+                "mode": one_of(&MODES, "block (rejects, and blocks the IP and the accounts seen on it), deny (only rejects), monitor (only records) or off"),
                 "body": one_of(&MODES, "The same, for request bodies"),
                 "flood_per_minute": number("Requests per minute allowed per IP, from 30"),
             }),
@@ -347,7 +347,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             true,
             json!({
                 "id": text("From list_rules"),
-                "mode": one_of(&MODES, "block, monitor (only records) or off"),
+                "mode": one_of(&MODES, "block (rejects, and blocks the IP and the accounts seen on it), deny (only rejects), monitor (only records) or off"),
                 "amount": number("Only for rules with `amount`, within its min and max"),
             }),
             &["id"],
@@ -404,8 +404,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "off": flag("Answers 503 to everyone"),
                 "access": one_of(&["all", "open", "trusted"], "trusted = only `groups` and full-trust IPs; all = like the folder above it, or everyone; open = everyone, even inside a folder that is only for groups. To close a project except some routes: `open` on those first, then `trusted` on `/*`"),
                 "groups": texts("Group ids that may enter"),
-                "mode": one_of(&["block", "monitor", "off", "project"], "project = like the project"),
-                "body": one_of(&["block", "monitor", "off", "project"], "The same, for request bodies"),
+                "mode": one_of(&["block", "deny", "monitor", "off", "project"], "project = like the project"),
+                "body": one_of(&["block", "deny", "monitor", "off", "project"], "The same, for request bodies"),
                 "skip": texts("Kinds of rules not to check here"),
                 "single": flag("One request at a time per user"),
             }),

@@ -75,10 +75,11 @@ function Tips({ project: p, rules, reload, find, onRules, onClose }: Props & { o
   const done = checks.filter((c) => c.has === 1)
   const fix = async (c: Check) => {
     setBusy(true)
-    const saved = tr(`${c.title}: ahora bloquea`, `${c.title}: now blocking`)
+    const saved = c.id === 'size' ? tr(`${c.title}: ahora rechaza`, `${c.title}: now rejecting`) : tr(`${c.title}: ahora bloquea`, `${c.title}: now blocking`)
     if (c.how === 'rules')
       await saving(async () => {
-        for (const id of c.rules) await api('set-rule', { app: p.id, id, mode: 'block' })
+        // un video grande no es un ataque: se rechaza sin bloquear a nadie
+        for (const id of c.rules) await api('set-rule', { app: p.id, id, mode: id === 'size' ? 'deny' : 'block' })
       }, saved)
     else await act('set-app', { id: p.id, [c.how]: 'block' }, saved)
     await reload()
@@ -114,7 +115,7 @@ function Tips({ project: p, rules, reload, find, onRules, onClose }: Props & { o
                 <span className="-mr-2.5 -mt-1.5 shrink-0">
                   {c.how !== 'traps' ? (
                     <TextButton edits tone="accent" disabled={busy} onClick={() => void fix(c)}>
-                      {tr('Bloquear', 'Block')}
+                      {c.id === 'size' ? tr('Rechazar', 'Reject') : tr('Bloquear', 'Block')}
                     </TextButton>
                   ) : (
                     onRules && (

@@ -372,10 +372,10 @@ impl Scripts {
                 match result {
                     Ok(None) => true,
                     Ok(Some((act, reason))) => {
-                        let act = if rule.mode == Mode::Monitor {
-                            Act::Log
-                        } else {
-                            act
+                        let act = match rule.mode {
+                            Mode::Monitor => Act::Log,
+                            Mode::Deny if act == Act::Ban => Act::Block,
+                            _ => act,
                         };
                         said.push(Said {
                             name: rule.name.clone(),

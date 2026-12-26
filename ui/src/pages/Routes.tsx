@@ -19,6 +19,7 @@ const OPEN = ['open', tr('Todo internet', 'Everyone')] as const
 const MODES = [
   ['', 'Normal'],
   ['block', tr('Bloquear', 'Block')],
+  ['deny', tr('Rechazar', 'Reject')],
   ['monitor', tr('Registrar', 'Log')],
   ['off', tr('Ignorar', 'Ignore')],
 ] as const satisfies readonly (readonly [Mode | '', string])[]
