@@ -355,7 +355,11 @@ fn replay(path: &str) -> Result<(), String> {
         };
         total += 1;
         let agent = quoted.get(5).copied().unwrap_or("");
-        if let Some(hit) = rules::inspect(uri, agent, &|r| !r.strict) {
+        if let Some(hit) = rules::inspect(uri, agent, &|r| !r.strict).or_else(|| {
+            let from = quoted.get(3).and_then(|v| v.parse().ok())?;
+            let headers = hyper::HeaderMap::from_iter([(hyper::header::REFERER, from)]);
+            rules::inspect_headers(&headers, &|r| !r.strict)
+        }) {
             let status = rest.trim().split(' ').next().unwrap_or("").to_string();
             let what = if hit.rule.kind == rules::Kind::Probe {
                 uri.split('?').next().unwrap_or("").into()

@@ -15,6 +15,7 @@ const said = [
   ...all(rust('rules'), String.raw`rule\(\s*"[^"]+",\s*\w+,\s*\w+,\s*TEXT`),
   ...all(rust('rules'), String.raw`\bfile\(\s*"[^"]+",\s*TEXT`),
   ...all(rust('rules'), String.raw`(?:about|detail): TEXT`),
+  ...all(rust('rules'), String.raw`\("errors-\d+", \d+, TEXT\)`),
   ...all(rust('bots'), String.raw`bot\(\s*"[^"]+",\s*TEXT,\s*TEXT`),
   ...all(rust('identity'), String.raw`(?:String::from\(|Err\()TEXT`),
   ...['server', 'team', 'users'].flatMap((f) => all(rust(`cloud/${f}`), String.raw`StatusCode::[A-Z_]+,\s*TEXT`)),

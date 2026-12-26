@@ -22,6 +22,7 @@ use ipnet::IpNet;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
     net::IpAddr,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -34,6 +35,8 @@ const EVENTS_PER_MINUTE: u32 = 20;
 const WANDER_WINDOW: u64 = 5 * MINUTE;
 /// Quien corta antes de la respuesta no suelta el turno: la app puede seguir trabajando.
 const ABANDONED: u64 = 10_000;
+/// Las IP que se recuerdan de cada proyecto para saber si está caído.
+const MAX_HEALTH: usize = 5_000;
 /// Las últimas IP de una cuenta que se recuerdan, o más si su regla cuenta más.
 const SEATS: usize = 50;
 /// Con tantas respuestas buenas bajo una carpeta, lo que sigue es un dato (`/icon/<sitio>`), no una ruta.
@@ -64,6 +67,10 @@ struct Memory {
     /// (proyecto, origen, IP) → hora en que se registró: quien navega con VPN no llena la lista de ataques
     origins: HashMap<(String, &'static str, String), u64>,
     wander: HashMap<(String, IpNet), Wander>,
+    /// (respuesta, proyecto, IP) → desde cuándo, y los intentos distintos que la recibieron
+    errors: HashMap<(u16, String, IpNet), (u64, HashSet<u64>)>,
+    /// Proyecto → a quién le contesta y a quién le falla
+    health: HashMap<String, Health>,
     /// Tokens distintos que no abren sesión, por proyecto e IP
     tokens: HashMap<(String, IpNet), (u64, HashSet<u64>)>,
     /// (proyecto, usuario) → de dónde ha llegado en la última hora
@@ -80,6 +87,40 @@ struct Seat {
     /// Vacío si no se sabe, o si es de una VPN: esa no dice dónde está la persona
     cc: String,
     last: u64,
+}
+
+/// A cuántas IP les contesta una app y a cuáles les falla, en este rato y el anterior. Cada error va aparte: unos
+/// probando claves no hacen parecer caída la app.
+#[derive(Default)]
+struct Health {
+    since: u64,
+    now: (HashSet<IpNet>, HashSet<(u16, IpNet)>),
+    before: (HashSet<IpNet>, HashSet<(u16, IpNet)>),
+}
+
+impl Health {
+    fn add(&mut self, client: IpNet, error: Option<u16>) {
+        let at = now();
+        if at - self.since > WANDER_WINDOW {
+            self.before = std::mem::take(&mut self.now);
+            self.since = at;
+        }
+        if self.now.0.len() < MAX_HEALTH {
+            self.now.0.insert(client);
+            if let Some(code) = error {
+                self.now.1.insert((code, client));
+            }
+        }
+    }
+
+    /// Le contesta ese error a casi todos: el problema es la app, no quien la usa.
+    fn down(&self, code: u16) -> bool {
+        let all = self.now.0.union(&self.before.0).count();
+        let failed = (self.now.1.union(&self.before.1))
+            .filter(|(c, _)| *c == code)
+            .count();
+        failed >= 5 && failed * 2 > all
+    }
 }
 
 /// Lo que le ha respondido la app a una IP en los últimos minutos.
@@ -131,6 +172,25 @@ impl Policy {
         }
     }
 
+    /// Lo que encuentra `look`; si es algo suave, lo más fuerte que haya: una regla que solo registra no tapa a la que
+    /// bloquea.
+    fn strongest(&self, mode: Mode, look: Look) -> Option<Hit> {
+        let hit = look(&|rule| self.applies(rule))?;
+        let act = self.act(mode, hit.rule);
+        let harder = match act {
+            Mode::Monitor if mode.stops() => {
+                look(&|rule| self.applies(rule) && self.act(mode, rule).stops())
+            }
+            _ => None,
+        };
+        let hit = harder.unwrap_or(hit);
+        if mode == Mode::Block && self.act(mode, hit.rule) == Mode::Deny {
+            let worst = look(&|rule| self.applies(rule) && self.act(mode, rule) == Mode::Block);
+            return worst.or(Some(hit));
+        }
+        Some(hit)
+    }
+
     /// Lo del texto del cuerpo: su propio modo, si lo de la dirección detiene algo.
     fn in_body(&self) -> Mode {
         self.body.when(self.mode.stops())
@@ -140,6 +200,9 @@ impl Policy {
         self.rule(rule.id, &store::kind_name(rule.kind)) != Mode::Off
     }
 }
+
+/// Algo que se revisa con las reglas que se le digan.
+type Look<'a> = &'a dyn Fn(&dyn Fn(&'static Rule) -> bool) -> Option<Hit>;
 
 /// Lo que hay que saber para revisar un cuerpo mientras pasa, sin volver al motor.
 pub struct Screen {
@@ -170,7 +233,9 @@ impl Screen {
                 hit = files::embedded(&text, &applies);
                 // los del comienzo ya los vio `check_body`
                 if hit.is_none() && p.at >= rules::MAX_BODY && self.policy.body != Mode::Off {
-                    hit = rules::inspect_body(&text, false, &applies);
+                    let mode = self.policy.in_body();
+                    hit = (self.policy)
+                        .strongest(mode, &|rules| rules::inspect_body(&text, false, rules));
                 }
             }
             let Some(hit) = hit else { continue };
@@ -719,8 +784,12 @@ impl Engine {
         if policy.mode != Mode::Off
             && let Some(hit) = rules::trapped(r.uri, &policy.traps)
                 .filter(|hit| policy.applies(hit.rule))
-                .or_else(|| rules::inspect(r.uri, r.agent, &|rule| policy.applies(rule)))
-                .or_else(|| rules::inspect_headers(r.headers?, &|rule| policy.applies(rule)))
+                .or_else(|| {
+                    policy.strongest(policy.mode, &|rules| {
+                        rules::inspect(r.uri, r.agent, rules)
+                            .or_else(|| rules::inspect_headers(r.headers?, rules))
+                    })
+                })
         {
             return self.caught(r, client, policy.mode, &policy, hit);
         }
@@ -1225,8 +1294,9 @@ impl Engine {
         {
             return None;
         }
-        let hit = rules::inspect_body(body, form, &|rule| policy.applies(rule))?;
-        Some(self.caught(r, client, policy.in_body(), &policy, hit))
+        let mode = policy.in_body();
+        let hit = policy.strongest(mode, &|rules| rules::inspect_body(body, form, rules))?;
+        Some(self.caught(r, client, mode, &policy, hit))
     }
 
     /// Cómo se revisa lo que sube esta petición. `None` = no se revisa.
@@ -1369,6 +1439,61 @@ impl Engine {
         }
     }
 
+    /// Con la respuesta de la app: detiene a quien junta muchos 401, 403 o 500, cada uno con su número. Solo cuentan los
+    /// intentos distintos (dirección, credencial y datos): una pestaña con la sesión vencida repite el mismo miles de
+    /// veces. `body` = el comienzo de lo que se mandó.
+    pub fn answered(&self, r: &Request, status: u16, body: Option<&[u8]>) {
+        let client = ip::client_net(r.ip);
+        let rule = rules::ANSWERS.iter().find(|a| a.1 == status);
+        // antes de los demás candados: nunca dos a la vez
+        let most = rule.map_or(0, |a| self.amount(&r.app.id, a.0));
+        let down = {
+            let mut memory = lock(&self.memory);
+            let health = memory.health.entry(r.app.id.clone()).or_default();
+            health.add(client, rule.map(|a| a.1));
+            let Some((_, code, _)) = rule else { return };
+            let down = health.down(*code);
+            let mut hash = std::hash::DefaultHasher::new();
+            let token = r.headers.and_then(|h| h.get("authorization"));
+            let sent = body.map(|b| (b.len(), &b[..b.len().min(64 * 1024)]));
+            (r.method, r.uri, token.map(|t| t.as_bytes()), sent).hash(&mut hash);
+            let key = (*code, r.app.id.clone(), client);
+            let (since, tries) = memory.errors.entry(key.clone()).or_default();
+            if now() - *since > WANDER_WINDOW {
+                (*since, *tries) = (now(), HashSet::new());
+            }
+            tries.insert(hash.finish());
+            if tries.len() < most {
+                return;
+            }
+            memory.errors.remove(&key);
+            down
+        };
+        let Some((id, code, _)) = rule else { return };
+        let policy = self.policy(r);
+        let mode = policy.rule(id, rules::ERRORS);
+        if down || policy.project == Mode::Off || mode == Mode::Off || self.is_friend(r, &client) {
+            return;
+        }
+        // la respuesta ya salió: aquí no hay qué rechazar
+        let block = policy.project.stops() && mode == Mode::Block;
+        let act = Mode::Block.when(block);
+        let detail = format!("{most} respuestas {code} en 5 minutos");
+        self.record(
+            r,
+            client,
+            id,
+            rules::ERRORS,
+            "path",
+            &detail,
+            action_of(act),
+        );
+        self.found_late(&r.app.id, false);
+        if block {
+            self.ban(r, client, id, rules::ERRORS, detail, false);
+        }
+    }
+
     /// `auth_request` de nginx. `id` es el de la petición: si nginx la repite por dentro, se cuenta una vez.
     pub fn consult(&self, r: &Request, id: &str) -> Verdict {
         if !id.is_empty()
@@ -1403,6 +1528,9 @@ impl Engine {
                 .retain(|_, w| now() - w.since <= WANDER_WINDOW);
             memory
                 .tokens
+                .retain(|_, (since, _)| now() - *since <= WANDER_WINDOW);
+            memory
+                .errors
                 .retain(|_, (since, _)| now() - *since <= WANDER_WINDOW);
             memory.places.retain(|_, seats| {
                 seats.retain(|s| now() - s.last <= HOUR);
@@ -1771,6 +1899,94 @@ pub mod tests {
         assert_eq!(go(&e, "1.1.1.1", "/"), Verdict::Pass);
     }
 
+    fn answers(e: &Engine, ip: &str, status: u16, uri: &str, body: &str) {
+        let r = Request {
+            app: &e.config.apps[0],
+            ip: ip.parse().unwrap(),
+            method: "POST",
+            uri,
+            agent: "x",
+            headers: None,
+            session: Session::None,
+        };
+        e.answered(&r, status, Some(body.as_bytes()));
+    }
+
+    #[test]
+    fn muchos_errores_distintos_bloquean() {
+        let e = engine("");
+        // la app les contesta bien a los demás
+        for i in 0..20 {
+            answers(&e, &format!("9.1.1.{i}"), 200, "/", "");
+        }
+        // una pestaña con la sesión vencida repite lo mismo
+        for _ in 0..500 {
+            answers(&e, "1.1.1.1", 401, "/get", "x");
+        }
+        assert!(e.store().events.is_empty());
+        for i in 0..20 {
+            answers(&e, "1.1.1.2", 401, "/login", &format!("clave{i}"));
+        }
+        assert_eq!(go(&e, "1.1.1.2", "/"), Verdict::Deny);
+        assert_eq!(e.store().state.blocks[0].rule, "errors-401");
+        // cada respuesta tiene su número, y se cuentan aparte
+        for i in 0..19 {
+            answers(&e, "1.1.1.3", 401, "/a", &i.to_string());
+            answers(&e, "1.1.1.3", 403, "/a", &i.to_string());
+            answers(&e, "1.1.1.3", 500, "/a", &i.to_string());
+        }
+        assert_eq!(go(&e, "1.1.1.3", "/"), Verdict::Pass);
+        let own = |f: &dyn Fn(&mut AppSettings)| {
+            f(e.store().state.apps.entry("a".into()).or_default());
+        };
+        own(&|o| {
+            o.amounts.insert("errors-500".into(), 3);
+        });
+        answers(&e, "1.1.1.3", 500, "/a", "otro");
+        assert_eq!(go(&e, "1.1.1.3", "/"), Verdict::Deny);
+        set_rule(&e, "errors-403", Mode::Monitor);
+        for i in 0..50 {
+            answers(&e, "1.1.1.4", 403, "/a", &i.to_string());
+        }
+        assert_eq!(go(&e, "1.1.1.4", "/"), Verdict::Pass);
+        assert_eq!(e.store().events.back().unwrap().rule, "errors-403");
+    }
+
+    #[test]
+    fn si_la_app_esta_caida_no_bloquea_a_nadie() {
+        let e = engine("");
+        for i in 0..40 {
+            for n in 0..10 {
+                answers(&e, &format!("1.1.1.{n}"), 500, "/a", &i.to_string());
+            }
+        }
+        // el primero que junta 30 llega cuando ya les falla a todos
+        assert!(e.store().state.blocks.is_empty());
+        // que muchos prueben claves no tapa a quien junta otros errores
+        let e = engine("");
+        for n in 0..10 {
+            answers(&e, &format!("2.1.1.{n}"), 401, "/login", "x");
+        }
+        for i in 0..30 {
+            answers(&e, "2.1.1.99", 500, "/a", &i.to_string());
+        }
+        assert_eq!(e.store().state.blocks[0].rule, "errors-500");
+    }
+
+    #[test]
+    fn lo_que_solo_registra_no_tapa_lo_que_bloquea() {
+        let e = engine("");
+        // `shell-word` solo registra y va antes que `event-handler`
+        assert_eq!(go(&e, "1.1.1.1", "/?a=;ls;"), Verdict::Pass);
+        assert_eq!(go(&e, "1.1.1.1", "/?a=;ls;&b=<x onerror=1>"), Verdict::Deny);
+        // y lo que solo rechaza no tapa lo que bloquea
+        set_rule(&e, "union-select", Mode::Deny);
+        assert_eq!(go(&e, "1.1.1.2", "/?a=1 union select 2"), Verdict::Deny);
+        assert!(e.store().state.blocks.is_empty());
+        go(&e, "1.1.1.2", "/?a=1 union select 2&b=${jndi:ldap://x}");
+        assert_eq!(e.store().state.blocks[0].rule, "jndi");
+    }
+
     #[test]
     fn cada_cosa_bloquea_lo_suyo() {
         let e = engine("");
@@ -1861,6 +2077,9 @@ pub mod tests {
     #[test]
     fn lo_que_solo_rechazaba_sigue_igual_al_actualizar() {
         let e = engine("");
+        route(&e, "* /sql/*", skip(&["sqli", "operator"]));
+        route(&e, "* /otra/*", skip(&["sqli"]));
+        e.store().state.tools = false;
         for id in ["vpn", "country", "tor", "account-tokens", "flood"] {
             set_rule(&e, id, Mode::Block);
         }
@@ -1879,6 +2098,12 @@ pub mod tests {
         ] {
             assert_eq!(modes[id], mode, "{id}");
         }
+        let skips = |route: &str| again.state.apps["a"].routes[route].skip.join(" ");
+        assert_eq!(
+            skips("* /sql/*"),
+            "sqli operator mongo graphql redis elastic"
+        );
+        assert_eq!(skips("* /otra/*"), "sqli");
     }
 
     #[test]

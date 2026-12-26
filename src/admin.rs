@@ -712,7 +712,9 @@ impl Admin {
                 self.known(&input.app)?;
                 let normal = rules::default_mode(&input.id).ok_or(BAD)?;
                 // se sabe con la respuesta: ya no hay qué rechazar
-                if input.id == rules::SCAN && input.mode == Mode::Deny {
+                let late =
+                    input.id == rules::SCAN || rules::ANSWERS.iter().any(|a| a.0 == input.id);
+                if late && input.mode == Mode::Deny {
                     return Err(BAD);
                 }
                 let mut store = self.engine.store();
@@ -1970,6 +1972,10 @@ impl Admin {
             let mut size = row(rules::SIZE, rules::SIZE, about);
             size["detail"] = json!("Responde 413. En Rutas se puede cambiar para una sola");
             list.push(size);
+            // sin ser el proxy no se ve la respuesta
+            for (id, _, about) in &rules::ANSWERS {
+                list.push(row(id, rules::ERRORS, about));
+            }
         }
         list.push(row(rules::COUNTRY, rules::COUNTRY, "Países"));
         list.push(row(

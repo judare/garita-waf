@@ -218,8 +218,12 @@ pub fn unescape(text: &str) -> String {
                 out.push('\\');
                 rest = &after[1..];
             }
-            (None, Some('n' | 'r' | 't')) => {
-                out.push(' ');
+            (None, Some(c @ ('n' | 'r' | 't'))) => {
+                out.push(match c {
+                    'n' => '\n',
+                    'r' => '\r',
+                    _ => '\t',
+                });
                 rest = &after[1..];
             }
             _ => {

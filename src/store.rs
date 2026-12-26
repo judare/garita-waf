@@ -267,6 +267,8 @@ pub struct Traffic {
 pub struct State {
     /// Ya se separó "Rechazar" de "Bloquear" (`Store::split`)
     pub split: bool,
+    /// Ya se separó lo de cada herramienta de "Operadores" (`Store::tools`)
+    pub tools: bool,
     pub blocks: Vec<Block>,
     pub accounts: Vec<AccountBlock>,
     pub trusted_accounts: Vec<AccountTrust>,
@@ -334,6 +336,7 @@ impl Store {
         };
         store.compact().map_err(|e| e.to_string())?;
         store.split();
+        store.tools();
         store.sweep();
         Ok(store)
     }
@@ -348,6 +351,26 @@ impl Store {
             for (id, mode) in &mut own.rules {
                 if *mode == Mode::Block && rules::only_denied(id) {
                     *mode = Mode::Deny;
+                }
+            }
+        }
+    }
+
+    /// Una ruta que no revisaba "Operadores" tampoco revisa lo de Mongo, que salió de ahí, ni lo de las demás
+    /// herramientas: recibe código a propósito.
+    fn tools(&mut self) {
+        if std::mem::replace(&mut self.state.tools, true) {
+            return;
+        }
+        for own in self.state.apps.values_mut() {
+            for route in own.routes.values_mut() {
+                if !route.skip.iter().any(|k| k == "operator") {
+                    continue;
+                }
+                for kind in rules::TOOLS.map(kind_name) {
+                    if !route.skip.contains(&kind) {
+                        route.skip.push(kind);
+                    }
                 }
             }
         }

@@ -41,14 +41,16 @@ impl Settings {
             return false;
         }
         match e.kind.as_str() {
-            "sqli" | "rce" | "traversal" | "operator" | "xss" | "tool" => true,
+            "sqli" | "rce" | "traversal" | "operator" | "xss" | "tool" | "mongo" | "redis"
+            | "elastic" => true,
             "file" => e.action != Action::Monitored,
             "flood" => e.action == Action::Blocked,
             "custom" => e.action != Action::Monitored,
             "identity" => {
                 e.rule == rules::TOKENS || (e.rule == rules::RACE && e.action != Action::Monitored)
             }
-            "probe" | "scan" => self.all,
+            "errors" => e.action == Action::Blocked,
+            "graphql" | "probe" | "scan" => self.all,
             _ => false,
         }
     }
@@ -117,6 +119,11 @@ fn what(e: &Event) -> &'static str {
         "traversal" => "Salir de la carpeta",
         "operator" => "Operadores",
         "xss" => "XSS",
+        "mongo" => "MongoDB",
+        "graphql" => "GraphQL",
+        "redis" => "Redis",
+        "elastic" => "Elasticsearch",
+        "errors" => "Muchos errores",
         "tool" => "Herramienta de ataque",
         "file" => "Archivo peligroso",
         "flood" => "Exceso de solicitudes",

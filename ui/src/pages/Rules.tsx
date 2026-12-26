@@ -17,8 +17,13 @@ const ABOUT: Record<string, string> = {
   sqli: tr('Meten SQL en un dato para leer o cambiar la base', 'Put SQL in a value to read or change the database'),
   rce: tr('Meten comandos para que el servidor los corra', 'Send commands for the server to run'),
   traversal: tr('Piden archivos por fuera de la app: ../../etc/passwd', 'Ask for files outside the app: ../../etc/passwd'),
-  operator: tr('Meten operadores de Mongo o cambian objetos de JavaScript', 'Send Mongo operators or tamper with JavaScript objects'),
+  operator: tr('Cambian objetos de JavaScript, encabezados internos o el token de la sesión', 'Tamper with JavaScript objects, internal headers or the session token'),
   xss: tr('Meten código para que corra en el navegador de otra persona', "Send code to run in someone else's browser"),
+  mongo: tr('Operadores, cambios y comandos de la base metidos en un dato', 'Database operators, changes and commands inside a value'),
+  graphql: tr('Piden el esquema, o consultas hechas para cargar el servidor', 'They ask for the schema, or send queries made to load the server'),
+  redis: tr('Comandos para Redis metidos en un dato', 'Redis commands inside a value'),
+  elastic: tr('Consultas directas al buscador, o con código', 'Direct queries to the search engine, or with code'),
+  errors: tr('Una IP que junta muchas respuestas de error de tu app en 5 minutos, con un número para cada una. Repetir la misma solicitud cuenta una vez, y si tu app le falla a casi todos no se bloquea a nadie', 'An IP that collects many error answers from your app in 5 minutes, with its own number for each. Repeating the same request counts once, and if your app fails for almost everyone nobody is blocked'),
   tool: tr('Programas de ataque conocidos: sqlmap, nikto', 'Known attack tools: sqlmap, nikto'),
   encoded: tr('Mandan un número como 0x1F o 0b101 para esconder su valor, en la URL o en los datos', 'Send a number as 0x1F or 0b101 to hide its value, in the URL or the data'),
   file: tr('Suben un programa o código, muchas veces como si fuera una foto. Se mira el nombre y el comienzo de cada archivo', 'Upload a program or code, often posing as a photo. The name and the start of each file are checked'),
@@ -30,6 +35,11 @@ const MEANS: Record<Mode, string> = {
   monitor: tr('pasa y queda en Ataques', 'gets in and shows in Attacks'),
   off: tr('no se revisa', 'not checked'),
 }
+
+/** Los tipos que son de una herramienta. */
+const TOOLS = ['mongo', 'graphql', 'redis', 'elastic']
+/** Se saben con la respuesta de la app: ya no hay qué rechazar. */
+const LATE = MODES.filter(([m]) => m !== 'deny')
 
 /** Cuánto dura el bloqueo de una regla. */
 const lasts = (days?: number | null) =>
@@ -55,7 +65,9 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
   const bots = rules.filter((r) => r.kind === 'bot')
   // salen solas cuando la app manda el dato que cada una necesita
   const accounts = rules.filter((r) => r.kind === 'identity')
-  const kinds = [...new Set(rules.filter((r) => !general.includes(r) && !bots.includes(r) && !accounts.includes(r)).map((r) => r.kind))]
+  const errors = rules.filter((r) => r.kind === 'errors')
+  const kinds = [...new Set(rules.filter((r) => ![...general, ...bots, ...accounts, ...errors].includes(r)).map((r) => r.kind))]
+  const tools = kinds.filter((k) => TOOLS.includes(k))
 
   const setPart = async (change: { mode?: Mode; body?: Mode }) => {
     await act('set-app', { id: app, ...change }, tr('Guardado', 'Saved'))
@@ -114,6 +126,25 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
   const inBody = value.strikes_body?.value ?? 10
   const blocksAt =
     value.strikes.value === inBody ? after(inBody) : `${after(value.strikes.value)}; ${tr(`en los datos enviados, ${inBody === 1 ? 'a la primera' : `a las ${inBody}`}`, `in the data sent, ${inBody === 1 ? 'the first time' : `after ${inBody}`}`)}`
+  /** Un tipo, con todas sus reglas adentro. */
+  const group = (kind: string) => {
+    // el nivel exigente se prende adentro: aquí se quedaría encendido sin querer
+    const own = rules.filter((r) => r.kind === kind && !r.strict)
+    const extra = rules.filter((r) => r.kind === kind && r.strict)
+    return (
+      <Line
+        key={kind}
+        icon={kind}
+        title={kindName(kind)}
+        detail={also(ABOUT[kind], own[0] && lasts(own[0].days))}
+        more={extra.some((r) => r.mode !== 'off') ? tr('Exigente', 'Strict') : plural(own.filter((r) => r.id !== 'trap').length, tr('regla', 'rule'), tr('reglas', 'rules'))}
+        count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
+        onCount={() => find({ kind })}
+        onOpen={() => setOpen(kind)}
+        end={<ModeMenu label={kindName(kind)} value={shared(own)} onChange={(m) => void setRules(m === 'off' ? [...own, ...extra] : own, m)} />}
+      />
+    )
+  }
   return (
     <>
       <PageTitle
@@ -216,12 +247,22 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                   />
                 )}
                 {amount(r)}
-                {/* se sabe con la respuesta de la app: ya no hay qué rechazar */}
-                <ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? MODES.filter(([m]) => m !== 'deny') : undefined} onChange={(m) => void setRules([r], m)} />
+                <ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? LATE : undefined} onChange={(m) => void setRules([r], m)} />
               </>
             }
           />
         ))}
+        {errors.length > 0 && (
+          <Line
+            icon="errors"
+            title={tr('Muchos errores de una IP', 'Many errors from one IP')}
+            detail={also(ABOUT.errors, lasts(errors[0]!.days))}
+            more={errors.map((r) => `${r.id.slice(7)}: ${r.amount?.value}`).join(' · ')}
+            onOpen={() => setOpen('errors')}
+            count={errors.reduce((sum, r) => sum + r.count, 0)} onCount={() => find({ kind: 'errors' })}
+            end={<ModeMenu label={tr('Muchos errores de una IP', 'Many errors from one IP')} value={shared(errors)} options={shared(errors) ? LATE : undefined} onChange={(m) => m !== 'deny' && void setRules(errors, m)} />}
+          />
+        )}
       </Table>
 
       {accounts.length > 0 && (
@@ -276,25 +317,13 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
           detail={tr('En una hora, en formularios, JSON y archivos. Si tu app recibe código o texto libre, como un chat, un número bajo puede bloquear a alguien que solo lo pegó', 'Within an hour, in forms, JSON and files. If your app takes code or free text, like a chat, a low number can block someone who only pasted it')}
           end={<>{amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body ?? null })}{value.strikes_body ? <span className="w-[126px] max-sm:hidden" /> : <span className="text-right text-[13px] text-ink-3">{tr('10 · Para cambiarlo, actualiza Garita en el servidor', '10 · To change it, update Garita on the server')}</span>}</>}
         />
-        {kinds.map((kind) => {
-          // el nivel exigente se prende adentro: aquí se quedaría encendido sin querer
-          const own = rules.filter((r) => r.kind === kind && !r.strict)
-          const extra = rules.filter((r) => r.kind === kind && r.strict)
-          return (
-            <Line
-              key={kind}
-              icon={kind}
-              title={kindName(kind)}
-              detail={also(ABOUT[kind], own[0] && lasts(own[0].days))}
-              more={extra.some((r) => r.mode !== 'off') ? tr('Exigente', 'Strict') : plural(own.filter((r) => r.id !== 'trap').length, tr('regla', 'rule'), tr('reglas', 'rules'))}
-              count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
-              onCount={() => find({ kind })}
-              onOpen={() => setOpen(kind)}
-              end={<ModeMenu label={kindName(kind)} value={shared(own)} onChange={(m) => void setRules(m === 'off' ? [...own, ...extra] : own, m)} />}
-            />
-          )
-        })}
+        {kinds.filter((k) => !TOOLS.includes(k)).map(group)}
       </Table>
+      {tools.length > 0 && (
+        <Table title={tr('Por herramienta', 'By tool')} hint={tr('Si tu app recibe consultas de una de estas a propósito, cámbiala aquí o solo en esa ruta.', 'If your app takes queries for one of these on purpose, change it here or only on that route.')}>
+          {tools.map(group)}
+        </Table>
+      )}
       <p className="mt-4 text-[13px] text-ink-3">{tr('Bloquear deja por fuera la IP y los usuarios que la han usado en 30 días; Rechazar solo detiene esa solicitud. Para una sola carpeta o ruta, cámbialo en Rutas.', 'Block keeps out the IP and the users seen on it in 30 days; Reject only stops that request. For a single folder or route, change it in Routes.')}</p>
 
       {editing && (
@@ -359,9 +388,9 @@ export function Rules({ project: p, reload: reloadProject, find }: { project: Pr
                 <Line
                   key={r.id}
                   title={r.about}
-                  detail={<About id={r.id} blocks={r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} days={r.days} />}
+                  detail={open === 'errors' ? tr('Cuántas en 5 minutos. Vacío vuelve al normal', 'How many in 5 minutes. Empty goes back to the default') : <About id={r.id} blocks={r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} days={r.days} />}
                   count={r.count} onCount={() => find({ rule: r.id })}
-                  end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
+                  end={<>{amount(r)}<ModeMenu label={r.about} value={r.mode} options={open === 'errors' ? LATE : undefined} onChange={(m) => void setRules([r], m)} /></>}
                 />
               ))}
           </div>

@@ -367,6 +367,8 @@ impl Proxy {
             strip_hop(res.headers_mut());
         }
         self.engine.wandered(&check, res.status().as_u16());
+        self.engine
+            .answered(&check, res.status().as_u16(), read.as_deref());
         end(seen, res.map(|b| b.boxed()))
     }
 }

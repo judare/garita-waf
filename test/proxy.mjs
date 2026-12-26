@@ -40,6 +40,10 @@ const app = http.createServer(async (req, res) => {
     return res.end();
   }
   if (req.url === "/interna/quien") return whoIs(req, res);
+  if (/^\/e(401|403|500)/.test(req.url)) {
+    for await (const _ of req);
+    return res.writeHead(+req.url.slice(2, 5)).end();
+  }
   if (req.url.startsWith("/pagar")) (running++, most = Math.max(most, running), await new Promise((r) => setTimeout(r, 400)), running--);
   // quien cortó ya no espera respuesta
   if (req.destroyed) return;
@@ -115,6 +119,16 @@ try {
   ok("cuerpo sospechoso solo se anota", r.status === 200);
   ok("ataque rechazado", (await call("/.env", { ip: "6.6.6.6" })).status === 403);
   ok("y su IP bloqueada", (await call("/", { ip: "6.6.6.6" })).status === 403);
+  // con cuántas respuestas de error se bloquea: solo cuentan los intentos distintos
+  const errors = async (code, n, ip, same) => {
+    for (let i = 0; i < n; i++) await call(`/e${code}`, { method: "POST", ip, body: JSON.stringify({ n: same ? 0 : i }), headers: { "content-type": "application/json" } });
+    return (await call("/", { ip })).status;
+  };
+  for (const [code, most] of [[401, 20], [403, 50], [500, 30]]) {
+    ok(`${most - 1} respuestas ${code} pasan`, (await errors(code, most - 1, `41.1.1.${code - 390 & 255}`)) === 200);
+    ok(`${most} respuestas ${code} bloquean`, (await errors(code, most, `41.1.2.${code - 390 & 255}`)) === 403);
+  }
+  ok("la misma solicitud 100 veces con 401 no bloquea", (await errors(401, 100, "41.1.3.1", true)) === 200);
   const check = (uri, ip) => call("/", { port: 5602, ip, headers: { "x-original-uri": uri, "x-original-method": "GET" } }).then((x) => x.status);
   ok("consulta de nginx", (await check("/", "5.5.5.5")) === 204 && (await check("/", "6.6.6.6")) === 403 && (await check("/.git/config", "5.5.5.5")) === 403);
 
@@ -154,7 +168,7 @@ try {
   const api = (action, data) => call(`/${action}`, { socketPath, method: "POST", body: JSON.stringify({ app: "a", ...data }), headers: { "x-client": "8.8.8.8" } });
   ok("el panel solo para su usuario", (statSync(socketPath).mode & 0o777) === 0o600);
   {
-    ok("ve los ataques", (await api("events", {}, token)).json().events.length === 3);
+    ok("ve los ataques", (await api("events", {}, token)).json().events.length === 6);
     const mineOf = async (action, data) => (await api(action, { app: "who", ...data }, token)).json();
     const live0 = (await mineOf("stream", { after: 0, find: { customer: "c1" } })).requests;
     ok("Stream dice de quién es", live0.length > 10 && live0.every((x) => x.who.customerName === "Tienda Uno"), JSON.stringify(live0[0]));

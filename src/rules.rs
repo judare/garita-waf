@@ -19,6 +19,45 @@ const IN_HEADERS: [&str; 7] = [
     "shellshock",
     "strange-charset",
 ];
+/// Y esto, menos en el `Referer` del mismo sitio: ahí está la dirección de una página de la app, que ya se revisó.
+const IN_FOREIGN: [&str; 20] = [
+    "encoded-sql",
+    "js-disguised",
+    "object-gadget",
+    "php-code",
+    "quote-tautology",
+    "react-flight",
+    "reverse-shell",
+    "script-tag",
+    "sensitive-file",
+    "serialized",
+    "sql-admin",
+    "sql-blind",
+    "sql-function",
+    "stacked-query",
+    "template-engine",
+    "template-probe",
+    "text-lookup",
+    "time-based",
+    "union-select",
+    "xml-entity",
+];
+/// Los que miran el nombre de un encabezado o un token abierto: solo tienen sentido aquí.
+const ONLY_HEADERS: [&str; 5] = [
+    "jwt-key-id",
+    "jwt-none",
+    "jwt-remote-key",
+    "method-override",
+    "url-override",
+];
+/// Lo que alguien puede escribir sin mala intención: empieza solo registrando.
+const DOUBTFUL: [&str; 5] = [
+    "html-remote",
+    "jwt-remote-key",
+    "method-override",
+    "shell-word",
+    "sql-condition",
+];
 
 /// El cuerpo se revisa hasta aquí; lo que sigue pasa sin revisar.
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -38,7 +77,15 @@ pub enum Kind {
     File,
     /// Un número escrito para que no lo parezca: 0x1F, 0b101
     Encoded,
+    // --- Lo de una sola herramienta: cada proyecto decide según lo que usa
+    Mongo,
+    Graphql,
+    Redis,
+    Elastic,
 }
+
+/// Los tipos que son de una herramienta. Antes lo de Mongo era de `Operator`.
+pub const TOOLS: [Kind; 4] = [Kind::Mongo, Kind::Graphql, Kind::Redis, Kind::Elastic];
 
 pub struct Rule {
     pub id: &'static str,
@@ -201,11 +248,134 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             r#"__proto__|\bconstructor\]?\[prototype\]|\bconstructor\.prototype\.\w{1,40}=|"constructor"\s{0,10}:\s{0,10}\{\s{0,10}"prototype""#,
         ),
         rule(
-            "nosql-operator",
+            "url-override",
             Operator,
             false,
+            "X-Original-URL: pedir una ruta y entrar a otra",
+            r"(?:^|\n)x-(?:original|rewrite)-url: ",
+        ),
+        rule(
+            "method-override",
+            Operator,
+            false,
+            "X-HTTP-Method-Override: cambiar el método por dentro",
+            r"(?i)(?:^|\n)x-(?:http-)?method(?:-override)?: (?:put|patch|delete|connect|trace)\b",
+        ),
+        rule(
+            "jwt-none",
+            Operator,
+            true,
+            "Token sin firma: alg none",
+            r#"(?i)(?:^|\n)jwt: [^\n]{0,400}"alg"\s{0,5}:\s{0,5}"none""#,
+        ),
+        rule(
+            "jwt-key-id",
+            Operator,
+            true,
+            "Token que ataca con su llave: kid con SQL o ../",
+            r#"(?:^|\n)jwt: [^\n]{0,400}"kid"\s{0,5}:\s{0,5}"[^"\n]{0,200}(?:'|\.\./|/dev/null|[;|`]|\$\()"#,
+        ),
+        rule(
+            "jwt-remote-key",
+            Operator,
+            false,
+            "Token que trae su propia llave: jku, x5u, jwk",
+            r#"(?:^|\n)jwt: [^\n]{0,400}"(?:jku|x5u|jwk)"\s{0,5}:"#,
+        ),
+        // --- MongoDB
+        rule(
+            "nosql-operator",
+            Mongo,
+            false,
             "Operadores de Mongo: $ne, $where",
-            r#""\$(?:where|ne|eq|gte?|lte?|n?in|regex|exists|or|and|not|nor|expr|function|elemMatch)"\s{0,10}:|\[\$(?:where|ne|eq|gte?|lte?|n?in|regex|exists|or|and|not|nor|expr|function|elemMatch)\]"#,
+            r#""\$(?:where|ne|eq|gte?|lte?|n?in|regex|exists|or|and|not|nor|expr|function|elemMatch|all|mod|size|comment|jsonSchema|near(?:Sphere)?|geoWithin|geoIntersects)"\s{0,10}:|\[\$(?:where|ne|eq|gte?|lte?|n?in|regex|exists|or|and|not|nor|expr|function|elemMatch|all|mod|size|comment|jsonSchema)\]"#,
+        ),
+        rule(
+            "mongo-update",
+            Mongo,
+            false,
+            "Cambiar datos: $set, $unset, $inc, $push",
+            r#""\$(?:set|unset|setOnInsert|inc|mul|rename|push|pull|pullAll|addToSet|pop|currentDate)"\s{0,10}:|\[\$(?:set|unset|setOnInsert|inc|mul|rename|push|pull|pullAll|addToSet|pop|currentDate)\]"#,
+        ),
+        rule(
+            "mongo-pipeline",
+            Mongo,
+            false,
+            "Leer otras colecciones: $lookup, $unionWith, $out",
+            r#""\$(?:lookup|graphLookup|unionWith|match|group|project|unwind|facet|merge|out|addFields|replaceRoot|sample|collStats|indexStats|currentOp|listSessions)"\s{0,10}:|\[\$(?:lookup|graphLookup|unionWith|match|group|unwind|facet|merge|out|addFields|replaceRoot)\]"#,
+        ),
+        rule(
+            "mongo-code",
+            Mongo,
+            true,
+            "JavaScript dentro de Mongo: $accumulator, this.password",
+            r#""\$accumulator"\s{0,10}:|['"]\s{0,5}(?:\|\||&&)\s{0,5}!?this\.\w{1,40}|['"]\s{0,5};\s{0,5}return\s{1,5}(?:true|1)\b"#,
+        ),
+        rule(
+            "mongo-command",
+            Mongo,
+            false,
+            "Comandos: dropDatabase, listCollections, mapReduce",
+            r#""(?:dropDatabase|listDatabases|listCollections|createUser|dropUser|grantRolesToUser|mapReduce|getParameter|setParameter)"\s{0,5}:\s{0,5}["\d]|\bdb\.(?:dropDatabase|adminCommand|createUser|\w{1,40}\.(?:drop|remove|deleteMany|mapReduce))\s{0,3}\("#,
+        ),
+        // --- GraphQL: lo que no es una expresión lo mira `graphql`
+        rule(
+            "graphql-introspection",
+            Graphql,
+            false,
+            "Pedir el esquema completo: __schema, __type",
+            r"\b__schema\s{0,10}\{|\b__type\s{0,5}\(\s{0,5}name\b|\bIntrospectionQuery\b",
+        ),
+        rule(
+            "graphql-batch",
+            Graphql,
+            false,
+            "Muchas consultas en una sola solicitud",
+            r#""query"\s{0,5}:"#,
+        ),
+        rule(
+            "graphql-alias",
+            Graphql,
+            false,
+            "El mismo campo repetido con otros nombres",
+            r"\b\w{1,60}\s{0,5}:\s{0,5}([A-Za-z_]\w{0,60})\s{0,5}[({]",
+        ),
+        rule(
+            "graphql-depth",
+            Graphql,
+            false,
+            "Consultas anidadas sin fin",
+            r"\{",
+        ),
+        // --- Redis
+        rule(
+            "redis-protocol",
+            Redis,
+            true,
+            "Redis metido en un dato: *3 $3 SET",
+            r"(?:^|\n)\*\d{1,3}\r?\n\$\d{1,5}\r?\n",
+        ),
+        rule(
+            "redis-command",
+            Redis,
+            false,
+            "Comandos de Redis: FLUSHALL, CONFIG SET, SLAVEOF",
+            r#"(?i)(?:^|[\r\n;]|\\n)\s{0,5}(?:flushall|flushdb|config\s{1,5}set\s{1,5}(?:dir|dbfilename|requirepass|save)\b|(?:slaveof|replicaof)\s{1,5}[\w.-]{1,80}\s{1,5}\d|module\s{1,5}load\s{1,5}/|bgrewriteaof)|\bredis\.p?call\s{0,3}\("#,
+        ),
+        // --- Elasticsearch
+        rule(
+            "elastic-api",
+            Elastic,
+            true,
+            "Rutas de Elasticsearch: /_search, /_bulk, /_cat",
+            r"(?i)^(?:/[\w.*,-]{1,80})?/_(?:search|msearch|bulk|mapping|cat|cluster|nodes|snapshot|aliases|delete_by_query|update_by_query|sql|plugins|security)(?:/|$)",
+        ),
+        rule(
+            "elastic-script",
+            Elastic,
+            false,
+            "Código en una consulta de Elasticsearch: script",
+            r#""script(?:_fields)?"\s{0,5}:\s{0,5}\{[^{}]{0,200}"(?:source|inline|lang)"\s{0,5}:|"match_all"\s{0,5}:\s{0,5}\{\s{0,5}\}|"query_string"\s{0,5}:\s{0,5}\{"#,
         ),
         // --- SQL
         rule(
@@ -284,6 +454,27 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             false,
             "HAVING 1=1",
             r#"(?i)\bhaving\s{1,10}\(?\s{0,5}(?:['"]?\d{1,9}['"]?\s{0,5}=\s{0,5}['"]?\d|'\w{0,20}'\s{0,5}=\s{0,5}')"#,
+        ),
+        rule(
+            "sql-blind",
+            Sqli,
+            true,
+            "Sacar datos letra por letra: ASCII(SUBSTR(…))",
+            r#"(?i)\b(?:ascii|ord|hex)\s{0,5}\(\s{0,5}(?:substr(?:ing)?|mid)\s{0,5}\(|\b(?:substr(?:ing)?|mid)\s{0,5}\(\s{0,5}(?:\(\s{0,5}select\b|(?:user|database|version|current_user)\s{0,3}\()|\b(?:or|and|xor|\|\|)\s{1,5}if\s{0,5}\(\s{0,5}\d{1,9}\s{0,5}=\s{0,5}\d|\brandomblob\s{0,5}\(\s{0,5}\d{5,}|(?:\|\||\brlike\b|\bregexp\b)\s{0,5}\(\s{0,5}select\b|\bselect\s{1,5}(?:version|current_user|database|pg_sleep)\s{0,3}\("#,
+        ),
+        rule(
+            "sql-admin",
+            Sqli,
+            true,
+            "Funciones de administración: COPY … PROGRAM, DBMS_…",
+            r#"(?i)\bcopy\s{1,5}\w{1,60}\s{0,5}(?:\([^)]{0,100}\)\s{0,5})?(?:to|from)\s{1,5}program\b|\bprocedure\s{1,5}analyse\s{0,3}\(|\bdbms_\w{1,40}\.\w{1,60}\s{0,3}\(|\blo_(?:import|export)\s{0,3}\("#,
+        ),
+        rule(
+            "sql-condition",
+            Sqli,
+            false,
+            "Condiciones raras: ' OR 1 IN (1), ' OR NOT 1=2",
+            r#"(?i)['"]\s{0,5}\)?\s{0,5}(?:or|and|xor|\|\||&&)\s{1,5}(?:not\s{1,5})?(?:exists\s{0,5}\(|\w{1,40}\s{1,5}(?:not\s{1,5})?in\s{0,5}\(|\d{1,9}\s{1,5}between\s{1,5}\d|\w{1,40}\s{1,5}is\s{1,5}(?:not\s{1,5})?null\b|not\s{1,5}\d|\d{1,9}\s{0,5}(?:=\s{0,5}\d|--|#|$)|\w{1,40}\s{0,3}\()"#,
         ),
         rule(
             "ldap-xpath",
@@ -435,6 +626,27 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             r"__(?:globals|builtins|subclasses|mro|import)__|\{\{[^{}]{0,80}(?:\.__class__|\bconfig\.items|\bself\._|request\.application)|<%=\s{0,5}\d{1,4}\s{0,5}\*",
         ),
         rule(
+            "shell-chain",
+            Rce,
+            false,
+            "Comandos encadenados: ; rm -rf /, $(sleep 5), ; bash -c",
+            r#"(?i)(?:[;|`&\n]|\$\()\s{0,5}(?:rm\s{1,5}-[rf]{1,2}\s{1,5}[/~*.]|(?:ba|z|da|k)?sh\s{1,5}-c\s|python[23]?\s{1,5}-c\s|perl\s{1,5}-e\s|php\s{1,5}-r\s|node\s{1,5}-e\s|ruby\s{1,5}-e\s)|(?:[;|`&]|\$\()\s{0,5}sleep\s{1,5}\d{1,4}\s{0,5}(?:$|[;|`)&#\n"])|\b[a-z]{1,6}(?:''|\\)[a-z]{1,6}\s{1,3}/(?:etc|proc|var|home|root)/"#,
+        ),
+        rule(
+            "shell-word",
+            Rce,
+            false,
+            "Comandos cortos: ; ls, | id, && env",
+            r#"(?i)(?:[;|`&]|\$\()\s{0,5}(?:ls(?:\s{1,3}-[a-z]{1,5})?(?:\s{1,3}/\S{0,80})?|id|env|dir|pwd|ps(?:\s{1,3}(?:aux|-ef))?|hostname|netstat(?:\s{1,3}-\w{1,6})?|ping\s{1,3}\S{1,80})\s{0,5}(?:$|[;|`)&#\n"])|(?:^|")\n(?:id|whoami|ls|env)\n"#,
+        ),
+        rule(
+            "template-engine",
+            Rce,
+            true,
+            "Motores de plantillas: Jinja, Velocity, Smarty, Vue",
+            r#"(?i)\{\{[^{}]{0,80}(?:\.constructor\s{0,3}[.(]|\bconstructor\.constructor|\b(?:cycler|joiner|lipsum|namespace)\.|\.__init__)|\{\{\s{0,5}\d{1,4}\s{0,5}\*\s{0,5}['"]\d|#set\s{0,3}\(\s{0,3}\$\w{1,40}\s{0,3}=|\{/?php\}|\{%\s{0,5}(?:debug\s{0,5}%|print\s{0,3}\()|[*@~]\{\s{0,3}\d{1,4}\s{0,3}\*\s{0,3}\d{1,4}\s{0,3}\}|\$\{\s{0,3}T\s{0,3}\("#,
+        ),
+        rule(
             "internal-address",
             Rce,
             false,
@@ -498,6 +710,27 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Páginas metidas en un dato: data:text/html",
             r#"(?i)\bdata:(?:text/html|application/xhtml\+xml)\s{0,5}[;,]|<\s{0,5}base\s[^>]{0,80}\bhref\s{0,5}=|<\s{0,5}meta\s[^>]{0,80}http-equiv\s{0,5}=\s{0,5}["']?refresh"#,
         ),
+        rule(
+            "js-disguised",
+            Xss,
+            false,
+            "javascript: escondido: java&#115;cript:, vbscript:",
+            r"(?i)\bjava(?:&(?:#x?[0-9a-f]{1,6}|tab|newline);?|\t|\\t){1,5}s?cript\s{0,5}:|\bjavascript(?:&colon;|&#x?0{0,5}(?:58|3a);?)|\bvbscript\s{0,5}:\s{0,5}\w{1,40}\s{0,3}\(",
+        ),
+        rule(
+            "js-breakout",
+            Xss,
+            false,
+            "Salirse de un texto en JavaScript: ';alert(1)//",
+            r#"(?i)['"][;)}+*-]{1,4}(?:alert|confirm|prompt|eval)\s{0,3}[(`]|\$\{\s{0,3}(?:alert|confirm|prompt|eval)\s{0,3}\("#,
+        ),
+        rule(
+            "html-remote",
+            Xss,
+            false,
+            "HTML que trae cosas de otro sitio: <form>, <link>, @import",
+            r#"(?i)<\s{0,3}form\b[^>]{0,200}\baction\s{0,3}=\s{0,3}["']?(?:https?:)?//|<\s{0,3}link\b[^>]{0,200}\bhref\s{0,3}=|<\s{0,3}style\b[^>]{0,80}>[^<]{0,200}@import|\bxlink:href\s{0,3}=\s{0,3}["']?data:|<\s{0,3}use\b[^>]{0,80}\bhref\s{0,3}=\s{0,3}["']?(?:data:|https?:)"#,
+        ),
         // --- Números disfrazados
         rule(
             "encoded-sql",
@@ -545,19 +778,74 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     ]
 });
 
-/// Los encabezados, menos los que ya se revisan aparte y las credenciales.
+/// Los encabezados con su nombre, menos el `User-Agent`, que se revisa aparte. Van como llegaron, como los leería la app,
+/// y con los tokens abiertos.
 pub fn inspect_headers(
     headers: &HeaderMap,
     allowed: &dyn Fn(&'static Rule) -> bool,
 ) -> Option<Hit> {
-    let mut all = String::new();
+    let host = headers.get("host").and_then(|h| h.to_str().ok());
+    let (mut all, mut own) = (String::new(), String::new());
     for (name, value) in headers {
-        if !matches!(name.as_str(), "user-agent" | "authorization" | "cookie") {
-            all.push_str(&String::from_utf8_lossy(value.as_bytes()));
-            all.push('\n');
+        if name == "user-agent" {
+            continue;
+        }
+        let value = String::from_utf8_lossy(value.as_bytes());
+        let mine = name == "referer" && host.is_some_and(|host| from_host(&value, host));
+        let to = if mine { &mut own } else { &mut all };
+        to.push_str(&format!("{name}: {value}\n"));
+        if value.contains('%') {
+            to.push_str(&decode(&value, false));
+            to.push('\n');
+        }
+        for token in tokens(&value) {
+            to.push_str(&format!("jwt: {token}\n"));
         }
     }
-    scan(&all, Part::Headers, allowed)
+    let strict = |rule: &'static Rule| IN_HEADERS.contains(&rule.id) && allowed(rule);
+    let foreign = |rule: &'static Rule| {
+        (IN_FOREIGN.contains(&rule.id) || ONLY_HEADERS.contains(&rule.id)) && allowed(rule)
+    };
+    scan(&all, Part::Headers, &|r| strict(r) || foreign(r))
+        .or_else(|| scan(&own, Part::Headers, &strict))
+}
+
+/// ¿Esta dirección es de este dominio?
+fn from_host(url: &str, host: &str) -> bool {
+    let rest = url.split_once("://").map_or("", |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next() == Some(host)
+}
+
+/// El comienzo de cada JWT que haya, abierto: dice con qué se firma y con cuál llave.
+fn tokens(value: &str) -> Vec<String> {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(ey[JA-Z][A-Za-z0-9_-]{8,2000})\.[A-Za-z0-9_-]*\.")
+            .expect("expresión válida")
+    });
+    let found = TOKEN.captures_iter(value).take(5);
+    found
+        .map(|c| unbase64url(&c[1]).replace(['\n', '\r'], " "))
+        .collect()
+}
+
+fn unbase64url(text: &str) -> String {
+    let (mut out, mut bits, mut have) = (vec![], 0u32, 0);
+    for b in text.bytes() {
+        let six = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' => 62,
+            _ => 63,
+        };
+        bits = bits << 6 | u32::from(six);
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Una ruta que no existe y que el proyecto puso para atrapar a quien la busque.
@@ -601,6 +889,14 @@ pub fn hits_path(rule: &'static Rule, path: &str) -> bool {
 pub const FLOOD: &str = "flood";
 /// Pedir a ciegas rutas que no existen (`Engine::wandered`).
 pub const SCAN: &str = "scan";
+/// Tipo de las tres que cuentan las respuestas de error de la app (`Engine::answered`).
+pub const ERRORS: &str = "errors";
+/// Cuáles, y qué respuesta cuenta cada una.
+pub static ANSWERS: [(&str, u16, &str); 3] = [
+    ("errors-401", 401, "Sin sesión o clave mala: 401"),
+    ("errors-403", 403, "Sin permiso: 403"),
+    ("errors-500", 500, "La app falla: 500"),
+];
 /// Cuerpos más grandes de tantos MB. Nadie sabe de antemano cuánto sube cada app: empieza solo registrando.
 pub const SIZE: &str = "size";
 /// Bloqueo por país. Apagado hasta que el proyecto lo pida.
@@ -697,7 +993,10 @@ const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
 pub const STRIKES: &str = "strikes";
 /// Los que llegan en el cuerpo van aparte: ahí cabe el código que alguien pega en un chat.
 pub const BODY_STRIKES: &str = "strikes-body";
-pub static AMOUNTS: [Amount; 7] = [
+pub static AMOUNTS: [Amount; 10] = [
+    amount("errors-401", 20, 3, 500),
+    amount("errors-403", 50, 3, 500),
+    amount("errors-500", 30, 3, 500),
     amount(SIZE, 50, 1, 10_000),
     amount(STRIKES, 3, 1, 20),
     amount(BODY_STRIKES, 10, 1, 100),
@@ -739,7 +1038,7 @@ pub fn default_mode(id: &str) -> Option<Mode> {
     if id == SIZE {
         return Some(Mode::Monitor);
     }
-    if [FLOOD, SCAN].contains(&id) {
+    if [FLOOD, SCAN].contains(&id) || ANSWERS.iter().any(|a| a.0 == id) {
         return Some(Mode::Block);
     }
     // detrás de un proveedor hay mucha gente común
@@ -751,7 +1050,7 @@ pub fn default_mode(id: &str) -> Option<Mode> {
         return Some(Mode::Monitor);
     }
     // hay apps que los usan: colores, máscaras, contratos
-    if id == "encoded-number" {
+    if id == "encoded-number" || DOUBTFUL.contains(&id) {
         return Some(Mode::Monitor);
     }
     if let Some(rule) = find(id) {
@@ -759,6 +1058,8 @@ pub fn default_mode(id: &str) -> Option<Mode> {
             _ if rule.strict => Mode::Off,
             // es un dato mal escrito: no dice que la IP ataque
             Kind::Encoded => Mode::Deny,
+            // también lo hacen los programas de quien desarrolla
+            Kind::Graphql => Mode::Deny,
             _ => Mode::Block,
         });
     }
@@ -775,7 +1076,7 @@ pub fn default_mode(id: &str) -> Option<Mode> {
 
 /// Lo que decide cada proyecto sobre quién entra, y no un ataque: bloquea solo ahí, y repetirlo no lo alarga.
 pub fn is_policy(kind: &str) -> bool {
-    [COUNTRY, NETWORK, SIZE, IDENTITY, bots::KIND].contains(&kind)
+    [COUNTRY, NETWORK, SIZE, IDENTITY, ERRORS, bots::KIND].contains(&kind)
         || ORIGINS.iter().any(|o| o.id == kind)
 }
 
@@ -800,7 +1101,7 @@ pub fn ban_days(rule: &str, kind: &str, body: bool) -> Option<u64> {
     }
     match kind {
         "rce" | "tool" => None,
-        "sqli" | "traversal" | "operator" => Some(30),
+        "sqli" | "traversal" | "operator" | "mongo" | "redis" | "elastic" => Some(30),
         "probe" | "xss" | "file" | "tor" => Some(7),
         _ if rule == "bot-fake" => Some(7),
         _ => Some(1),
@@ -817,6 +1118,7 @@ pub fn skippable(kind: &str) -> bool {
         NETWORK,
         CUSTOM,
         IDENTITY,
+        ERRORS,
         bots::KIND,
     ]
     .contains(&kind)
@@ -869,14 +1171,25 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
         let applies = match part {
             // `/color/0xff` es parte de la dirección, no un dato
             Part::Path => !matches!(rule.kind, Kind::Tool | Kind::Encoded),
-            Part::Agent => matches!(rule.kind, Kind::Tool | Kind::Rce),
-            Part::Headers => IN_HEADERS.contains(&rule.id),
+            // `U; id;` en un navegador es el idioma, no un comando
+            Part::Agent => {
+                matches!(rule.kind, Kind::Tool | Kind::Rce) && rule.id != "shell-word"
+                    || IN_FOREIGN.contains(&rule.id)
+            }
+            Part::Headers => true,
             Part::Query => !rule.path_only && rule.kind != Kind::Tool,
             // quien pega una respuesta HTTP en un texto no está metiendo encabezados
             Part::Body => !rule.path_only && rule.kind != Kind::Tool && rule.id != CRLF,
         };
+        // las rutas de Elasticsearch solo son eso en la ruta
+        let applies = applies
+            && (part == Part::Headers || !ONLY_HEADERS.contains(&rule.id))
+            && (part == Part::Path || rule.id != "elastic-api");
         if !applies || rule.kind == Kind::File || !allowed(rule) {
             return None;
+        }
+        if rule.kind == Kind::Graphql && rule.id != "graphql-introspection" {
+            return graphql(rule, text).map(|sample| Hit { rule, part, sample });
         }
         // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
         let found = if rule.id == "numeric-tautology" {
@@ -889,14 +1202,62 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
             let mut all = rule.re.find_iter(text);
             all.find(|m| !m.as_str().starts_with("/.well-known"))
         }?;
-        let sample = found
-            .as_str()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_SAMPLE)
-            .collect();
+        let sample = clip(found.as_str());
         Some(Hit { rule, part, sample })
     })
+}
+
+/// Cuántas consultas en una solicitud, cuántas veces el mismo campo y cuántas llaves abiertas son demasiadas.
+const GRAPHQL_MOST: usize = 10;
+const GRAPHQL_ALIASES: usize = 20;
+const GRAPHQL_DEPTH: usize = 15;
+
+/// Lo de GraphQL que hay que contar. Solo en lo que parece una consulta: un JSON hondo o una lista larga son normales.
+fn graphql(rule: &'static Rule, text: &str) -> Option<String> {
+    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?:^|"query"\s{0,5}:\s{0,5}"|\bquery=)\s{0,20}(?:\\n|\s){0,20}(?:\{\s{0,10}[A-Za-z_]|(?:query|mutation|subscription)\b[^{]{0,300}\{)"#,
+        )
+        .expect("expresión válida")
+    });
+    if !QUERY.is_match(text) {
+        return None;
+    }
+    match rule.id {
+        "graphql-batch" => {
+            let n = QUERY.find_iter(text).count();
+            (text.trim_start().starts_with('[') && n > GRAPHQL_MOST)
+                .then(|| format!("{n} consultas"))
+        }
+        "graphql-alias" => {
+            let mut fields = std::collections::HashMap::<&str, usize>::new();
+            for c in rule.re.captures_iter(text) {
+                let n = fields.entry(c.get(1)?.as_str()).or_default();
+                *n += 1;
+                if *n > GRAPHQL_ALIASES {
+                    return Some(clip(&c[1]));
+                }
+            }
+            None
+        }
+        _ => {
+            let mut open = 0usize;
+            let deep = text.bytes().any(|b| {
+                match b {
+                    b'{' => open += 1,
+                    b'}' => open = open.saturating_sub(1),
+                    _ => {}
+                }
+                open > GRAPHQL_DEPTH
+            });
+            deep.then(|| format!("{GRAPHQL_DEPTH} niveles"))
+        }
+    }
+}
+
+fn clip(text: &str) -> String {
+    let shown = text.chars().filter(|c| !c.is_control());
+    shown.take(MAX_SAMPLE).collect()
 }
 
 /// Lo primero sospechoso en la ruta, la consulta o el `User-Agent`.
@@ -1069,6 +1430,126 @@ mod tests {
             let hit = inspect_body(part, false, &|_| true).map(|h| h.rule.id);
             println!("{size} KB: {:?} {hit:?}", at.elapsed());
         }
+    }
+
+    #[test]
+    fn encabezados() {
+        let look = |name: &'static str, value: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("host", "a.co".parse().unwrap());
+            h.insert(name, value.parse().unwrap());
+            inspect_headers(&h, &|r| !r.strict).map(|h| h.rule.id)
+        };
+        let jwt = |json: &str| {
+            let abc = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let mut out = String::from("Bearer ");
+            for c in json.as_bytes().chunks(3) {
+                let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+                let part = (0..=c.len()).map(|i| abc[(n >> (18 - 6 * i) & 63) as usize] as char);
+                out.extend(part);
+            }
+            out + ".e30.x"
+        };
+        for (name, value, rule) in [
+            ("cookie", "s=1' OR '1'='1", "quote-tautology"),
+            ("cookie", "s=1%27%20union%20select%201", "union-select"),
+            ("cookie", "s=${jndi:ldap://x/a}", "jndi"),
+            ("authorization", "Bearer ${jndi:ldap://x/a}", "jndi"),
+            ("referer", "https://x.co/?q=%3Cscript%3E", "script-tag"),
+            ("x-forwarded-for", "1' or sleep(5)-- ", "time-based"),
+            ("x-original-url", "/admin", "url-override"),
+            ("x-http-method-override", "DELETE", "method-override"),
+            (
+                "authorization",
+                &jwt(r#"{"alg":"none","typ":"JWT"}"#),
+                "jwt-none",
+            ),
+            (
+                "cookie",
+                &jwt(r#"{"alg":"HS256","kid":"../../dev/null"}"#),
+                "jwt-key-id",
+            ),
+            (
+                "authorization",
+                &jwt(r#"{"alg":"RS256","jku":"https://x.co"}"#),
+                "jwt-remote-key",
+            ),
+        ] {
+            assert_eq!(look(name, value), Some(rule), "{name}: {value}");
+        }
+        for (name, value) in [
+            (
+                "cookie",
+                "_ga=GA1.1.2; prefs={%22a%22:%22b%22}; n=O'Brien; t=a|b|c",
+            ),
+            (
+                "referer",
+                "https://a.co/editor?q=select%20a%20union%20select%201",
+            ),
+            ("referer", "https://google.com/search?q=select+a+plan;b=1"),
+            (
+                "sec-ch-ua",
+                r#""Google Chrome";v="159", "Not)A;Brand";v="8""#,
+            ),
+            ("accept", "text/html,*/*;q=0.8"),
+            (
+                "authorization",
+                &jwt(r#"{"alg":"RS256","typ":"JWT","kid":"a1/b2+c=="}"#),
+            ),
+            ("authorization", "Basic YTpi"),
+        ] {
+            assert_eq!(look(name, value), None, "{name}: {value}");
+        }
+        assert_eq!(hit("/x?q=x-original-url:+/a"), None);
+    }
+
+    #[test]
+    fn cada_herramienta() {
+        let body = |b: &str| inspect_body(b, false, &|r| !r.strict).map(|h| h.rule.id);
+        let many = |one: &str, n: usize| vec![one; n].join(",");
+        for (text, rule) in [
+            (r#"{"a":{"$size":1}}"#.to_string(), "nosql-operator"),
+            (r#"{"$set":{"admin":true}}"#.into(), "mongo-update"),
+            (r#"[{"$lookup":{"from":"users"}}]"#.into(), "mongo-pipeline"),
+            ("' || this.password.match(/a/)//".into(), "mongo-code"),
+            ("db.users.drop()".into(), "mongo-command"),
+            (
+                r#"{"query":"{__schema{types{name}}}"}"#.into(),
+                "graphql-introspection",
+            ),
+            (
+                format!("[{}]", many(r#"{"query":"{a}"}"#, 11)),
+                "graphql-batch",
+            ),
+            (
+                format!(r#"{{"query":"{{{}}}"}}"#, many("x1:login(p:1){a}", 21)),
+                "graphql-alias",
+            ),
+            (
+                format!(r#"{{"query":"{}{}"}}"#, "{a".repeat(20), "}".repeat(20)),
+                "graphql-depth",
+            ),
+            ("FLUSHALL".into(), "redis-command"),
+            ("*1\r\n$8\r\nFLUSHALL\r\n".into(), "redis-protocol"),
+            (r#"{"query":{"match_all":{}}}"#.into(), "elastic-script"),
+        ] {
+            assert_eq!(body(&text), Some(rule), "{text}");
+        }
+        assert_eq!(hit("/_search"), Some("elastic-api"));
+        assert_eq!(hit("/logs-2026/_search?q=*"), Some("elastic-api"));
+        for text in [
+            format!("[{}]", many(r#"{"name":"a","query":"zapatos"}"#, 30)),
+            "{\"a\":".repeat(40) + "1" + &"}".repeat(40),
+            r#"{"query":"query A($id:ID!){user(id:$id){name posts{title}}}","variables":{"id":1}}"#
+                .into(),
+            r#"{"query":"zapatos rojos","filter":{"size":40}}"#.into(),
+            "El precio es $set 20 y el grupo $group".into(),
+            "Usamos redis y mongo, no hagas flushall en producción".into(),
+        ] {
+            assert_eq!(body(&text), None, "{text}");
+        }
+        assert_eq!(hit("/_next/static/a.js"), None);
+        assert_eq!(hit("/x?u=/_search"), None);
     }
 
     #[test]
