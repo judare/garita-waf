@@ -38,7 +38,7 @@ export default defineConfig(({ mode }) => ({
     },
   ],
   // en local, la API es la del cloud de esta máquina o la que diga `WAF_API` en `ui/.env.local`. Con uno real, bloquear es de verdad
-  server: { port: 5190, proxy: Object.fromEntries(['/api', '/flags'].map((path) => [path, api(mode)])) },
+  server: { port: 5190, proxy: Object.fromEntries(['/api', '/flags', '/icons'].map((path) => [path, api(mode)])) },
   build: {
     modulePreload: false,
     chunkSizeWarningLimit: 1200,
