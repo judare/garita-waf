@@ -152,7 +152,7 @@ Your own cloud:
 
 1. `WAF_SSH="ssh …" deploy/cloud/deploy.sh`. The first time it leaves `/etc/garita/garita.toml` for you to fill in.
 2. Your Resend key, in `/etc/garita/resend.key` (owned by root, mode 600). The domain in `from` must be verified there.
-3. `deploy/cloud/nginx.conf` in the `server` of its domain, and `sudo systemctl enable --now garita-cloud`.
+3. `deploy/cloud/nginx.conf` as the site of its domain (put yours in; it says how to get the certificate), and `sudo systemctl enable --now garita-cloud`.
 4. Once your account exists, `signup = false` if you do not want anyone else to sign up.
 
 ## Development
