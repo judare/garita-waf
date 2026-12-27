@@ -169,19 +169,17 @@ export function AgentSheet({ agent, home, reload, onClose }: { agent: Agent; hom
             </span>
           </Part>
         </form>
-        {home.mail && (
-          <div className="space-y-3">
-            <Switch on={agent.watch} onChange={(watch) => void save('watch-agent', { watch }, watch ? tr('Te avisamos si se desconecta', 'We will tell you if it goes offline') : tr('Sin ese aviso', 'That alert is off'))}>
-              {tr('Avisarme si se desconecta', 'Tell me if it goes offline')}
-              <span className="block text-[12.5px] text-ink-3">{tr('Un correo si pasa 5 minutos sin conectarse', 'An email after 5 minutes without a connection')}</span>
-            </Switch>
-            {agent.online && (
-              <div className="-ml-2.5">
-                <TextButton tone="accent" onClick={() => (lookAt(id), setAlerts(true))}>{tr('Avisos de ataques', 'Attack alerts')}</TextButton>
-              </div>
-            )}
-          </div>
-        )}
+        <div className="space-y-3">
+          <Switch on={agent.watch} onChange={(watch) => void save('watch-agent', { watch }, watch ? tr('Te avisamos si se desconecta', 'We will tell you if it goes offline') : tr('Sin ese aviso', 'That alert is off'))}>
+            {tr('Avisarme si se desconecta', 'Tell me if it goes offline')}
+            <span className="block text-[12.5px] text-ink-3">{tr('Si pasa 5 minutos sin conectarse', 'After 5 minutes without a connection')}</span>
+          </Switch>
+          {agent.online && (
+            <div className="-ml-2.5">
+              <TextButton tone="accent" onClick={() => (lookAt(id), setAlerts(true))}>{tr('Avisos de ataques', 'Attack alerts')}</TextButton>
+            </div>
+          )}
+        </div>
         <Part label={tr('Llave', 'Key')}>
           <p className="text-[13px] leading-5 text-ink-3">{tr('Si se filtró o cambias de máquina, saca otra. La de ahora deja de servir al instante, y hay que correr el instalador con la nueva.', 'If it leaked or you are moving to another machine, get a new one. The current one stops working right away, and the installer must be run with the new one.')}</p>
           <div className="-ml-2.5 pt-1">

@@ -48,6 +48,8 @@ const MEANS: Record<Mode, string> = {
 const TOOLS = ['mongo', 'graphql', 'redis', 'elastic']
 /** Se saben con la respuesta de la app: ya no hay qué rechazar. */
 const LATE = MODES.filter(([m]) => m !== 'deny')
+/** Las que solo registran. */
+const QUIET = MODES.filter(([m]) => !stops(m))
 
 /** Cuánto dura el bloqueo de una regla. */
 const lasts = (days?: number | null) =>
@@ -67,7 +69,7 @@ const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent'
 const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
 /** Todas, con su nombre, para buscarlas. */
 export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
-  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'honeypot'].includes(r.kind))
+  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'fields', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'honeypot'].includes(r.kind))
   const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
   return [
     ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
@@ -107,7 +109,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, r
     row?.scrollIntoView({ block: 'center' })
     row?.animate([{ backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' }, { backgroundColor: 'transparent' }], { duration: 1800, easing: 'ease-out' })
   }, [ready])
-  const general = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin'].includes(r.kind))
+  const general = rules.filter((r) => ['flood', 'scan', 'size', 'fields', 'country', 'network', 'reputation', 'origin'].includes(r.kind))
   const bots = rules.filter((r) => r.kind === 'bot')
   // salen solas cuando la app manda el dato que cada una necesita
   const accounts = rules.filter((r) => r.kind === 'identity')
@@ -325,6 +327,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, r
             warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
             count={r.count} onCount={() => find({ rule: r.id })}
             mode={r.mode}
+            more={r.routes === undefined || r.mode === 'off' ? undefined : r.routes ? tr(`Conoce ${plural(r.routes, 'ruta', 'rutas')}`, `Knows ${plural(r.routes, 'route', 'routes')}`) : tr('Aprendiendo: toma 3 días', 'Learning: takes 3 days')}
             number={
               r.limit !== undefined ? (
                 <NumberField key={r.limit} label={r.about} value={r.limit} min={30} className="!w-[72px] max-sm:!w-[56px]" onSave={(n) => void setLimit(n)} />
@@ -332,7 +335,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, r
                 amount(r)
               )
             }
-            end={<ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? LATE : undefined} onChange={(m) => void setRules([r], m)} />}
+            end={<ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? LATE : r.id === 'fields' ? QUIET : undefined} onChange={(m) => void setRules([r], m)} />}
           />
         ))}
         {errors.length > 0 && (

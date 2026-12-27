@@ -67,6 +67,8 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M10 2.3v4M10 13.7v4M2.3 10h4M13.7 10h4" />
     </>
   ),
+  // renglones, y uno más
+  fields: <path d="M3 5h14M3 10h7M3 15h7M14.5 10v5.6M11.7 12.8h5.6" />,
   // hoja con aviso
   file: <path d="M11.6 2.7H6.4a2 2 0 0 0-2 2v10.6a2 2 0 0 0 2 2h7.2a2 2 0 0 0 2-2V6.7zM11.6 2.7v4h4M10 9.4v2.8M10 14.6v.01" />,
   // capas de cebolla

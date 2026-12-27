@@ -1,6 +1,7 @@
 //! El cloud: donde se registra la gente, saca la llave de cada agente y abre su panel. Lo que ese panel muestra vive en
 //! el servidor del agente: aquí pasa (`hub.rs`), pero no se guarda. Si el cloud se cae, los agentes protegen igual.
 
+pub mod chat;
 pub mod files;
 pub mod hub;
 pub mod lessons;
@@ -55,6 +56,9 @@ pub struct Config {
     pub agents_per_user: usize,
     /// Sin esto no hay avisos, y las cuentas entran sin confirmar el correo
     pub mail: Option<Mail>,
+    /// Para las pruebas: a dónde se manda lo de Telegram, Slack y Discord, en vez de `https://`
+    #[serde(default)]
+    pub chats: String,
     /// De dónde sale la última versión del agente. Vacío: no se busca
     #[serde(default = "releases")]
     pub releases: String,
@@ -137,6 +141,7 @@ pub struct Cloud {
     pub users: Users,
     pub hub: Hub,
     pub mailer: Option<Arc<Mailer>>,
+    pub chats: chat::Chats,
     pub reputation: Arc<reputation::Reputation>,
     pub lessons: lessons::Lessons,
     pub geo: Geo,
@@ -166,6 +171,7 @@ impl Cloud {
         Ok(Self {
             users: Users::open(&config.data_dir)?,
             hub: Hub::default(),
+            chats: chat::Chats::new(&config.chats),
             mailer,
             reputation: Arc::new(reputation::Reputation::open(
                 &config.data_dir,
@@ -184,6 +190,41 @@ impl Cloud {
         self.latest.lock().unwrap().clone()
     }
 
+    /// De quién salen los correos.
+    pub fn sender(&self) -> &str {
+        self.mailer.as_ref().map_or("", |m| &m.from)
+    }
+
+    /// Le avisa a una cuenta, por correo y en los chats que conectó. Devuelve qué falló. Bloquea.
+    pub fn tell(&self, user: &str, mail: &serde_json::Value, once: &str) -> Option<String> {
+        let chats = self.users.chats(user);
+        if self.mailer.is_none() && chats.is_empty() {
+            return Some("Este panel no manda correos, y no hay un chat conectado".into());
+        }
+        let part = |key: &str| mail[key].as_str().unwrap_or_default();
+        let text = format!("{}\n\n{}", part("subject"), part("text"));
+        let (sent, came) = std::thread::scope(|s| {
+            let sending: Vec<_> = chats
+                .iter()
+                .map(|c| (c, s.spawn(|| self.chats.send(c, &text))))
+                .collect();
+            let sent = self.mailer.as_ref().map(|m| m.send(mail, once));
+            let came = sending
+                .into_iter()
+                .map(|(c, sent)| (c, sent.join().unwrap_or(false)));
+            (sent, came.collect::<Vec<_>>())
+        });
+        for (chat, came) in &came {
+            if chat.failed == *came {
+                self.users.chat_failed(user, &chat.id, !came);
+            }
+        }
+        match sent {
+            Some(sent) => sent.err(),
+            None => (!came.iter().any(|c| c.1)).then(|| "No llegó a ningún chat".into()),
+        }
+    }
+
     /// Una vez por hora, y en su hilo: si GitHub demora, lo demás sigue. Si falla, vale la que ya se sabía.
     fn look(&self) {
         let url = self.config.releases.clone();
@@ -200,7 +241,7 @@ impl Cloud {
     }
 
     /// Cada minuto: limpia lo vencido, y avisa quién se apagó o volvió.
-    pub fn tick(&self) {
+    pub fn tick(self: &Arc<Self>) {
         self.users.sweep();
         self.look();
         self.reputation.tick();
@@ -226,21 +267,21 @@ impl Cloud {
             };
             if turned
                 && a.watch
-                && let Some(mailer) = self.mailer.clone()
                 && let Some(user) = self.users.by_id(&a.user)
             {
                 let mail = mail::turned(
-                    &mailer.from,
+                    self.sender(),
                     &user.email,
                     &a.name,
                     online,
                     &self.config.panel(),
                 );
+                let cloud = self.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = mailer.send(&mail, &crate::random::<12>()) {
+                    if let Some(e) = cloud.tell(&user.id, &mail, &crate::random::<12>()) {
                         eprintln!(
                             "{}",
-                            serde_json::json!({ "level": "error", "msg": format!("correo: {e}") })
+                            serde_json::json!({ "level": "error", "msg": format!("aviso: {e}") })
                         );
                     }
                 });

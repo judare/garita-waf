@@ -75,6 +75,8 @@ writeFileSync(join(dir, "vpn-nord.txt"), "79.1.1.0/24\n");
     appendFileSync(join(dir, `data/behavior/${Math.floor(at / 24 / hour)}.jsonl`), JSON.stringify(row) + "\n");
   }
 }
+// una ruta que ya se conoce
+writeFileSync(join(dir, "data/fields.json"), JSON.stringify({ a: { "POST /perfil": { since: 1, last: Date.now(), quiet: 200, known: true, loose: false, fields: { nombre: 1, edad: 2 } } } }));
 const waf = spawn(process.argv[2], [join(dir, "waf.toml")], { stdio: "inherit" });
 process.on("exit", () => waf.kill());
 // hasta que abra el puerto: con la máquina ocupada tarda más
@@ -566,6 +568,24 @@ try {
     ok("un 403 de nginx no es del honeypot", (await call("/_waf_refused", { port: 5602, host: "fijo.co", ip: "82.1.1.2", headers: { "x-original-uri": "/.env", "x-original-method": "GET", "x-request-id": "otro" } })).status === 403);
     await api("set-rule", { id: "honeypot", mode: "off" });
     ok("apagado rechaza como antes", (await call("/.env", { ip: "81.1.1.9" })).status === 403);
+  }
+
+  {
+    const say = async (action, data = {}) => (await api(action, { app: "a", ...data })).json();
+    const send = (body, ip) => call("/perfil", { method: "POST", ip, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const about = async (ip) => (await say("events", { q: ip })).events.filter((e) => e.rule === "fields");
+    ok("los campos de siempre no avisan", (await send({ nombre: "Ana", edad: 3 }, "83.1.1.1")).status === 200 && !(await about("83.1.1.1")).length);
+    ok("un campo nuevo pasa", (await send({ nombre: "Ana", edad: 3, isAdmin: true }, "83.1.1.2")).status === 200);
+    let seen = await about("83.1.1.2");
+    ok("y queda anotado, sin lo que traía", seen.length === 1 && seen[0].action === "monitored" && JSON.stringify(seen[0]).includes("isAdmin"), JSON.stringify(seen));
+    await send({ nombre: "Ana", edad: 3, isAdmin: true }, "83.1.1.3");
+    ok("una sola vez", !(await about("83.1.1.3")).length);
+    await send({ nombre: "Ana", edad: "tres" }, "83.1.1.4");
+    seen = await about("83.1.1.4");
+    ok("también si cambia de tipo", JSON.stringify(seen).includes("edad: number → string"), JSON.stringify(seen));
+    ok("no se puede poner a rechazar", (await api("set-rule", { app: "a", id: "fields", mode: "deny" })).status >= 400);
+    // una ruta que alguna app sí tiene
+    ok("si la app sirve .php, pasa", (await call("/tienda.php", { ip: "83.1.1.5" })).status === 200);
   }
 
   const keep = new http.Agent({ keepAlive: true, maxSockets: 50 });

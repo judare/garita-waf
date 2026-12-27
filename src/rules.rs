@@ -59,6 +59,9 @@ const DOUBTFUL: [&str; 5] = [
     "sql-condition",
 ];
 
+/// Rutas que alguna app sí tiene: si el WAF ve la respuesta, espera a que diga que no existen (`Engine::absent`).
+pub const MAYBE: [&str; 3] = ["script-extension", "cms", "appliance"];
+
 /// El cuerpo se revisa hasta aquí; lo que sigue pasa sin revisar.
 pub const MAX_BODY: usize = 1024 * 1024;
 const MAX_SAMPLE: usize = 120;
@@ -252,14 +255,15 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Traversal,
             false,
             "../ para salir de la carpeta",
-            r#"(?:^|[/\\"'=\s])\.\.[/\\]"#,
+            r#"(?i)(?:^|[/\\"'=\s])\.\.;?[/\\]|(?:^|[/\\=])(?:\.{3,4}|\?\.|\.\?|\?\?)[/\\]{1,3}(?:\.{3,4}|\?\.|\.\?|\?\?)[/\\]|(?:%c0%ae|%uff0e|0x2e){2}"#,
         ),
         rule(
             "sensitive-file",
             Traversal,
             true,
             "Archivos del sistema: /etc/passwd",
-            r"(?i)/etc/(?:passwd|shadow|group)\b|/proc/self/|\b(?:win|boot)\.ini\b",
+            // también con la barra disfrazada (`etc%c0%afpasswd`, `etc0x2fissue`), como la leen algunos servidores
+            r"(?i)/etc/(?:passwd|shadow|group|issue)(?-u:\b)|etc(?:%(?:u[0-9a-f]{4}|[0-9a-z]{2})|0x(?:2f|5c)|\\u[0-9a-f]{4}|[^\w\s\x00-\x7f]|[\x00-\x08]|/|\\){1,8}(?:passwd|shadow)(?-u:\b)|etc(?:%(?:u[0-9a-f]{4}|[0-9a-z]{2})|0x(?:2f|5c)|\\u[0-9a-f]{4}|[^\w\s\x00-\x7f]|//|\\|\?/){1,8}(?:issue|hosts)(?-u:\b)|windows(?:%(?:u[0-9a-f]{4}|[0-9a-z]{2})|0x(?:2f|5c)|\\u[0-9a-f]{4}|[^\w\s\x00-\x7f]|[\x00-\x08]|/|\\){1,8}system32(?:%(?:u[0-9a-f]{4}|[0-9a-z]{2})|0x(?:2f|5c)|\\u[0-9a-f]{4}|[^\w\s\x00-\x7f]|[\x00-\x08]|/|\\){1,8}drivers(?:%(?:u[0-9a-f]{4}|[0-9a-z]{2})|0x(?:2f|5c)|\\u[0-9a-f]{4}|[^\w\s\x00-\x7f]|[\x00-\x08]|/|\\){1,8}etc|/proc/self/|(?-u:\b)(?:win|boot)\.ini(?-u:\b)|(?:%(?:u[0-9a-f]{4}|[0-9a-z]{2})|0x(?:2f|5c)|\\u[0-9a-f]{4})boot\.ini(?-u:\b)|/WEB-INF/(?:[\w-]{1,40}\.(?:xml|properties)|classes/)",
         ),
         rule("null-byte", Traversal, false, "Byte nulo", r"\x00|\\u0000"),
         // --- Operadores
@@ -406,7 +410,12 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Sqli,
             true,
             "UNION SELECT",
-            r"(?i)\bunion(?:\s{1,10}(?:all|distinct))?[\s(/*]{1,20}select\b",
+            // "union select" también se busca y se escribe: hace falta algo de SQL antes o después
+            r#"(?ix)
+              /\*!\d{0,6}\s{0,3}union\b
+              |(?:['")\d]|--|\*/)[\s+]{0,10}union(?:\s{1,10}(?:all|distinct))?[\s(/*]{1,20}select\b
+              |\bunion(?:\s{1,10}(?:all|distinct))?[\s(/*]{1,20}select\b[\s(+~!-]{0,10}(?:null\b|\d|['"@*$]|[a-z0-9_.`]{1,60}\s{0,5}[,(]
+                |[\w.`]{1,60}\s{1,5}from\s{1,5}[\w.`]{1,60}\s{0,5}(?:$|[-\#&;)'"]|where\b|limit\b|order\b))"#,
         ),
         rule(
             "quote-tautology",
@@ -427,7 +436,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Sqli,
             false,
             "Comilla y comentario: admin'--",
-            r#"(?i)'\s{0,10}\){0,3}\s{0,10};?\s{0,10}(?:--\s{0,3}-?\s{0,3}(?:$|["'&}\r\n])|/\*)|['")]\s{1,10}(?:order|group)\s{1,10}by\s{1,10}\d{1,3}\b"#,
+            r#"(?i)'\s{0,10}\){0,3}\s{0,10};?\s{0,10}(?:--\s{0,3}-?\s{0,3}(?:$|["'&}\r\n])|/\*)|['")]\s{1,10}(?:order|group)\s{1,10}by\s{1,10}\d{1,3}\b|\border\s{1,5}by\s{1,5}\d{1,3}\s{0,3}(?:--|#)|\b(?:or|and)\s{1,5}(?:true|false|x\s?=\s?[xy]|\d{1,9}\s?=\s?\d{1,9})\s{0,3}(?:--|#|/\*)|(?:^|[=\n])\s{0,3}\w{0,20}"\s{0,3}(?:--|#|/\*)\s{0,3}$"#,
         ),
         rule(
             "stacked-query",
@@ -448,21 +457,21 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Sqli,
             true,
             "Catálogo de la base: information_schema",
-            r"(?i)\binformation_schema\b|\bpg_catalog\b|\bsysobjects\b|\bsqlite_master\b|\bmysql\.user\b|@@(?:version|datadir|hostname)\b",
+            r"(?i)\binformation_schema\b|\bpg_catalog\b|\bsysobjects\b|\bsqlite_master\b|\bfrom\s{1,5}(?:all_tables|all_tab_columns|user_tables)\b|\bmysql\.user\b|@@(?:version|datadir|hostname)\b",
         ),
         rule(
             "sql-function",
             Sqli,
             true,
             "EXTRACTVALUE, LOAD_FILE, INTO OUTFILE",
-            r"(?i)\b(?:extractvalue|updatexml|load_file)\s{0,10}\(|\binto\s{1,10}(?:out|dump)file\b",
+            r#"(?i)\b(?:extractvalue|updatexml|load_file)\s{0,10}\(|\binto\s{1,10}(?:out|dump)file\s{0,5}(?:['"@]|0x)"#,
         ),
         rule(
             "subselect",
             Sqli,
             false,
             "Subconsulta (SELECT … FROM",
-            r"(?i)\(\s{0,10}select\b[^)]{1,200}?\bfrom\b",
+            r"(?i)\(\s{0,10}select\b[^)]{1,200}?\bfrom\b|\band\s{1,5}\d{1,9}\s{0,3}=\s{0,3}(?:convert|cast)\s{0,3}\(",
         ),
         rule(
             "sql-procedure",
@@ -483,14 +492,14 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Sqli,
             true,
             "Sacar datos letra por letra: ASCII(SUBSTR(…))",
-            r#"(?i)\b(?:ascii|ord|hex)\s{0,5}\(\s{0,5}(?:substr(?:ing)?|mid)\s{0,5}\(|\b(?:substr(?:ing)?|mid)\s{0,5}\(\s{0,5}(?:\(\s{0,5}select\b|(?:user|database|version|current_user)\s{0,3}\()|\b(?:or|and|xor|\|\|)\s{1,5}if\s{0,5}\(\s{0,5}\d{1,9}\s{0,5}=\s{0,5}\d|\brandomblob\s{0,5}\(\s{0,5}\d{5,}|(?:\|\||\brlike\b|\bregexp\b)\s{0,5}\(\s{0,5}select\b|\bselect\s{1,5}(?:version|current_user|database|pg_sleep)\s{0,3}\("#,
+            r#"(?i)\b(?:ascii|ord|hex)\s{0,5}\(\s{0,5}(?:substr(?:ing)?|mid)\s{0,5}\(|\b(?:substr(?:ing)?|mid)\s{0,5}\(\s{0,5}(?:\(\s{0,5}select\b|(?:user|database|version|current_user)\s{0,3}\()|\b(?:or|and|xor|\|\|)\s{1,5}if\s{0,5}\(\s{0,5}\d{1,9}\s{0,5}=\s{0,5}\d|\brandomblob\s{0,5}\(\s{0,5}\d{5,}|(?:\|\||\brlike\b|\bregexp\b)\s{0,5}\(\s{0,5}select\b|\bselect\s{1,5}(?:version|current_user|database|pg_sleep)\s{0,3}\(|\bselect\s{1,5}case\s{1,5}when\b|\b(?:or|and)\s{1,5}(?:isnull\s{0,3}\(\s{0,3}\d|make_set\s{0,3}\()|\b(?:or|and)\s{1,5}(?:left|right|length|substr|mid)\s{0,3}\(\s{0,3}(?:left\s{0,3}\(\s{0,3})?(?:[a-z_]{1,20}\s{0,3}\(\s{0,3}\)|\(?\s{0,3}select\b)|^\s*select\s{1,5}(?:session_user|current_user|system_user|current_database\s?\(\s?\)|user\s{1,5}from\s{1,5}dual)\s*;?\s*$"#,
         ),
         rule(
             "sql-admin",
             Sqli,
             true,
             "Funciones de administración: COPY … PROGRAM, DBMS_…",
-            r#"(?i)\bcopy\s{1,5}\w{1,60}\s{0,5}(?:\([^)]{0,100}\)\s{0,5})?(?:to|from)\s{1,5}program\b|\bprocedure\s{1,5}analyse\s{0,3}\(|\bdbms_\w{1,40}\.\w{1,60}\s{0,3}\(|\blo_(?:import|export)\s{0,3}\("#,
+            r#"(?i)(?-u:\b)copy\s{1,5}[a-zA-Z0-9_]{1,60}\s{0,5}(?:\([^)]{0,100}\)\s{0,5})?(?:to|from)\s{1,5}program(?-u:\b)|(?-u:\b)copy\s{0,5}\([^)]{0,200}\)\s{0,5}to\s{1,5}program(?-u:\b)|(?-u:\b)procedure\s{1,5}analyse\s{0,3}\(|(?-u:\b)dbms_[a-zA-Z0-9_]{1,40}\.[a-zA-Z0-9_]{1,60}\s{0,3}\(|(?-u:\b)lo_(?:import|export)\s{0,3}\(|(?-u:\b)from\s{1,5}(?:sysibm|syscat|sysmaster|pg_catalog)\.[a-zA-Z0-9_]|(?-u:\b)select\s{1,5}(?:current_setting\s{0,3}\(|@@(?:version|microsoftversion|datadir|hostname))|(?-u:\b)bulk\s{1,5}insert\s+[a-z0-9_.]+\s+from\s{1,5}['"]|(?-u:\b)load\s{1,5}data\s{1,5}(?:local\s{1,5})?infile\s{1,5}['"]|;\s*create\s{1,5}table\s+[a-z0-9_.]+\s*\([^;\n]*;?\s*--"#,
         ),
         rule(
             "sql-condition",
@@ -504,7 +513,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Operator,
             false,
             "Filtros de LDAP y XPath: *)(uid=*",
-            r#"(?i)[*\w]\)\s{0,5}\(\s{0,5}(?:[|&!]\s{0,5}\(|\w{1,30}=\*)|['"]\s{1,10}(?:or|and)\s{1,10}count\s{0,5}\(\s{0,5}/"#,
+            r#"(?i)\(\s{0,3}objectclass\s{0,3}=|\*\)\s{0,5}\({1,2}\s{0,5}[|&!]|[*\w]\)\s{0,5}\(\s{0,5}(?:[|&!]\s{0,5}\(|\w{1,30}=\*)|['"]\s{1,10}(?:or|and)\s{1,10}count\s{0,5}\(\s{0,5}/"#,
         ),
         // --- Ejecución remota
         rule(
@@ -512,21 +521,21 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             false,
             "Objetos serializados de Java, PHP o Node",
-            r#"\brO0AB[XHcQ]|\bO:\d{1,4}:"[\w\\]{1,120}":\d{1,4}:\{|_\$\$ND_FUNC\$\$_"#,
+            r#"\brO0AB[XHcQ]|\baced0005[0-9a-f]{8}|\bO:\d{1,4}:"[\w\\]{1,120}":\d{1,4}:\{|_\$\$ND_FUNC\$\$_"#,
         ),
         rule(
             "expression",
             Rce,
             false,
             "Expresiones de Java: Spring4Shell, OGNL, SpEL",
-            r"(?i)\bclass\.module\.classloader\b|#_memberaccess\b|\(#\w{1,40}\s{0,5}=\s{0,5}@[a-z][a-z0-9_.]{2,60}@|%\{\s{0,5}\(?#\w{1,40}|\bT\(\s{0,5}java\.lang\.\w{1,40}\s{0,5}\)|\$\w{1,40}\.getClass\(\)",
+            r"(?i)\bclass\.module\.classloader\b|#_memberaccess\b|\(#\w{1,40}\s{0,5}=\s{0,5}@[a-z][a-z0-9_.]{2,60}@|%\{\s{0,5}\(?#[a-z_]\w{1,40}\s{0,5}[=.(\[]|#\w{1,40}\s{0,3}=\s{0,3}\(?(?:@java|#(?:context|attr|session)\b)|\bT\(\s{0,5}java\.lang\.\w{1,40}\s{0,5}\)|\$\w{1,40}\.getClass\(\)|\.getClass\(\)\s{0,3}\.\s{0,3}forName\s{0,3}\(|\bjava\.lang\.(?:Runtime|ProcessBuilder)\b|\bRuntime\.getRuntime\s{0,3}\(|\bjavax\.script\.ScriptEngineManager\b|\$\\{1,2}[AB]\{",
         ),
         rule(
             "template-code",
             Rce,
             false,
             "Código en plantillas: Twig, FreeMarker, ERB",
-            r"(?i)_self\.env\.\w|freemarker\.template\.utility|<%=?\s{0,5}(?:system|exec|`|IO\.popen|File\.(?:open|read))",
+            r"(?i)_self\.env\.\w|freemarker\.template\.utility|<%=?\s{0,5}(?:system|exec|`\s?[a-z]{2,20}\b|IO\.popen|File\.(?:open|read)|(?:eval|execute)[\s(]{1,5}request)",
         ),
         rule(
             "server-include",
@@ -555,14 +564,14 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             false,
             "Fallas de PHP: ThinkPHP, PEAR, Laravel Ignition",
-            r"(?i)[\\/]think[\\/]\w{1,40}[\\/]invokefunction|\bfunction=call_user_func(?:_array)?\b|\+?\bconfig-create\b[ +]{1,3}/|MakeViewVariableOptionalSolution",
+            r"(?i)[\\/]think[\\/]\w{1,40}[\\/]invokefunction|\bfunction=call_user_func(?:_array)?\b|\+?\bconfig-create\b[ +]{1,3}/|MakeViewVariableOptionalSolution|\[#(?:post_render|pre_render|lazy_builder|access_callback)\]",
         ),
         rule(
             "object-gadget",
             Rce,
             false,
             "Objetos que corren código al abrirse: Fastjson, YAML, .NET",
-            r#"(?i)"@type"\s{0,5}:\s{0,5}"L?(?:com\.sun|com\.mchange|org\.apache|java|javax)\.|!!(?:javax?\.|com\.sun\.|python/(?:object|module|name))|!ruby/object|\bSystem\.Windows\.Data\.ObjectDataProvider\b|\bTypeConfuseDelegate\b"#,
+            r#"(?i)"@type"\s{0,5}:\s{0,5}"L?(?:com\.sun|com\.mchange|org\.apache|java|javax)\.|!!(?:javax?\.|com\.sun\.|python/(?:object|module|name))|!ruby/object|\bSystem\.Windows\.Data\.ObjectDataProvider\b|\bTypeConfuseDelegate\b|<java\.util\.PriorityQueue\b|\bserialization\s?=\s?['"]custom['"]|\bcom\.sun\.(?:org\.apache\.x|security\.auth\.module\.JndiLoginModule\b)"#,
         ),
         rule(
             "text-lookup",
@@ -583,7 +592,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             false,
             "Consola hacia afuera: /dev/tcp, mkfifo",
-            r"(?i)/dev/(?:tcp|udp)/[a-z0-9_.-]{1,60}/\d|\b(?:ba|z|da)?sh\s{1,5}-i\s{0,5}[>&0-9]{1,4}|\bmkfifo\s{1,5}/tmp/|\bnc(?:at)?\s{1,5}(?:-\w{1,5}\s{1,5}){0,3}-e\s{1,5}/bin/",
+            r"(?i)/dev/(?:tcp|udp)/[a-z0-9_.-]{1,60}/\d|\b(?:ba|z|da)?sh\s{1,5}-i\s{0,5}[>&0-9]{1,4}|\bmkfifo\s{1,5}/tmp/|\bnc(?:at)?\s{1,5}(?:-\w{1,5}\s{1,5}){0,3}-e\s{1,5}/bin/|\bbase64\s{1,5}(?:-d|--decode)\s{0,5}\|\s{0,5}(?:ba)?sh\b",
         ),
         rule(
             "next-middleware",
@@ -597,7 +606,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             true,
             "Log4Shell: ${jndi:…}",
-            r"(?i)\$\{\s{0,5}(?:jndi|\$\{[^}]{0,30}\}\s{0,5}ndi|j\$\{|\$\{(?:::-|lower:|upper:|env:))",
+            r"(?i)\$\{\s{0,5}(?:jndi|\$\{[^}]{0,30}\}\s{0,5}ndi|j\$\{|\$\{(?:::-|lower:|upper:|env:))|\$\{\s{0,5}[a-z]{0,6}\$\{[^\n]*?:/{1,2}[a-z0-9_-]+\.[a-z]|\bj\$\{[a-z]{1,10}:[^\n}]*-n?d?\}",
         ),
         rule(
             "shell-download",
@@ -625,21 +634,21 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             true,
             "Plantillas: {{7*7}}",
-            r"(?:\{\{|\$\{|#\{)\s{0,5}\d{1,4}\s{0,5}\*\s{0,5}\d{1,4}\s{0,5}\}",
+            r"(?:\{\{|\$\{|#\{)\s{0,5}\d{1,6}\s{0,5}\*\s{0,5}\d{1,6}\s{0,5}\}",
         ),
         rule(
             "shell-probe",
             Rce,
             false,
             "Comandos de prueba: ;whoami, $(id)",
-            r"(?i)(?:[;|`]|&&|\$\()\s{0,10}(?:whoami|uname(?:\s{1,5}-a)?|ifconfig|ping\s{1,5}-[cn]\s{0,5}\d{1,4}\s{1,5}\S{1,80}|cat\s{1,5}/\S{1,80}|nslookup\s{1,5}\S{1,80})\s{0,10}(?:$|[;|`)&#\n])|\$\(\s{0,5}id\s{0,5}\)|\$\{IFS\}",
+            r"(?i)(?:[;|`]|&&|\$\()\s{0,10}(?:whoami|uname(?:\s{1,5}-a)?|ifconfig|ping\s{1,5}-[cn]\s{0,5}\d{1,4}\s{1,5}\S{1,80}|(?:/usr)?(?:/bin/)?cat\s{1,5}/\S{1,80}|nslookup\s{1,5}\S{1,80})\s{0,10}(?:$|[;|`)&#\n>])|[;|`]\s{0,5}(?:curl|wget)\s{1,5}[a-z0-9-]{1,60}\.[a-z0-9.-]{2,100}\s{0,5}[;|`]|(?:[;|&]|\$\()\s{0,5}(?:ls\s{1,3}-[a-z]{1,5}\s{1,3}/|dir\s{1,3}[a-z]:\\|(?:/usr)?/bin/id(?-u:\b)|nc(?:at)?\s{1,3}-l|ping\s{1,3}-[a-z]\s{1,3}\d)|\$\(\s{0,5}id\s{0,5}\)|\$(?:\{IFS\}|IFS[^a-z=\s]|IFS[A-Z]{3,10}\$)|(?-u:\b)echo(?-u:\b)[^\n]{0,20}\$\(\(\s{0,3}\d{1,6}\s{0,3}[-+*]\s{0,3}\d{1,6}\s{0,3}\)\)|(?-u:\b)(?:print|exec|system|passthru|popen|proc_open|shell_exec)\s{0,3}\(\s{0,3}`|`(?:/usr)?/s?bin/[a-z]|=\$\(\s{0,3}echo\s{1,3}[a-z0-9_]{1,20}\s{0,3}\)|^\$\(\s{0,3}printf(?-u:\b)",
         ),
         rule(
             "shellshock",
             Rce,
             true,
             "Shellshock: () { :; };",
-            r"\(\)\s{0,5}\{\s{0,5}[:_]\w{0,10}\s{0,5};",
+            r"\(\)[\s.]{0,5}\{[\s.]{0,5}[:_]\w{0,10}[\s.]{0,5};|(?:^|=)\(\)\s{1,3}\{\s",
         ),
         rule(
             "template-object",
@@ -653,21 +662,21 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             false,
             "Comandos encadenados: ; rm -rf /, $(sleep 5), ; bash -c",
-            r#"(?i)(?:[;|`&\n]|\$\()\s{0,5}(?:rm\s{1,5}-[rf]{1,2}\s{1,5}[/~*.]|(?:ba|z|da|k)?sh\s{1,5}-c\s|python[23]?\s{1,5}-c\s|perl\s{1,5}-e\s|php\s{1,5}-r\s|node\s{1,5}-e\s|ruby\s{1,5}-e\s)|(?:[;|`&]|\$\()\s{0,5}sleep\s{1,5}\d{1,4}\s{0,5}(?:$|[;|`)&#\n"])|\b[a-z]{1,6}(?:''|\\)[a-z]{1,6}\s{1,3}/(?:etc|proc|var|home|root)/"#,
+            r#"(?i)(?:[;|`&\n]|\$\()\s{0,5}(?:rm\s{1,5}-[rf]{1,2}\s{1,5}[/~*.]|(?:ba|z|da|k)?sh\s{1,5}-c\s|python[23]?\s{1,5}-c\s|perl\s{1,5}-e\s|php\s{1,5}-r\s|node\s{1,5}-e\s|ruby\s{1,5}-e\s)|(?:[;|`&]|\$\()\s{0,5}sleep\s{1,5}\d{1,4}\s{0,5}(?:$|[;|`)&#\n"])|\b[a-z]{1,6}(?:''|\\)[a-z]{1,6}\s{1,3}/(?:etc|proc|var|home|root)/|\b(?:system|exec|eval|passthru|shell_exec|popen)\s?\(\s?['"`]\s?(?:touch|ping|curl|wget|id|cat|nc|sh|bash|whoami|sleep\s{1,3}\d|pwd|ls|uname|phpinfo)\b"#,
         ),
         rule(
             "shell-word",
             Rce,
             false,
             "Comandos cortos: ; ls, | id, && env",
-            r#"(?i)(?:[;|`&]|\$\()\s{0,5}(?:ls(?:\s{1,3}-[a-z]{1,5})?(?:\s{1,3}/\S{0,80})?|id|env|dir|pwd|ps(?:\s{1,3}(?:aux|-ef))?|hostname|netstat(?:\s{1,3}-\w{1,6})?|ping\s{1,3}\S{1,80})\s{0,5}(?:$|[;|`)&#\n"])|(?:^|")\n(?:id|whoami|ls|env)\n"#,
+            r#"(?i)(?:[;|`&]|\$\()\s{0,5}(?:ls(?:\s{1,3}-[a-z]{1,5})?(?:\s{1,3}/\S{0,80})?|id|env|dir|pwd|ps(?:\s{1,3}(?:aux|-ef))?|hostname|ipconfig|netstat(?:\s{1,3}-\w{1,6})?|dir\s{1,3}[a-z]:\\[^\n;|&]{0,80}|ping\s{1,3}\S{1,80})\s{0,5}(?:$|[;|`)&#\n"])|(?:^|")\n(?:id|whoami|ls|env)\n|^(?:ls\s{1,3}-[a-z]{1,5}\s{1,3}/\S{0,80}|ipconfig(?:\s{1,3}/all)?|cat\s{1,3}/\S{1,80})$"#,
         ),
         rule(
             "template-engine",
             Rce,
             true,
             "Motores de plantillas: Jinja, Velocity, Smarty, Vue",
-            r#"(?i)\{\{[^{}]{0,80}(?:\.constructor\s{0,3}[.(]|\bconstructor\.constructor|\b(?:cycler|joiner|lipsum|namespace)\.|\.__init__)|\{\{\s{0,5}\d{1,4}\s{0,5}\*\s{0,5}['"]\d|#set\s{0,3}\(\s{0,3}\$\w{1,40}\s{0,3}=|\{/?php\}|\{%\s{0,5}(?:debug\s{0,5}%|print\s{0,3}\()|[*@~]\{\s{0,3}\d{1,4}\s{0,3}\*\s{0,3}\d{1,4}\s{0,3}\}|\$\{\s{0,3}T\s{0,3}\("#,
+            r#"(?i)\{\{[^{}]{0,80}(?:\.constructor\s{0,3}[.(]|\bconstructor\.constructor|\b(?:cycler|joiner|lipsum|namespace)\.|\.__init__)|\{\{\s{0,5}\d{1,6}\s{0,5}\*\s{0,5}['"]\d|#set\s{0,3}\(\s{0,3}\$\w{1,40}\s{0,3}=|\{/?php\}|\{%\s{0,5}(?:debug\s{0,5}%|print\s{0,3}\()|[*@~]\{\s{0,3}\d{1,4}\s{0,3}\*\s{0,3}\d{1,4}\s{0,3}\}|\$\{\s{0,3}T\s{0,3}\("#,
         ),
         rule(
             "internal-address",
@@ -710,21 +719,23 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Xss,
             false,
             "<script>, <iframe>",
-            r"(?i)<\s{0,5}(?:script|iframe|object|embed)\b",
+            r"(?i)<\s{0,5}(?:\w{1,10}:)?(?:script|iframe|object|embed)\b(?:\s{0,10}>|[\s/][^<>]{0,300}(?:>|\bsrc\s{0,5}=|\bhref\s{0,5}=))|</\s{0,5}script\s{0,5}>",
         ),
         rule(
             "js-url",
             Xss,
             false,
             "javascript:",
-            r"(?i)\bjavascript\s{0,5}:",
+            // `javascript:;` y `javascript:void(0)` son enlaces que no hacen nada
+            r#"(?i)\bjavascript\s{0,5}:(?:[^\s;"'&,<>)\\v]|\s{1,10}[a-uw-z][\w.\[\]]{0,60}\s?[(`=]|v(?:[^o]|o[^i])|void\s?\(0\)\s{0,3}[;,]\s{0,3}[a-z]|["'][/+a-z(*\\])"#,
         ),
         rule(
             "event-handler",
             Xss,
             false,
             "onerror=, onload=",
-            r#"(?i)\bon(?:error|load|mouseover|focus|click|toggle|animationstart|pointerenter)\s{0,10}=|<[a-z][^<>]{0,200}[\s/"']on[a-z]{4,20}\s{0,10}="#,
+            // `?onload=lista` es el nombre de un dato, no un atributo
+            r#"(?i)[^&?\w.]on(?:error|load|mouseover|focus|click|toggle|animationstart|pointerenter)\s{0,10}=|<[a-z][^<>]{0,200}[\s/"']on[a-z]{3,20}\s{0,10}=|\bon[a-z]{3,30}\s{0,5}=\s{0,5}["']?\s{0,3}(?:alert|confirm|prompt|eval)\s{0,3}[(`]|<[a-z][^<>]{0,100}\bstyle\s{0,3}=\s{0,3}["']?[^"'<>]{0,60}expression\s{0,3}\("#,
         ),
         rule(
             "data-page",
@@ -738,14 +749,28 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Xss,
             false,
             "javascript: escondido: java&#115;cript:, vbscript:",
-            r"(?i)\bjava(?:&(?:#x?[0-9a-f]{1,6}|tab|newline);?|\t|\\t){1,5}s?cript\s{0,5}:|\bjavascript(?:&colon;|&#x?0{0,5}(?:58|3a);?)|\bvbscript\s{0,5}:\s{0,5}\w{1,40}\s{0,3}\(",
+            r"(?i)\bjava(?:&(?:#x?[0-9a-f]{1,6}|tab|newline);?|\t|\\t){1,5}s?cript\s{0,5}:|\bjavascript(?:&colon;|&#x?0{0,5}(?:58|3a);?)|\bvbscript\s{0,5}:\s{0,5}(?:\w{1,40}\s{0,3}\(|document\b)|\bADw(?:AIQ)?-\s?/?(?:DOCTYPE|ENTITY)|\bADw-/?(?:script|img|svg)\b",
+        ),
+        rule(
+            "js-obfuscated",
+            Xss,
+            false,
+            "JavaScript partido para esconderlo: window['al'+'ert']",
+            r#"(?ix)
+              \b(?:window|top|self|parent|frames|this|globalThis|document)\s{0,3}\[\s{0,3}(?:/\*[^*]{0,40}\*/\s{0,3})?
+                (?:['"][^'"\n]{0,40}(?:['"][\s+]{1,5}['"]|\\(?:x[0-9a-f]{2}|u\{?[0-9a-f]{2}|[0-7]{2,3}))
+                  |['"](?:alert|eval|prompt|confirm|atob)['"]|/\w{1,20}/\s{0,3}\.\s{0,3}source|\([\s+]{0,3}\{\s{0,3}\}[\s+]{0,3}\[\])
+              |(?:'\\x[0-9a-f]{2}'\s{0,3}\+\s{0,3}){3}
+              |\bconstructor\s{0,3}\.\s{0,3}constructor\s{0,3}\(
+              |\beval\s{0,3}\(\s{0,3}atob\s{0,3}\(
+              |<\s{0,3}animate\b[^>]{0,200}\battributeName\s{0,3}=\s{0,3}["']?(?:xlink:)?href"#,
         ),
         rule(
             "js-breakout",
             Xss,
             false,
             "Salirse de un texto en JavaScript: ';alert(1)//",
-            r#"(?i)['"][;)}+*-]{1,4}(?:alert|confirm|prompt|eval)\s{0,3}[(`]|\$\{\s{0,3}(?:alert|confirm|prompt|eval)\s{0,3}\("#,
+            r#"(?i)['"][;)}+*-]{1,4}(?:alert|confirm|prompt|eval)\s{0,3}[(`]|\b(?:alert|confirm|prompt)\.(?:call|apply)\s{0,3}\(|\$\{\s{0,3}(?:alert|confirm|prompt|eval)\s{0,3}\("#,
         ),
         rule(
             "html-remote",
@@ -822,15 +847,31 @@ pub fn inspect_headers(
             to.push('\n');
         }
         for token in tokens(&value) {
-            to.push_str(&format!("jwt: {token}\n"));
+            // en una cookie hay sitios que le dan uno sin firma a quien no ha entrado
+            let guest = name == "cookie" && token.to_ascii_lowercase().contains("\"none\"");
+            to.push_str(&format!(
+                "{}: {token}\n",
+                if guest { "guest" } else { "jwt" }
+            ));
         }
     }
     let strict = |rule: &'static Rule| IN_HEADERS.contains(&rule.id) && allowed(rule);
     let foreign = |rule: &'static Rule| {
         (IN_FOREIGN.contains(&rule.id) || ONLY_HEADERS.contains(&rule.id)) && allowed(rule)
     };
+    // un navegador no manda la consulta del sitio de donde viene: si trae un ataque, alguien la escribió
+    let from = headers.get("referer").filter(|_| own.is_empty());
+    let from = from.and_then(|v| v.to_str().ok()?.split_once('?'));
     scan(&all, Part::Headers, &|r| strict(r) || foreign(r))
         .or_else(|| scan(&own, Part::Headers, &strict))
+        .or_else(|| {
+            let hit = unwrapped(&decode(from?.1, true), Part::Query, &|r| {
+                // `and 1=1` también lo busca quien quiere aprender
+                unhideable(r) && r.id != "numeric-tautology" && allowed(r)
+            })?;
+            let part = Part::Headers;
+            Some(Hit { part, ..hit })
+        })
 }
 
 /// ¿Esta dirección es de este dominio?
@@ -929,6 +970,8 @@ pub static ANSWERS: [(&str, u16, &str); 3] = [
 pub const SIZE: &str = "size";
 /// Bloqueo por país. Apagado hasta que el proyecto lo pida.
 pub const COUNTRY: &str = "country";
+/// Un campo que una ruta nunca había recibido (`fields.rs`): solo se registra
+pub const FIELDS: &str = "fields";
 /// Bloqueo por proveedor de internet, ASN o VPN. Sin ninguno elegido no hace nada.
 pub const NETWORK: &str = "network";
 /// Mala fama según el servicio de Garita (`reputation.rs`). Apagada: prenderla manda allá cada IP que llega.
@@ -1092,7 +1135,7 @@ pub fn default_mode(id: &str) -> Option<Mode> {
     if [COUNTRY, REPUTATION, HONEYPOT].contains(&id) {
         return Some(Mode::Off);
     }
-    if id == SIZE {
+    if [SIZE, FIELDS].contains(&id) {
         return Some(Mode::Monitor);
     }
     if [FLOOD, SCAN].contains(&id) || ANSWERS.iter().any(|a| a.0 == id) {
@@ -1141,6 +1184,7 @@ pub fn is_policy(kind: &str) -> bool {
         NETWORK,
         REPUTATION,
         SIZE,
+        FIELDS,
         IDENTITY,
         ERRORS,
         bots::KIND,
@@ -1193,6 +1237,7 @@ pub fn skippable(kind: &str) -> bool {
         FLOOD,
         SCAN,
         SIZE,
+        FIELDS,
         COUNTRY,
         NETWORK,
         REPUTATION,
@@ -1265,30 +1310,50 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
         // las rutas de Elasticsearch solo son eso en la ruta
         let applies = applies
             && (part == Part::Headers || !ONLY_HEADERS.contains(&rule.id))
-            && (part == Part::Path || rule.id != "elastic-api");
+            && (part == Part::Path || rule.id != "elastic-api")
+            // hay apps de Java que guardan así la sesión en su cookie
+            && (part != Part::Headers || rule.id != "serialized");
         if !applies || rule.kind == Kind::File || !allowed(rule) {
             return None;
         }
-        let sample = cost::timed(rule.id, || sample(rule, text))?;
+        let sample = cost::timed(rule.id, || sample(rule, text, part))?;
         Some(Hit { rule, part, sample })
     })
 }
 
 /// Lo que coincide con esta regla, recortado.
-fn sample(rule: &'static Rule, text: &str) -> Option<String> {
+fn sample(rule: &'static Rule, text: &str, part: Part) -> Option<String> {
     if rule.kind == Kind::Graphql && rule.id != "graphql-introspection" {
         return graphql(rule, text);
     }
+    // empieza por lo que sea: buscar primero la palabra cuesta diez veces menos
+    static UNION: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i-u)union").expect("válida"));
+    if rule.id == "union-select" && !UNION.is_match(text) {
+        return None;
+    }
     // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
     let found = if rule.id == "numeric-tautology" {
+        // `id=2 and 1=2`: con un número antes no hace falta que sean iguales
+        static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"(?i)(?:^|[=&"])-?\d{1,10}\s{1,10}(?:or|and)\s{1,10}\d{1,10}\s{0,10}=\s{0,10}\d{1,10}\b"#)
+                .expect("expresión válida")
+        });
         rule.re
             .captures_iter(text)
             .find(|c| c[1] == c[2])
             .map(|c| c.get(0).unwrap())
+            .or_else(|| AFTER.find(text))
     } else {
         // `/.well-known/` es de certificados y apps, no algo escondido
         let mut all = rule.re.find_iter(text);
-        all.find(|m| !m.as_str().starts_with("/.well-known"))
+        // un `/../` suelto en medio de una dirección es una forma larga de escribirla: `/css/../img/a.png`
+        let plain = |m: &regex::Match| {
+            part == Part::Body
+                && rule.id == "dot-dot-slash"
+                && m.as_str() == "/../"
+                && !text[m.end()..].starts_with("../")
+        };
+        all.find(|m| !m.as_str().starts_with("/.well-known") && !plain(m))
     }?;
     Some(clip(found.as_str()))
 }
@@ -1360,22 +1425,119 @@ pub fn inspect_body(
     form: bool,
     allowed: &dyn Fn(&'static Rule) -> bool,
 ) -> Option<Hit> {
+    // un dato binario dentro de un texto trae bytes nulos sin mala intención
+    let odd = |c: &char| *c == '\u{fffd}' || c.is_control() && !c.is_whitespace();
+    let binary = text.chars().filter(odd).take(4).count() > 3;
+    let allowed = |rule: &'static Rule| !(binary && rule.id == "null-byte") && allowed(rule);
     if form {
-        unwrapped(&decode(text, true), Part::Body, allowed)
+        unwrapped(&decode(text, true), Part::Body, &allowed)
     } else {
-        unwrapped(text, Part::Body, allowed)
+        unwrapped(text, Part::Body, &allowed)
     }
 }
 
 /// Un JSON dentro de otro dato, o un dato con `%27`: se mira como llegó y como lo leería la app al abrirlo.
 fn unwrapped(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
     deep(text, part, allowed).or_else(|| {
-        if !text.contains(['%', '\\']) {
-            return None;
-        }
-        let open = unescape(&decode(text, false));
-        (open != text).then(|| deep(&open, part, allowed))?
+        let open = if text.contains(['%', '\\']) {
+            unescape(&decode(text, false))
+        } else {
+            text.into()
+        };
+        let clean = || (open != text).then(|| deep(&open, part, allowed))?;
+        clean().or_else(|| hidden(&open, part, allowed, 2))
     })
+}
+
+/// Lo que se mira de un dato escondido: lo que en un texto cualquiera ya sería un ataque.
+fn unhideable(rule: &Rule) -> bool {
+    matches!(
+        rule.kind,
+        Kind::Sqli | Kind::Rce | Kind::Traversal | Kind::Operator | Kind::Xss
+    ) && !["null-byte", CRLF].contains(&rule.id)
+        && !DOUBTFUL.contains(&rule.id)
+}
+
+/// Un ataque en base64 o con sus letras en HTML (`j&#97;vascript:`). `left` es cuántas envolturas más se abren.
+fn hidden(
+    text: &str,
+    part: Part,
+    allowed: &dyn Fn(&'static Rule) -> bool,
+    left: u8,
+) -> Option<Hit> {
+    let only = |rule: &'static Rule| unhideable(rule) && allowed(rule);
+    let plain = letters(text);
+    if let Some(hit) = plain.as_deref().and_then(|t| deep(t, part, &only)) {
+        return Some(hit);
+    }
+    if left == 0 {
+        return None;
+    }
+    base64_in(plain.as_deref().unwrap_or(text)).find_map(|open| {
+        let open = unescape(&open);
+        deep(&open, part, &only).or_else(|| hidden(&open, part, allowed, left - 1))
+    })
+}
+
+/// `&#97;`, `&#x61` y `&#0000097`: letras para quien pinte el HTML, aunque les falte el `;`.
+fn letters(text: &str) -> Option<String> {
+    static LETTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)&#(?:x0{0,8}([0-9a-f]{1,6})|0{0,8}(\d{1,7}));?|&(?:(colon)|(tab|newline)|(sol)|(bsol));")
+            .expect("expresión válida")
+    });
+    if !text.contains('&') || !LETTER.is_match(text) {
+        return None;
+    }
+    let open = LETTER.replace_all(text, |c: &regex::Captures| {
+        let code = |i: usize, base| c.get(i).map(|m| u32::from_str_radix(m.as_str(), base));
+        match code(1, 16).or_else(|| code(2, 10)) {
+            Some(n) => n
+                .ok()
+                .and_then(char::from_u32)
+                // el navegador se salta un tabulador en medio de `javascript:`
+                .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+                .map(String::from)
+                .unwrap_or_default(),
+            None if c.get(3).is_some() => ":".into(),
+            None if c.get(5).is_some() => "/".into(),
+            None if c.get(6).is_some() => "\\".into(),
+            None => String::new(),
+        }
+    });
+    Some(open.into_owned())
+}
+
+/// Los datos en base64 que por dentro son texto. Una foto o un archivo no lo son.
+fn base64_in(text: &str) -> impl Iterator<Item = String> {
+    /// Los que se abren de una solicitud, y lo que se lee de cada uno
+    const MOST: usize = 20;
+    const LONG: usize = 16 * 1024;
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("[A-Za-z0-9+/_-]{12,}={0,2}").expect("expresión válida"));
+    // en una dirección el `+` llega como espacio: solo si es todo el dato
+    static SPACED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("=[A-Za-z0-9+/_-]{4,}(?: [A-Za-z0-9+/_-]{1,}){1,40}={0,2}(?:&|$)")
+            .expect("expresión válida")
+    });
+    SPACED
+        .find_iter(text)
+        .chain(TOKEN.find_iter(text))
+        .filter(|m| {
+            // una palabra o una frase no se confunde con esto: trae mayúsculas, minúsculas y nada más que un dato
+            let t = m.as_str();
+            t.bytes().any(|b| b.is_ascii_uppercase()) && t.bytes().any(|b| b.is_ascii_lowercase())
+        })
+        .take(MOST)
+        .filter_map(|m| {
+            let mut data = m.as_str().trim_matches(['=', '&']).replace(' ', "+");
+            data.truncate(LONG);
+            let open = unbase64url(&data.replace('+', "-").replace('/', "_"));
+            let odd = open
+                .chars()
+                .filter(|c| *c == '\u{fffd}' || c.is_control() && !c.is_whitespace())
+                .count();
+            (open.len() >= 6 && odd * 20 <= open.chars().count()).then_some(open)
+        })
 }
 
 /// `UNION/**/SELECT` y `/*!50000UNION*/` son SQL igual: si hay comentarios se mira también sin ellos.
@@ -1579,6 +1741,19 @@ mod tests {
             let hit = inspect_body(part, false, &|_| true).map(|h| h.rule.id);
             println!("{size} KB: {:?} {hit:?}", at.elapsed());
         }
+        // las que más pesan, en microsegundos por 256 KB
+        let part = &text[..text.floor_char_boundary(256 * 1024)];
+        let mut each: Vec<_> = RULES
+            .iter()
+            .map(|r| {
+                r.re.is_match(part);
+                let at = std::time::Instant::now();
+                r.re.find_iter(part).count();
+                (at.elapsed().as_micros(), r.id)
+            })
+            .collect();
+        each.sort_unstable_by(|a, b| b.cmp(a));
+        println!("{:?}", &each[..12]);
     }
 
     #[test]

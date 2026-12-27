@@ -5,7 +5,8 @@ import { download, isoDate } from '../csv'
 import { ago, KINDS, kindName, millis, number, plural } from '../format'
 import { act, Chip, copy, Download, Field, Heading, Locked, type MenuItem, menuPoint, Mono, NumberField, PageTitle, Part, PointMenu, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad } from '../kit'
 import { GroupSheet } from './TrustedIps'
-import { findFolder, fixedPart, isGroup, methodOf, pathOf, routesIn, tree, type Folder } from '../routeTree'
+import { FormatIcon, formatName } from '../FormatIcon'
+import { findFolder, fixedPart, formatIn, formatOf, isGroup, methodOf, pathOf, routesIn, tree, type Folder } from '../routeTree'
 import { tr } from '../lang'
 import { WHOLE } from '../access'
 import { AccessSheet } from './AccessSheet'
@@ -157,10 +158,10 @@ export function Routes({ project, first, onFirst, find, onStream }: {
           onClick={() =>
             download(
               tr(`rutas-${project.id}`, `routes-${project.id}`),
-              [tr('Método', 'Method'), tr('Ruta', 'Route'), tr('Solicitudes', 'Requests'), tr('Errores', 'Errors'), tr('Promedio ms', 'Average ms'), tr('Última vez', 'Last seen'), tr('Ajustes', 'Settings')],
+              [tr('Método', 'Method'), tr('Ruta', 'Route'), tr('Solicitudes', 'Requests'), tr('Errores', 'Errors'), tr('Promedio ms', 'Average ms'), tr('Responde', 'Answers'), tr('Última vez', 'Last seen'), tr('Ajustes', 'Settings')],
               (view === 'special' ? marked : all)
                 .filter(has)
-                .map((r) => [methodOf(r.route), pathOf(r.route), r.count, r.errors, r.ms, isoDate(r.last), r.settings && special(r.settings, people)]),
+                .map((r) => [methodOf(r.route), pathOf(r.route), r.count, r.errors, r.ms, formatName(formatOf(r)) ?? '', isoDate(r.last), r.settings && special(r.settings, people)]),
             )
           }
         />
@@ -232,7 +233,7 @@ function Folders({ root, current, onPick, onMenu }: { root: Folder; current: str
     if (!next.delete(path)) next.add(path)
     setOpen(next)
   }
-  const row = (path: string, name: ReactNode, depth: number, sub?: Folder[]) => (
+  const row = (path: string, name: ReactNode, depth: number, sub?: Folder[], kind?: string) => (
     <div
       onContextMenu={(e) => onMenu(`* ${path}/*`, e)}
       className={`flex h-8 items-center rounded-[9px] transition-colors ${current === path ? 'bg-picked' : 'hover:bg-fill/[.04]'}`}
@@ -260,7 +261,7 @@ function Folders({ root, current, onPick, onMenu }: { root: Folder; current: str
       <button
         type="button"
         aria-current={current === path}
-        title={path || undefined}
+        title={[path, formatName(kind)].filter(Boolean).join(' · ') || undefined}
         onClick={() => {
           onPick(path)
           setShown(false)
@@ -268,7 +269,7 @@ function Folders({ root, current, onPick, onMenu }: { root: Folder; current: str
         }}
         className="flex h-8 min-w-0 flex-1 items-center gap-2 pr-2 text-left text-[13.5px]"
       >
-        <FolderIcon />
+        {formatName(kind) ? <FormatIcon kind={kind!} className="stroke-folder" /> : <FolderIcon />}
         <span className="truncate">{name}</span>
       </button>
     </div>
@@ -276,7 +277,7 @@ function Folders({ root, current, onPick, onMenu }: { root: Folder; current: str
   const list = (folders: Folder[], depth: number): ReactNode =>
     folders.map((f) => (
       <div key={f.path}>
-        {row(f.path, f.name, depth, f.folders)}
+        {row(f.path, f.name, depth, f.folders, formatIn(f))}
         {open.has(f.path) && list(f.folders, depth + 1)}
       </div>
     ))
@@ -348,7 +349,8 @@ function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; ro
           {routes.slice(0, limit).map((r) => (
             <tr key={r.route} className={LINE} {...pressable(() => onPick(r.route))} onContextMenu={(e) => onMenu(r.route, e)}>
               <td className="text-[12px] text-ink-3">{methodOf(r.route) === '*' ? tr('Todos', 'All') : methodOf(r.route)}</td>
-              <td className="truncate" title={pathOf(r.route)}>
+              <td className="truncate" title={[pathOf(r.route), formatName(formatOf(r))].filter(Boolean).join(' · ')}>
+                {formatName(formatOf(r)) && <FormatIcon kind={formatOf(r)!} className="mr-2.5 inline-block stroke-ink-4 align-[-3px]" />}
                 <Mono>{pathOf(r.route).slice(inside.length)}</Mono>
                 {r.settings?.off ? (
                   <span className="ml-2.5 rounded-[5px] bg-bad/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-bad">{tr('Apagada', 'Off')}</span>

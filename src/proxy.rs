@@ -212,8 +212,9 @@ impl Proxy {
         // anota y responde: toda petición de un proyecto termina aquí
         let end = |seen: Seen, res: Out| {
             let ms = started.elapsed().as_millis() as u64;
+            let sends = crate::stats::format_of(text(res.headers(), "content-type"));
             self.engine
-                .done(&check, seen, Some(res.status().as_u16()), Some(ms));
+                .done(&check, seen, Some(res.status().as_u16()), Some(ms), sends);
             res
         };
         if verdict != Verdict::Pass {
@@ -239,6 +240,8 @@ impl Proxy {
 
         let (mut parts, body) = req.into_parts();
         let mut read = None;
+        // ¿`read` es todo el cuerpo?
+        let mut complete = false;
         let screen = self.engine.screen(&check).map(Arc::new);
         // el que dice cuánto mide se decide sin leerlo; el que viene en trozos se cuenta mientras pasa
         let most = screen.as_ref().and_then(|s| s.most());
@@ -292,6 +295,7 @@ impl Proxy {
                         }
                         seen = found;
                     }
+                    complete = whole;
                     let skip = start.len();
                     read = Some(start);
                     match (scanner, &screen) {
@@ -418,9 +422,22 @@ impl Proxy {
         } else {
             strip_hop(res.headers_mut());
         }
+        if let Some((verdict, found)) = self.engine.absent(&check, res.status().as_u16()) {
+            if verdict != Verdict::Pass {
+                return end(found, refuse(verdict, html));
+            }
+            seen = found;
+        }
         self.engine.wandered(&check, res.status().as_u16());
         self.engine
             .answered(&check, res.status().as_u16(), read.as_deref());
+        if let Some(body) = read.as_deref().filter(|_| complete)
+            && let Some(found) = self
+                .engine
+                .fields(&check, &seen, res.status().as_u16(), body)
+        {
+            seen = found;
+        }
         end(seen, res.map(|b| b.boxed()))
     }
 

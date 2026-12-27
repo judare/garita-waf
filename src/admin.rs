@@ -338,6 +338,9 @@ struct SearchVisits {
     goal: String,
     /// Solo quien no atacó, o solo quien sí; sin decirlo, todos
     quiet: Option<bool>,
+    /// La gráfica se acerca si todo es reciente
+    #[serde(default)]
+    fit: bool,
 }
 #[derive(Deserialize)]
 struct OneVisit {
@@ -824,6 +827,9 @@ impl Admin {
                         StatusCode::BAD_REQUEST,
                         "Esta regla puede rechazar, pero no bloquear la IP",
                     ));
+                }
+                if input.mode.stops() && input.id == rules::FIELDS {
+                    return Err((StatusCode::BAD_REQUEST, "Esta regla solo registra"));
                 }
                 if input.id == rules::HONEYPOT {
                     self.known(&input.app)?;
@@ -1500,7 +1506,7 @@ impl Admin {
             .into_iter()
             .map(|(route, r)| {
                 let settings = special.remove(&route);
-                (r.n, json!({ "route": route, "count": r.n, "errors": r.errors, "ms": average(r.ms, r.timed), "last": r.last, "settings": settings }))
+                (r.n, json!({ "route": route, "count": r.n, "errors": r.errors, "ms": average(r.ms, r.timed), "last": r.last, "sends": r.format(), "settings": settings }))
             })
             .collect();
         list.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
@@ -1570,8 +1576,14 @@ impl Admin {
 
     fn honeypot(&self, input: SearchVisits) -> Reply {
         let on = self.engine.lures(self.known(&input.app)?);
-        let mut said =
-            (self.engine.honeypot).list(&input.app, &input.q, &input.goal, input.quiet, VISITS);
+        let mut said = (self.engine.honeypot).list(
+            &input.app,
+            &input.q,
+            &input.goal,
+            input.quiet,
+            VISITS,
+            input.fit,
+        );
         said["visits"] = self.with_origin(said["visits"].take());
         said["on"] = json!(on);
         let own = self.engine.store().state.apps.get(&input.app).cloned();
@@ -2377,6 +2389,12 @@ impl Admin {
             let mut size = row(rules::SIZE, rules::SIZE, about);
             size["detail"] = json!("Responde 413. En Rutas se puede cambiar para una sola");
             list.push(size);
+            let mut fields = row(rules::FIELDS, rules::FIELDS, "Campos nuevos en una ruta");
+            fields["detail"] = json!(
+                "Aprende qué recibe cada ruta y avisa si llega un campo nuevo, o de otro tipo"
+            );
+            fields["routes"] = json!(self.engine.fields.known(app));
+            list.push(fields);
             // sin ser el proxy no se ve la respuesta
             for (id, _, about) in &rules::ANSWERS {
                 list.push(row(id, rules::ERRORS, about));

@@ -85,6 +85,17 @@ pub struct RouteCount {
     pub timed: u64,
     pub max: u64,
     pub last: u64,
+    /// Qué contesta (`format_of`) y cuántas veces
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sends: BTreeMap<String, u64>,
+}
+
+impl RouteCount {
+    /// Lo que más contesta.
+    pub fn format(&self) -> Option<&str> {
+        let most = self.sends.iter().max_by_key(|(_, n)| **n);
+        most.map(|(k, _)| k.as_str())
+    }
 }
 
 /// Un lugar desde donde llega tráfico.
@@ -120,6 +131,9 @@ impl Slice {
             mine.timed += r.timed;
             mine.max = mine.max.max(r.max);
             mine.last = mine.last.max(r.last);
+            for (k, n) in &r.sends {
+                *mine.sends.entry(k.clone()).or_default() += n;
+            }
         }
         for (k, spot) in &o.spots {
             let mine = self.spots.entry(k.clone()).or_insert_with(|| Spot {
@@ -279,6 +293,8 @@ pub struct Done<'a> {
     pub ms: Option<u64>,
     pub place: Option<Place>,
     pub who: Option<Arc<Who>>,
+    /// Lo que contestó la app (`format_of`)
+    pub sends: Option<&'static str>,
     pub seen: Seen,
 }
 
@@ -443,6 +459,10 @@ impl Stats {
             r.last = at;
             r.bad += u64::from(matches!(d.status, Some(400..=499)));
             r.errors += u64::from(matches!(d.status, Some(500..)));
+            // una página de error no es lo que la ruta contesta
+            if let (Some(200..=299), Some(kind)) = (d.status, d.sends) {
+                *r.sends.entry(kind.into()).or_default() += 1;
+            }
             if let (Some(200..), Some(ms)) = (d.status, d.ms) {
                 r.ms += ms;
                 r.timed += 1;
@@ -579,6 +599,27 @@ fn of<'a, T: Default>(series: &'a mut Series<T>, key: u64, app: &str) -> &'a mut
         apps.insert(app.into(), T::default());
     }
     apps.get_mut(app).expect("recién puesta")
+}
+
+/// El tipo de una respuesta, por su `Content-Type`.
+pub fn format_of(content_type: &str) -> Option<&'static str> {
+    let kind = content_type.split(';').next()?.trim().to_ascii_lowercase();
+    let (group, name) = kind.split_once('/')?;
+    Some(match (group, name) {
+        ("image", _) => "image",
+        ("font", _) => "font",
+        ("audio" | "video", _) => "media",
+        (_, "html" | "xhtml+xml") => "html",
+        (_, "css") => "css",
+        (_, "event-stream") => "stream",
+        (_, "csv") => "file",
+        _ if name.contains("javascript") || name == "ecmascript" => "js",
+        _ if name.contains("json") => "json",
+        _ if name == "xml" || name.ends_with("+xml") => "xml",
+        _ if name.contains("font") => "font",
+        ("text", _) => "text",
+        _ => "file",
+    })
 }
 
 /// `GET /v1/users/:id`: sin consulta, y con lo que cambia en cada petición reemplazado.
@@ -728,6 +769,24 @@ mod tests {
     }
 
     #[test]
+    fn tipo_de_respuesta() {
+        for (sent, kind) in [
+            ("text/html; charset=utf-8", "html"),
+            ("application/problem+json", "json"),
+            ("application/soap+xml", "xml"),
+            ("image/svg+xml", "image"),
+            ("text/javascript", "js"),
+            ("application/vnd.ms-fontobject", "font"),
+            ("text/event-stream", "stream"),
+            ("application/pdf", "file"),
+            ("text/plain", "text"),
+        ] {
+            assert_eq!(format_of(sent), Some(kind), "{sent}");
+        }
+        assert_eq!(format_of(""), None);
+    }
+
+    #[test]
     fn cuenta_y_mide() {
         let mut s = Stats::default();
         let mut go = |uri: &str, status, ms, tag, stopped| {
@@ -741,6 +800,11 @@ mod tests {
                 ms: Some(ms),
                 place: None,
                 who: None,
+                sends: format_of(if status == 200 {
+                    "application/json; charset=utf-8"
+                } else {
+                    "text/html"
+                }),
                 seen: Seen::plain(tag, stopped),
             })
         };
@@ -760,6 +824,9 @@ mod tests {
         let detail = s.detail("a", now() - HOUR);
         assert_eq!(detail.routes.keys().collect::<Vec<_>>(), ["GET /ok"]);
         assert_eq!(detail.routes["GET /ok"].errors, 5);
+        // la página del error 500 no cuenta
+        assert_eq!(detail.routes["GET /ok"].sends, [("json".into(), 95)].into());
+        assert_eq!(detail.routes["GET /ok"].format(), Some("json"));
         assert_eq!(s.failures("a", 0).len(), 5);
         let live = s.live("a", 0, 10, &Find::default());
         assert_eq!(live.len(), 10);

@@ -155,6 +155,7 @@ async fn serve(path: &str) -> Result<(), String> {
                 engine.geo.refresh();
                 engine.lists.refresh();
                 engine.reputation.sweep();
+                engine.fields.sweep();
             }
             store.take_unsaved()
         };
@@ -164,12 +165,18 @@ async fn serve(path: &str) -> Result<(), String> {
         engine.teach();
         let mail = alerts::due(&engine, store::now());
         let stats = (stop || ticks % 12 == 0).then(|| engine.stats().snapshot());
+        let fields = (stop || ticks % 12 == 0)
+            .then(|| engine.fields.unsaved())
+            .flatten();
         let saved = {
             let engine = engine.clone();
             tokio::task::spawn_blocking(move || {
                 // primero los bloqueos: lo demás puede fallar sin quitar protección
                 unsaved.save()?;
                 if let Some((path, bytes)) = stats {
+                    store::replace(&path, &bytes)?;
+                }
+                if let Some((path, bytes)) = fields {
                     store::replace(&path, &bytes)?;
                 }
                 if let Some(mail) = mail {

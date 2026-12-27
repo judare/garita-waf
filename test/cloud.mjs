@@ -16,9 +16,19 @@ const until = async (check, ms = 10_000) => {
 };
 const listen = (port, handler) => new Promise((r) => { const s = http.createServer(handler).listen(port, "127.0.0.1", () => r(s)); });
 const letters = [];
+/** Lo que llegó a los chats */
+const said = [];
+let chatted = false, broken = false;
 const resend = await listen(5811, async (req, res) => {
   if (req.url === "/releases/latest") return res.writeHead(302, { location: "https://github.com/x/y/releases/tag/v9.8.7" }).end();
   if (req.url === "/abuse") return res.end("# nota\n6.6.6.1   # PL AS1\n6.6.6.2\n");
+  if (/^\/(api\.telegram\.org|hooks\.slack\.com|discord\.com)\//.test(req.url)) {
+    let text = "";
+    for await (const p of req) text += p;
+    if (req.url.endsWith("/getUpdates")) return res.end(JSON.stringify({ ok: true, result: chatted ? [{ message: { chat: { id: -55, title: "Guardia" } } }] : [] }));
+    said.push({ url: req.url, ...JSON.parse(text) });
+    return res.writeHead(broken && req.url.includes("discord") ? 404 : 200).end("ok");
+  }
   if (req.url === "/ipsum") return res.end("# nota\n6.6.6.1\t3\n6.6.6.3\t1\n");
   let text = "";
   for await (const p of req) text += p;
@@ -29,7 +39,7 @@ const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).
 
 const URL_ = "http://127.0.0.1:5810/garita";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreviewers=["Beto@x.co"]\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreviewers=["Beto@x.co"]\nchats="http://127.0.0.1:5811/"\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
 const running = new Set();
 const run = (bin, args, env) => {
   const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
@@ -297,6 +307,19 @@ try {
   line = uno.connect(key);
   ok("con la nueva vuelve", await online(true));
 
+  // chats
+  const chat = (kind, key) => api("add-chat", { kind, key }, me);
+  const names = async () => (await api("chats", {}, me)).chats;
+  ok("solo a los tres servicios", (await chat("slack", "https://127.0.0.1/services/a/b/c")).status === 400 && (await chat("discord", "https://discord.com.x.co/api/webhooks/1/a")).status === 400 && (await chat("telegram", "hola")).status === 400 && (await chat("correo", "x")).status === 400 && !said.length);
+  ok("Telegram: primero hay que escribirle al bot", (await chat("telegram", "12:Secreta")).error?.includes("Escríbele"));
+  chatted = true;
+  ok("se conectan y llega la prueba", (await chat("telegram", "12:Secreta")).status === 200 && (await chat("slack", "https://hooks.slack.com/services/T/B/Secreta")).status === 200 && (await chat("discord", "https://discord.com/api/webhooks/9/Secreta")).status === 200 && said.length === 3 && said[0].chat_id === -55, said);
+  const listed = await names();
+  ok("se ven sin su llave", listed.length === 3 && listed[0].name === "Guardia" && !JSON.stringify(listed).includes("Secreta"), listed);
+  ok("los de otra cuenta no", (await api("chats", {}, other)).chats.length === 0);
+  said.length = 0;
+  broken = true;
+
   // avisos
   await api("set-alerts", { on: true, all: false, off: [] }, mine);
   const before = letters.length;
@@ -305,6 +328,10 @@ try {
   ok("el aviso llega al correo de la cuenta, sin la IP", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/app/${id}/tienda/ataques`) && !letter.text.includes("7.3.3.3") && !letter.text.includes("union"), letter);
   await wait(6000);
   ok("una sola vez, y queda anotado", letters.length === before + 1 && !readdirSync(join(uno.home, "data/outbox")).length && (await api("alerts", {}, mine)).last?.error === null, letters.length - before);
+  ok("también a los chats, igual de callado", said.length === 3 && said.every((s) => { const t = s.text ?? s.content; return t.includes("Tienda uno") && !t.includes("7.3.3.3") && !t.includes("union"); }) && said.some((s) => s.allowed_mentions?.parse.length === 0), said);
+  ok("y se ve cuál no llegó", (await names()).map((c) => c.failed).join() === "false,false,true", await names());
+  for (const c of await names()) await api("remove-chat", { id: c.id }, me);
+  ok("se quitan", !(await names()).length);
   ok("correo de prueba", (await api("test-alert", {}, me)).status === 200 && letters.at(-1).subject.includes("prueba"));
 
   // se apagan

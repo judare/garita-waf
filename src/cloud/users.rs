@@ -2,6 +2,7 @@
 //! los códigos y las sesiones, su sha256.
 
 use super::{
+    chat::Chat,
     mfa::Mfa,
     server::BAD,
     team::{Invite, Member, Mine, Role},
@@ -31,6 +32,8 @@ const CODE: u64 = 15 * MINUTE;
 const TRIES: u8 = 5;
 /// Llaves de MCP por cuenta.
 const KEYS: usize = 10;
+/// Chats por cuenta.
+const CHATS: usize = 5;
 /// Lo que sirve una invitación.
 const INVITED: u64 = 7 * DAY;
 /// Personas por proyecto, con las que aún no aceptan.
@@ -50,6 +53,9 @@ pub struct User {
     /// El que está activando y aún no confirma
     #[serde(default)]
     mfa_new: Option<Mfa>,
+    /// Dónde más le llegan los avisos
+    #[serde(default)]
+    chats: Vec<Chat>,
 }
 
 /// Desde dónde se abrió una sesión.
@@ -319,6 +325,7 @@ impl Users {
                     code: Some(Code::new(&code)),
                     mfa: None,
                     mfa_new: None,
+                    chats: vec![],
                 }),
             }
             Ok(Some(code))
@@ -357,6 +364,7 @@ impl Users {
                         code: None,
                         mfa: None,
                         mfa_new: None,
+                        chats: vec![],
                     });
                     id
                 }
@@ -791,6 +799,43 @@ impl Users {
             d.agent(user, id)?.watch = watch;
             Ok(())
         })
+    }
+
+    pub fn chats(&self, user: &str) -> Vec<Chat> {
+        self.by_id(user).map(|u| u.chats).unwrap_or_default()
+    }
+
+    /// ¿Cabe otro? Se mira antes de mandarle el mensaje de prueba.
+    pub fn room(&self, user: &str) -> Said<()> {
+        if self.chats(user).len() >= CHATS {
+            return Err((StatusCode::CONFLICT, "Son máximo 5 chats"));
+        }
+        Ok(())
+    }
+
+    pub fn add_chat(&self, user: &str, chat: Chat) -> Said<()> {
+        self.room(user)?;
+        self.change(|d| {
+            d.user(user)?.chats.push(chat);
+            Ok(())
+        })
+    }
+
+    pub fn remove_chat(&self, user: &str, id: &str) -> Said<()> {
+        self.change(|d| {
+            d.user(user)?.chats.retain(|c| c.id != id);
+            Ok(())
+        })
+    }
+
+    pub fn chat_failed(&self, user: &str, id: &str, failed: bool) {
+        let _ = self.change(|d| {
+            let mut all = d.user(user)?.chats.iter_mut();
+            if let Some(chat) = all.find(|c| c.id == id) {
+                chat.failed = failed;
+            }
+            Ok(())
+        });
     }
 
     /// Anota que se le vio, y si se avisó que está apagado.

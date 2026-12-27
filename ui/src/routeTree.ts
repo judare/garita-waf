@@ -49,6 +49,27 @@ export function routeOf(method: string, url: string) {
 /** El comienzo fijo de una ruta: lo que tienen en común sus solicitudes. */
 export const fixedPart = (route: string) => pathOf(route).split(/:id|\{|\*/)[0]!
 
+const BY_FILE: Record<string, string> = { js: 'js', mjs: 'js', css: 'css', map: 'json', wasm: 'file', woff: 'font', woff2: 'font', mp3: 'media', mp4: 'media' }
+
+/** Qué contesta una ruta. En un sitio estático Garita no ve la respuesta: queda lo que diga la extensión. */
+export const formatOf = (r: Route) => {
+  const file = /\*\.(\w+)$/.exec(r.route)?.[1]
+  return r.sends ?? (file ? (BY_FILE[file] ?? 'image') : undefined)
+}
+
+/** Qué contesta una carpeta: lo de casi todas sus rutas. Si hay de todo, nada. */
+export function formatIn(f: Folder) {
+  const count = new Map<string, number>()
+  let total = 0
+  for (const r of routesIn(f)) {
+    const kind = formatOf(r)
+    if (!kind) continue
+    total++
+    count.set(kind, (count.get(kind) ?? 0) + 1)
+  }
+  return [...count].find(([, n]) => n >= total * 0.8)?.[0]
+}
+
 const empty = (path: string, name: string): Folder => ({
   path,
   name,

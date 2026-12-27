@@ -18,6 +18,8 @@ pub struct Reader {
     /// Tal cual lo dice quien lo manda
     charset: String,
     xml: bool,
+    /// No dijo qué manda
+    untold: bool,
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -48,6 +50,7 @@ pub fn reader(headers: &HeaderMap) -> Option<Reader> {
         k if k.ends_with("json") || k.ends_with("xml") || k.starts_with("text/") => Format::Text,
         _ => return None,
     };
+    let untold = lower.trim().is_empty();
     let xml = lower.split(';').next().unwrap_or("").ends_with("xml");
     let charset = param("charset").unwrap_or_default().to_ascii_lowercase();
     Some(Reader {
@@ -57,12 +60,28 @@ pub fn reader(headers: &HeaderMap) -> Option<Reader> {
             .to_ascii_lowercase(),
         charset,
         xml,
+        untold,
     })
 }
 
 impl Reader {
-    /// Lo que se revisa. Lo comprimido se abre hasta `MAX_BODY`: una bomba no llena la memoria.
+    /// Lo que se revisa.
     pub fn text(&self, body: &[u8]) -> String {
+        // quien sube un archivo suelto muchas veces no dice qué es: una foto no se lee como texto
+        if self.untold && is_file(body) {
+            return String::new();
+        }
+        let text = self.raw(body);
+        match &self.format {
+            Format::Parts(boundary) => fields(&text, boundary),
+            Format::Text if self.xml => entities(&text),
+            Format::Text => unescape(&text),
+            Format::Form => text,
+        }
+    }
+
+    /// Descomprimido y en UTF-8, sin nada más. Lo comprimido se abre hasta `MAX_BODY`: una bomba no llena la memoria.
+    pub fn raw(&self, body: &[u8]) -> String {
         let limit = MAX_BODY as u64;
         let mut open = Vec::new();
         // un trozo del comienzo da error al final: lo que alcanzó a salir sirve
@@ -87,13 +106,7 @@ impl Reader {
                 Ok(0)
             }
         };
-        let text = self.decode(&open);
-        match &self.format {
-            Format::Parts(boundary) => fields(&text, boundary),
-            Format::Text if self.xml => entities(&text),
-            Format::Text => unescape(&text),
-            Format::Form => text,
-        }
+        self.decode(&open)
     }
 
     fn decode(&self, bytes: &[u8]) -> String {
@@ -122,6 +135,16 @@ impl Reader {
             .map(|c| c.unwrap_or('\u{fffd}'))
             .collect()
     }
+}
+
+/// Una imagen, un video o un comprimido, por cómo empieza. Ninguna app lee eso como JSON ni como formulario.
+fn is_file(body: &[u8]) -> bool {
+    let start = &body[..body.len().min(16)];
+    start.starts_with(b"\xff\xd8\xff")
+        || start.starts_with(b"PK\x03\x04")
+        || start.starts_with(b"RIFF") && start.get(8..12) == Some(b"WEBP")
+        || start.get(4..8) == Some(b"ftyp")
+        || start.windows(7).any(|w| w == b"PNG\r\n\x1a\n")
 }
 
 /// De un formulario con archivos: los campos y los nombres de archivo. El contenido de un archivo no se revisa.
@@ -245,6 +268,14 @@ mod tests {
         headers.insert("content-type", kind.parse().unwrap());
         headers.insert("content-encoding", encoding.parse().unwrap());
         reader(&headers).unwrap().text(body)
+    }
+
+    #[test]
+    fn una_foto_sin_tipo_no_es_texto() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0' or 1=1--";
+        assert_eq!(read("", "", png), "");
+        assert_ne!(read("application/json", "", png), "");
+        assert_ne!(read("", "", b"PNG ' or 1=1--"), "");
     }
 
     #[test]

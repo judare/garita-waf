@@ -2,7 +2,7 @@
 //! agentes, y `/mcp`, para los asistentes de IA (`mcp.rs`).
 
 use super::{
-    Cloud,
+    Cloud, chat,
     files::{FILES, FLAGS, HTML, LANDING, LANDING_EN},
     hub::{Failed, Line},
     lessons::Input,
@@ -76,6 +76,9 @@ struct About {
     id: String,
     name: String,
     watch: bool,
+    /// De un chat: cuál es, y su token o su dirección
+    kind: Option<chat::Kind>,
+    key: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -181,28 +184,26 @@ fn page(html: &str, base: &str) -> Out {
     full(StatusCode::OK, "text/html; charset=utf-8", html)
 }
 
-/// El aviso de un agente va solo al correo de su cuenta, que está confirmado.
+/// El aviso de un agente va solo a su cuenta: a su correo, que está confirmado, y a los chats que conectó.
 fn send_alert(cloud: &Arc<Cloud>, agent: &str, line: Arc<Line>, once: String, alert: Alert) {
     let agents = cloud.users.all_agents();
     let Some(agent) = agents.into_iter().find(|a| a.id == agent) else {
         return;
     };
-    let ready = cloud.mailer.clone().zip(cloud.users.by_id(&agent.user));
+    let Some(user) = cloud.users.by_id(&agent.user) else {
+        return;
+    };
     let cloud = cloud.clone();
     tokio::spawn(async move {
-        let error = match ready {
-            None => Some("Este panel no manda correos".to_string()),
-            Some(_) if cloud.users.gate("aviso", &agent.user, 20, HOUR).is_err() => {
-                Some("Demasiados avisos en una hora".into())
-            }
-            Some((mailer, user)) => {
-                let panel = format!("{}/{}", cloud.config.panel(), agent.id);
-                let mail = mail::attacks(&mailer.from, &user.email, &agent.name, &alert, &panel);
-                let only = sha256(format!("{} {once}", agent.id));
-                match aside(move || mailer.send(&mail, &only)).await {
-                    Ok(sent) => sent.err(),
-                    Err(_) => return,
-                }
+        let error = if cloud.users.gate("aviso", &user.id, 20, HOUR).is_err() {
+            Some("Demasiados avisos en una hora".to_string())
+        } else {
+            let panel = format!("{}/{}", cloud.config.panel(), agent.id);
+            let mail = mail::attacks(cloud.sender(), &user.email, &agent.name, &alert, &panel);
+            let only = sha256(format!("{} {once}", agent.id));
+            match aside(move || cloud.tell(&user.id, &mail, &only)).await {
+                Ok(error) => error,
+                Err(_) => return,
             }
         };
         line.tell(Order::Alerted { id: once, error }).await;
@@ -809,6 +810,9 @@ impl Server {
                 | "new-key"
                 | "remove-agent"
                 | "test-alert"
+                | "chats"
+                | "add-chat"
+                | "remove-chat"
                 | "mcp-keys"
                 | "remove-mcp-key"
         ) {
@@ -825,6 +829,21 @@ impl Server {
                     let url = format!("{}/mcp", self.cloud.config.url);
                     Ok(json!({ "url": url, "keys": keys.collect::<Vec<_>>() }))
                 }
+                "chats" => {
+                    let chats = users.chats(&user.id).into_iter();
+                    let chats = chats.map(|c| json!({ "id": c.id, "kind": c.kind, "name": c.name, "failed": c.failed }));
+                    Ok(json!({ "chats": chats.collect::<Vec<_>>() }))
+                }
+                "add-chat" => {
+                    let kind = input.kind.ok_or(BAD)?;
+                    users.room(&user.id)?;
+                    users.gate("chat", &user.id, 20, HOUR)?;
+                    let cloud = self.cloud.clone();
+                    let made = aside(move || cloud.chats.connect(kind, &input.key)).await?;
+                    let made = made.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                    users.add_chat(&user.id, made).map(done)
+                }
+                "remove-chat" => users.remove_chat(&user.id, &input.id).map(done),
                 "remove-mcp-key" => users.remove_key(&user.id, &input.id).map(done),
                 "agents" => self.agents(user).await,
                 "add-agent" => {
@@ -850,10 +869,10 @@ impl Server {
                 }
                 _ => {
                     users.gate("prueba", &user.id, 5, HOUR)?;
-                    let mailer = self.cloud.mailer.clone().ok_or(BAD)?;
-                    let mail = mail::trial(&mailer.from, &user.email);
-                    let sent = aside(move || mailer.send(&mail, &crate::random::<12>()));
-                    sent.await?.map_err(told).map(done)
+                    let (cloud, id) = (self.cloud.clone(), user.id.clone());
+                    let mail = mail::trial(cloud.sender(), &user.email);
+                    let sent = aside(move || cloud.tell(&id, &mail, &crate::random::<12>()));
+                    sent.await?.map_or(Ok(json!({})), |e| Err(told(e)))
                 }
             }
         };

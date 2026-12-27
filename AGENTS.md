@@ -4,6 +4,7 @@
 - **Crear o cambiar una regla propia** (JavaScript, sin compilar ni desplegar): [`docs/reglas-propias.md`](docs/reglas-propias.md).
 - **Crear en una app la ruta que dice de quién es cada sesión** (`[identity]`): [`docs/identidad.md`](docs/identidad.md). Un cambio ahí va también en `docs/identity.md`.
 - Una regla no puede afectar tráfico real: pruébala con casos buenos y malos, e instálala primero en `monitor`.
+- **Medir cuánto detecta** y compararlo con otros: [`docs/medicion.md`](docs/medicion.md). Un cambio ahí va también en `docs/measurement.md`. Tras tocar `src/rules.rs`, mídelo: `test/blaze.mjs`.
 - **Cambiar el panel** (textos, páginas, hojas): [`DESIGN.md`](DESIGN.md). Menos texto; lo que haya que explicar, en la "i".
 - **Manejar Garita desde un asistente de IA** (MCP): [`docs/mcp.md`](docs/mcp.md). Una acción nueva en `src/admin.rs` que sirva ahí va también en `src/cloud/mcp.rs`.
 - El repo es genérico: ningún nombre, dominio ni IP de un proyecto en `src/`, `ui/`, `test/`, `docs/` ni `README.md`.

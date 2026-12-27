@@ -25,7 +25,7 @@ export function Honeypot({ project: p, first, onFirst, find, reload: reloadProje
     const id = setTimeout(() => setWord(q.trim()), 300)
     return () => clearTimeout(id)
   }, [q])
-  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, goal, quiet }, open === null)
+  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, goal, quiet, fit: true }, open === null)
   // al buscar o filtrar, lo de arriba se queda quieto mientras llega
   const last = useRef(d)
   if (d) last.current = d
@@ -50,7 +50,7 @@ export function Honeypot({ project: p, first, onFirst, find, reload: reloadProje
       {title}
       <Notices list={list} total={total} onOpen={setOpen} />
       <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Metrics label={tr('Últimos 30 días', 'Last 30 days')} list={metricsOf(now)} />
+        <Metrics label={periodOf(now)} list={metricsOf(now)} />
         <Goals goals={now.goals} on={goal} onPick={pick} onSettings={() => setSetting(true)} routes={now.routes?.length ?? 0} active={now.on} />
       </div>
 
@@ -88,14 +88,21 @@ export function Honeypot({ project: p, first, onFirst, find, reload: reloadProje
   )
 }
 
-function metricsOf({ total, days, from }: Visits): Metric[] {
-  const when = barDate(from, DAY)
+const hoursOf = ({ step = DAY, days }: Visits) => Math.round((step * days.length) / 3_600_000)
+const periodOf = (v: Visits) => (hoursOf(v) === 24 ? tr('Últimas 24 horas', 'Last 24 hours') : tr(`Últimos ${hoursOf(v) / 24} días`, `Last ${hoursOf(v) / 24} days`))
+
+function metricsOf(v: Visits): Metric[] {
+  const { days, from, step = DAY } = v
+  const { new: fresh, used } = v.shown ?? v.total
+  const when = barDate(from, step)
+  // lo de la gráfica, ni más ni menos
+  const sum = (at: 0 | 1 | 2 | 3) => days.reduce((all, day) => all + day[at], 0)
   const bars = (at: 0 | 1 | 2 | 3, text: (n: number) => string = number) => days.map((day) => ({ value: day[at], text: text(day[at]) }))
   return [
-    { id: 'visits', label: tr('Atacantes', 'Attackers'), value: number(total.visits), detail: total.new ? plural(total.new, tr('ataque nuevo', 'new attack'), tr('ataques nuevos', 'new attacks')) : tr('en 30 días', 'in 30 days'), bars: bars(0), when, color: 'bg-bad' },
-    { id: 'requests', label: tr('Solicitudes', 'Requests'), value: number(total.requests), detail: tr('no llegaron a tu app', 'never reached your app'), bars: bars(1), when, color: 'bg-bar' },
-    { id: 'wasted', label: tr('Tiempo perdido', 'Time wasted'), value: lasted(total.wasted), detail: tr('de los atacantes', 'by attackers'), bars: bars(2, lasted), when, color: 'bg-warn' },
-    { id: 'keys', label: tr('Llaves señuelo', 'Decoy keys'), value: number(total.keys), detail: total.used ? plural(total.used, tr('usada después', 'used later'), tr('usadas después', 'used later')) : tr('ninguna usada', 'none used'), bars: bars(3), when, color: 'bg-accent' },
+    { id: 'visits', label: tr('Atacantes', 'Attackers'), value: number(sum(0)), detail: fresh ? plural(fresh, tr('ataque nuevo', 'new attack'), tr('ataques nuevos', 'new attacks')) : periodOf(v).toLowerCase(), bars: bars(0), when, color: 'bg-bad' },
+    { id: 'requests', label: tr('Solicitudes', 'Requests'), value: number(sum(1)), detail: tr('no llegaron a tu app', 'never reached your app'), bars: bars(1), when, color: 'bg-bar' },
+    { id: 'wasted', label: tr('Tiempo perdido', 'Time wasted'), value: lasted(sum(2)), detail: tr('de los atacantes', 'by attackers'), bars: bars(2, lasted), when, color: 'bg-warn' },
+    { id: 'keys', label: tr('Llaves señuelo', 'Decoy keys'), value: number(sum(3)), detail: used ? plural(used, tr('usada después', 'used later'), tr('usadas después', 'used later')) : tr('ninguna usada', 'none used'), bars: bars(3), when, color: 'bg-accent' },
   ]
 }
 

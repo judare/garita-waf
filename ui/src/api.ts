@@ -118,7 +118,10 @@ export type Group = {
 }
 /** Un usuario o un cliente que no se revisa ni se bloquea. */
 export type AccountTrust = { by: By; id: string; name: string | null; note: string; at: number }
-/** Los avisos por correo (`src/alerts.rs`): van al de la cuenta. */
+/** Un chat de Telegram, Slack o Discord al que también llegan los avisos (`src/cloud/chat.rs`). */
+export type ChatKind = 'telegram' | 'slack' | 'discord'
+export type Chat = { id: string; kind: ChatKind; /** Solo lo dice Telegram */ name: string; /** El último no llegó */ failed: boolean }
+/** Los avisos (`src/alerts.rs`): van al correo de la cuenta y a sus chats. */
 export type Alerts = { on: boolean; all: boolean; off: string[]; last: { at: number; error: string | null } | null }
 export type Trusted = {
   accounts: AccountTrust[]
@@ -254,6 +257,8 @@ export type Route = {
   errors: number
   ms: number | null
   last: number | null
+  /** Qué contesta: lo sabe un agente que ve las respuestas (`format_of` en `src/stats.rs`) */
+  sends?: string | null
   settings: RouteSettings | null
 }
 /** Lo que hizo una IP hasta un ataque o un bloqueo (`src/activity.rs`). */
@@ -347,6 +352,8 @@ export type Rule = {
   sure?: boolean
   /** Solo la red neuronal: ya aprendió */
   learned?: boolean
+  /** Solo la de campos nuevos: cuántas rutas ya conoce */
+  routes?: number
   /** Solo Tor y VPN: redes en la lista */
   size?: number
 }

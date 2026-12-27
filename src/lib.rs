@@ -17,6 +17,7 @@ pub mod crowds;
 pub mod decoy;
 pub mod drain;
 pub mod engine;
+pub mod fields;
 pub mod files;
 pub mod geo;
 pub mod honeypot;

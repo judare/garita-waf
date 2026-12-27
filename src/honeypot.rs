@@ -604,7 +604,16 @@ impl Honeypot {
     }
 
     /// Las visitas de un proyecto, de la última a la primera, y los totales.
-    pub fn list(&self, app: &str, q: &str, goal: &str, only: Option<bool>, most: usize) -> Value {
+    /// `fit` = la gráfica se acerca si todo es reciente; si no, 30 días.
+    pub fn list(
+        &self,
+        app: &str,
+        q: &str,
+        goal: &str,
+        only: Option<bool>,
+        most: usize,
+        fit: bool,
+    ) -> Value {
         let inner = lock(&self.inner);
         let mut mine: Vec<&Visit> = inner.visits.values().filter(|v| v.app == app).collect();
         mine.sort_by_key(|v| std::cmp::Reverse(v.last));
@@ -621,12 +630,20 @@ impl Honeypot {
             "quiet": quiet.len(),
             "quiet_requests": quiet.iter().map(|v| u64::from(v.count)).sum::<u64>(),
         });
-        // una barra por día: visitas, solicitudes, milisegundos y llaves
-        let from = (now() / DAY).saturating_sub(DAYS - 1) * DAY;
-        let mut days = vec![[0_u64; 4]; DAYS as usize];
+        // una barra por tramo: visitas, solicitudes, milisegundos y llaves
+        let ages = bad.iter().map(|v| now().saturating_sub(v.last));
+        let (step, count) = match fit {
+            true => span(ages.clone().min(), ages.max()),
+            false => (DAY, DAYS),
+        };
+        let from = (now() / step).saturating_sub(count - 1) * step;
+        let mut days = vec![[0_u64; 4]; count as usize];
+        let (mut fresh, mut used) = (0_u64, 0);
         for v in &bad {
-            let day = v.last.checked_sub(from).map(|t| (t / DAY) as usize);
+            let day = v.last.checked_sub(from).map(|t| (t / step) as usize);
             if let Some(day) = day.and_then(|d| days.get_mut(d)) {
+                fresh += u64::from(v.new);
+                used += v.used.len();
                 let more = [1, v.count.into(), v.wasted, v.keys.len() as u64];
                 day.iter_mut().zip(more).for_each(|(sum, n)| *sum += n);
             }
@@ -650,7 +667,7 @@ impl Honeypot {
         let found: Vec<_> = mine.iter().copied().filter(has).collect();
         let more = found.len() > most;
         let visits: Vec<_> = found.into_iter().take(most).map(public).collect();
-        json!({ "total": total, "goals": goals, "visits": visits, "more": more, "from": from, "days": days })
+        json!({ "total": total, "goals": goals, "visits": visits, "more": more, "from": from, "step": step, "days": days, "shown": { "new": fresh, "used": used } })
     }
 
     /// Una visita con todo lo que mandó.
@@ -712,6 +729,23 @@ impl Honeypot {
             let _ = fs::remove_file(self.dir.join(format!("{id}.jsonl")));
         }
         gone.len()
+    }
+}
+
+/// Cuánto muestra la gráfica, según hace cuánto fueron la última visita y la primera: `(tramo, cuántos)`.
+fn span(last: Option<u64>, first: Option<u64>) -> (u64, u64) {
+    let (last, first) = (last.unwrap_or_default(), first.unwrap_or_default());
+    // el primer tramo ya empezó: lo del borde quedaría por fuera
+    let fits = |age: u64, (step, count): (u64, u64)| age <= step * (count - 1);
+    let (day, three, week) = ((HOUR, 24), (3 * HOUR, 24), (6 * HOUR, 28));
+    if fits(first, three) && fits(last, day) {
+        day
+    } else if fits(first, three) {
+        three
+    } else if fits(first, week) {
+        week
+    } else {
+        (DAY, DAYS)
     }
 }
 
@@ -903,7 +937,7 @@ mod tests {
             .answer(&ask("9.9.1.1", "POST", "/login", &body), &probe(), true)
             .unwrap();
         assert!(said.key);
-        let list = pot.list("a", "8.8.1.1", "", None, 10);
+        let list = pot.list("a", "8.8.1.1", "", None, 10, false);
         assert_eq!(list["visits"][0]["used"][0]["ip"], "9.9.1.1");
         // también después de reiniciar
         pot.save(true).unwrap();
@@ -922,7 +956,7 @@ mod tests {
         )
         .unwrap();
         pot.save(false).unwrap();
-        let id = pot.list("a", "", "", None, 10)["visits"][0]["id"]
+        let id = pot.list("a", "", "", None, 10, false)["visits"][0]["id"]
             .as_str()
             .unwrap()
             .to_string();
@@ -971,6 +1005,16 @@ mod tests {
         assert_eq!(taught.len(), 1);
         assert_eq!(taught[0].1.query, "a=x@example.com&n=0");
         fs::remove_dir_all(&dir).unwrap_or_default();
+    }
+
+    #[test]
+    fn la_grafica_se_acerca_a_lo_que_hay() {
+        let at = |last, first| span(Some(last), Some(first)).0;
+        assert_eq!(at(HOUR, 2 * DAY), HOUR);
+        assert_eq!(at(2 * DAY, 2 * DAY), 3 * HOUR);
+        assert_eq!(at(HOUR, 5 * DAY), 6 * HOUR);
+        assert_eq!(at(HOUR, 20 * DAY), DAY);
+        assert_eq!(span(None, None), (HOUR, 24));
     }
 
     #[test]

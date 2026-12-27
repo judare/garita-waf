@@ -45,6 +45,8 @@ impl Settings {
             | "elastic" => true,
             "file" => e.action != Action::Monitored,
             "flood" => e.action == Action::Blocked,
+            // cada uno sale una sola vez
+            "fields" => true,
             "custom" | "behavior" => e.action != Action::Monitored,
             "identity" => {
                 e.rule == rules::TOKENS || (e.rule == rules::RACE && e.action != Action::Monitored)
@@ -137,6 +139,7 @@ fn what(e: &Event) -> &'static str {
         "file" => "Archivo peligroso",
         "flood" => "Exceso de solicitudes",
         "custom" => "Regla propia",
+        "fields" => "Campo que una ruta nunca había recibido",
         "identity" if e.rule == rules::RACE => "Solicitudes a la vez",
         "identity" => "Prueba de tokens",
         "scan" => "Rutas a ciegas",

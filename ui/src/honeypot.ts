@@ -50,8 +50,11 @@ export type Visits = {
   /** Las que nadie abre por accidente y la app no usa (`suggestions` en `src/decoy.rs`) */
   suggested?: string[]
   total: { visits: number; requests: number; wasted: number; keys: number; used: number; new: number; /** Bloqueadas que no han atacado: los demás totales no las cuentan */ quiet: number; quiet_requests: number }
-  /** Un día por fila, desde `from`: visitas, solicitudes, milisegundos y llaves */
+  /** Un tramo de `step` por fila, desde `from`: visitas, solicitudes, milisegundos y llaves. Sin `step`, días */
   from: number
+  step?: number
+  /** De lo que sale en la gráfica */
+  shown?: { new: number; used: number }
   days: [number, number, number, number][]
   goals: Record<string, number>
   visits: Visit[]

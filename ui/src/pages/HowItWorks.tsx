@@ -49,7 +49,7 @@ function stagesOf(p: Project, value: Rules): Stage[] {
   const id = (...ids: string[]) => pick((r) => ids.includes(r.id))
   const kind = (...kinds: string[]) => pick((r) => kinds.includes(r.kind))
 
-  const known = ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'errors', 'file', 'honeypot']
+  const known = ['flood', 'scan', 'size', 'fields', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'errors', 'file', 'honeypot']
   const patterns = pick((r) => !known.includes(r.kind) && (r.id !== 'trap' || value.traps.length > 0))
   /** Un botón por tipo, con sus reglas adentro. */
   const byKind = (list: Rule[], top: Mode): Chip[] =>
@@ -242,7 +242,7 @@ function place(stages: Stage[], p: Project, late: Rule[], lures: boolean) {
   const row = Math.max(...stages.map((s) => s.nodes.length)) * (H + GAP) - GAP + PAD + 46
   const back: string[] = []
   if (late.length) {
-    put('late', { icon: 'errors', title: tr('Respuesta', 'Answer'), about: tr('Cuenta los errores y las rutas que no existen. Esa respuesta ya salió: el bloqueo es para las que siguen.', 'Counts errors and routes that do not exist. That answer is already out: the block is for the next ones.'), chips: late.map((r) => ({ name: r.about, mode: stops(p.mode) ? r.mode : 'monitor' })) }, lane(stages.length - 1), row)
+    put('late', { icon: 'errors', title: tr('Respuesta', 'Answer'), about: tr('Cuenta los errores y las rutas que no existen, y nota si llegó un campo nuevo. Esa respuesta ya salió: el bloqueo es para las que siguen.', 'Counts errors and routes that do not exist, and notes when a new field arrives. That answer is already out: the block is for the next ones.'), chips: late.map((r) => ({ name: r.about, mode: stops(p.mode) ? r.mode : 'monitor' })) }, lane(stages.length - 1), row)
     back.push('late')
   }
   put('log', { icon: 'body', title: tr('Registro', 'Record'), sub: tr('Stream y Tráfico', 'Stream and Traffic'), about: tr('Toda solicitud queda en Stream y Tráfico; si algo la señaló, también en Ataques.', 'Every request stays in Stream and Traffic; if something flagged it, in Attacks too.') }, lane(stages.length - 1 - back.length), row)
@@ -584,7 +584,7 @@ export function HowItWorks({ project: p, rules, onClose }: { project: Project; r
 
   const plan = useMemo(() => {
     const stages = p.mode === 'off' ? [{ title: tr('Apagado', 'Off'), nodes: [{ icon: 'trusted', title: tr('Sin revisar', 'Unchecked'), sub: tr('Todo pasa', 'Everything passes'), about: tr('La protección de este proyecto está apagada.', "This project's protection is off.") }] }] : stagesOf(p, rules)
-    const late = p.mode === 'off' || !p.proxied ? [] : rules.rules.filter((r) => r.mode !== 'off' && (r.kind === 'scan' || r.kind === 'errors'))
+    const late = p.mode === 'off' || !p.proxied ? [] : rules.rules.filter((r) => r.mode !== 'off' && ['scan', 'errors', 'fields'].includes(r.kind))
     const lures = stops(p.mode) && rules.rules.some((r) => r.id === 'honeypot' && r.mode !== 'off')
     return { ...place(stages, p, late, lures), titles: stages.map((s) => s.title) }
   }, [p, rules])

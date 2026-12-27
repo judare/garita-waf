@@ -95,6 +95,7 @@ export const EXAMPLES: Record<string, Example> = {
   'js-url': { what: tr('Un enlace que corre código al tocarlo', 'A link that runs code when clicked'), example: 'javascript:alert(1)' },
   'event-handler': { what: tr('Una imagen rota que corre código', 'A broken image that runs code'), example: '<img src=x onerror=…>' },
   'js-disguised': { what: tr('Lo escriben por partes: el navegador lo junta y lo corre', 'They write it in pieces: the browser joins it and runs it'), example: 'java&#115;cript:alert(1)' },
+  'js-obfuscated': { what: tr('Arman el nombre de la función por pedazos para que nadie lo reconozca', 'They build the function name in pieces so no one recognizes it'), example: "window['al'+'ert'](1)" },
   'js-breakout': { what: tr('Cierran el texto donde la app puso el dato y siguen con código', 'They close the string where the app put the value and go on with code'), example: '";alert(1)//' },
   'html-remote': { what: tr('Una página falsa dentro de la tuya. Los correos en HTML también lo traen', 'A fake page inside yours. HTML emails carry it too'), example: '<form action=//…>' },
   'data-page': { what: tr('Una página completa dentro de un enlace, o que cambia a dónde van los demás', 'A whole page inside a link, or one that changes where the others go'), example: 'data:text/html,…' },

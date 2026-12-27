@@ -118,7 +118,7 @@ function done(e: Audited): string {
     case 'set-route':
       return tr('Cambió la ruta', 'Changed the route')
     case 'set-alerts':
-      return tr('Cambió los avisos por correo', 'Changed the email alerts')
+      return tr('Cambió los avisos', 'Changed the alerts')
     default:
       return tr('Cambió el proyecto', 'Changed the project')
   }

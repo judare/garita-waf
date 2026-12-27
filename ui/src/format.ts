@@ -22,6 +22,7 @@ export const KINDS: Record<string, string> = {
   flood: tr('Exceso de solicitudes', 'Too many requests'),
   scan: tr('Rutas a ciegas', 'Route guessing'),
   size: tr('Tamaño', 'Size'),
+  fields: tr('Campo nuevo', 'New field'),
   country: tr('País', 'Country'),
   network: tr('Proveedor', 'Provider'),
   reputation: tr('Mala reputación', 'Bad reputation'),

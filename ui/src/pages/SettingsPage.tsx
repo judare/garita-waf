@@ -49,7 +49,7 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
         )}
         {tab === 'avisos' && (
           <>
-            <About>{tr(`Llegan por correo y valen para todo el servidor ${agent.name}.`, `They arrive by email and apply to the whole ${agent.name} server.`)}</About>
+            <About>{tr(`Valen para todo el servidor ${agent.name}.`, `They apply to the whole ${agent.name} server.`)}</About>
             <AlertsForm home={home} projects={agent.apps ?? []} />
           </>
         )}

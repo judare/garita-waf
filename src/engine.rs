@@ -7,6 +7,7 @@ use crate::{
     config::{App, Config, Mode},
     cost::{self, Costs, timed},
     crowds::Hand,
+    fields::{self, Fields},
     files::{self, Piece},
     geo::Geo,
     honeypot::{self, Bite, Honeypot},
@@ -55,6 +56,7 @@ pub struct Engine {
     pub lists: Lists,
     pub reputation: Arc<Reputation>,
     pub honeypot: Honeypot,
+    pub fields: Fields,
     pub scripts: Scripts,
     pub identities: Arc<Identities>,
     pub costs: Arc<Costs>,
@@ -208,6 +210,13 @@ impl Policy {
     /// Lo del texto del cuerpo: su propio modo, si lo de la dirección detiene algo.
     fn in_body(&self) -> Mode {
         self.body.when(self.mode.stops())
+    }
+
+    /// Hay rutas que en una app son un escaneo y en otra son suyas (`rules::MAYBE`): donde se ve la respuesta, se espera.
+    /// Con el honeypot no: la app no puede enterarse de lo que él contesta.
+    fn waits(&self, app: &App) -> bool {
+        let lured = self.rules.get(rules::HONEYPOT);
+        app.upstream.is_some() && lured.is_none_or(|m| *m == Mode::Off)
     }
 
     fn applies(&self, rule: &'static Rule) -> bool {
@@ -528,6 +537,7 @@ impl Engine {
             lists: Lists::new(config.lists.clone()),
             reputation: Arc::new(Reputation::new(&config.data_dir)),
             honeypot: Honeypot::open(&config.data_dir),
+            fields: Fields::open(&config.data_dir),
             config,
             builtin,
             store: Mutex::new(store),
@@ -1131,13 +1141,17 @@ impl Engine {
             }
             seen = found;
         }
+        let wait = policy.waits(r.app);
         let look = || {
             timed(rules::TRAP, || rules::trapped(r.uri, &policy.traps))
                 .filter(|hit| policy.applies(hit.rule))
                 .or_else(|| {
                     policy.strongest(policy.mode, &|rules| {
-                        rules::inspect(r.uri, r.agent, rules)
-                            .or_else(|| rules::inspect_headers(r.headers?, rules))
+                        let now = |rule: &'static Rule| {
+                            !(wait && rules::MAYBE.contains(&rule.id)) && rules(rule)
+                        };
+                        rules::inspect(r.uri, r.agent, &now)
+                            .or_else(|| rules::inspect_headers(r.headers?, &now))
                     })
                 })
         };
@@ -1163,7 +1177,7 @@ impl Engine {
             }
         }
         if let Some(hit) = hit {
-            return self.caught(r, client, policy.mode, &policy, hit);
+            return self.caught(r, client, policy.mode, &policy, hit, false);
         }
         self.store().count(app, false, seen.tag == "attack");
         (Verdict::Pass, seen)
@@ -1765,7 +1779,7 @@ impl Engine {
         }
         let mode = policy.in_body();
         let hit = policy.strongest(mode, &|rules| rules::inspect_body(body, form, rules))?;
-        Some(self.caught(r, client, mode, &policy, hit))
+        Some(self.caught(r, client, mode, &policy, hit, false))
     }
 
     /// Cómo se revisa lo que sube esta petición. `None` = no se revisa.
@@ -1782,7 +1796,7 @@ impl Engine {
     /// Anota lo que encontró `Screen`.
     pub fn found(&self, r: &Request, screen: &Screen, hit: Hit) -> (Verdict, Seen) {
         let mode = screen.mode(&hit);
-        self.caught(r, ip::client_net(r.ip), mode, &screen.policy, hit)
+        self.caught(r, ip::client_net(r.ip), mode, &screen.policy, hit, false)
     }
 
     /// Un cuerpo de más de `most` MB. Casi siempre es alguien con un video.
@@ -1808,7 +1822,15 @@ impl Engine {
     }
 
     /// Anota cómo terminó una petición. `status` = lo que recibió quien la hizo, si el WAF lo sabe.
-    pub fn done(&self, r: &Request, seen: Seen, status: Option<u16>, ms: Option<u64>) {
+    /// `sends` = qué contestó la app (`stats::format_of`).
+    pub fn done(
+        &self,
+        r: &Request,
+        seen: Seen,
+        status: Option<u16>,
+        ms: Option<u64>,
+        sends: Option<&'static str>,
+    ) {
         let _meter = self.costs.start(&r.app.id, false);
         let private = r.app.private;
         let place = (!private).then(|| self.geo.find(r.ip)).flatten();
@@ -1845,8 +1867,80 @@ impl Engine {
             status,
             ms,
             who: self.who(r),
+            sends,
             seen,
         });
+    }
+
+    /// Con la respuesta de la app: ¿la ruta recibió un campo que nunca le había llegado? `body` = todo lo que se mandó.
+    pub fn fields(&self, r: &Request, seen: &Seen, status: u16, body: &[u8]) -> Option<Seen> {
+        // de lo que ya se notó no se aprende
+        if r.app.private || seen.tag == "attack" {
+            return None;
+        }
+        let policy = self.policy(r);
+        if policy.project == Mode::Off || policy.rule(rules::FIELDS, rules::FIELDS) == Mode::Off {
+            return None;
+        }
+        let _meter = self.costs.start(&r.app.id, false);
+        let new = timed(rules::FIELDS, || {
+            let shape = fields::shape(&crate::body::reader(r.headers?)?, body)?;
+            let route = route_of(r.method, r.uri);
+            let new = self
+                .fields
+                .see(&r.app.id, &route, shape, status < 400, now());
+            (!new.is_empty()).then_some(new)
+        })?;
+        let client = ip::client_net(r.ip);
+        if self.is_friend(r, &client) {
+            return None;
+        }
+        let mut sample = clip(&new[..new.len().min(3)].join(", "), 200);
+        if new.len() > 3 {
+            sample += &format!(" +{}", new.len() - 3);
+        }
+        let id = rules::FIELDS;
+        self.record(r, client, id, id, "body", &sample, Action::Monitored);
+        (seen.tag == "clean").then(|| Seen {
+            kind: id.into(),
+            rule: id.into(),
+            sample,
+            ..Seen::plain("origin", false)
+        })
+    }
+
+    /// Con la respuesta de la app: pidió una página de PHP o de WordPress, ¿la app la tiene? Si no, era un escaneo.
+    pub fn absent(&self, r: &Request, status: u16) -> Option<(Verdict, Seen)> {
+        if status < 300 || r.method == "OPTIONS" {
+            return None;
+        }
+        let policy = self.policy(r);
+        let client = ip::client_net(r.ip);
+        if policy.mode == Mode::Off || !policy.waits(r.app) {
+            return None;
+        }
+        let hit = policy.strongest(policy.mode, &|rules| {
+            rules::inspect(r.uri, "", &|rule| {
+                rules::MAYBE.contains(&rule.id) && rules(rule)
+            })
+        })?;
+        // un error o una entrada también son respuestas de una app que sí tiene páginas de estas
+        if !matches!(status, 404 | 405 | 410) && self.serves(&r.app.id, hit.rule) {
+            return None;
+        }
+        if self.is_friend(r, &client) {
+            return None;
+        }
+        Some(self.caught(r, client, policy.mode, &policy, hit, true))
+    }
+
+    /// ¿La app ha respondido bien, en 30 días, alguna ruta de las que busca esta regla?
+    fn serves(&self, app: &str, rule: &'static Rule) -> bool {
+        let detail = self.stats().detail(app, now() - 30 * DAY);
+        detail.routes.iter().any(|(route, n)| {
+            let path = route.split_once(' ').map_or("", |(_, path)| path);
+            n.n > n.bad + n.errors && rules::hits_path(rule, path)
+        })
     }
 
     /// Con la respuesta de la app: frena a quien prueba rutas a ciegas, aunque se presente como un navegador.
@@ -2007,7 +2101,7 @@ impl Engine {
             _ => Some(403),
         };
         let kept = (verdict != Verdict::Pass && self.lures(r.app)).then(|| seen.clone());
-        self.done(r, seen, status, None);
+        self.done(r, seen, status, None, None);
         if !id.is_empty() {
             let mut memory = lock(&self.memory);
             memory.asked.insert(id.into(), verdict);
@@ -2074,6 +2168,7 @@ impl Engine {
         mode: Mode,
         policy: &Policy,
         hit: Hit,
+        late: bool,
     ) -> (Verdict, Seen) {
         let rule = hit.rule;
         let from_body = hit.part == rules::Part::Body;
@@ -2095,7 +2190,7 @@ impl Engine {
             sample: hit.sample.clone(),
             stopped: !monitored,
         };
-        if from_body {
+        if from_body || late {
             self.found_late(&r.app.id, !monitored);
         } else {
             self.store().count(&r.app.id, !monitored, true);
@@ -3288,7 +3383,7 @@ pub mod tests {
         assert_eq!(go(&e, "8.8.5.2", "/"), Verdict::Deny);
         let events = &e.store().events;
         assert_eq!(events.back().unwrap().rule, rules::DECOY);
-        let list = e.honeypot.list("a", "", "", None, 9);
+        let list = e.honeypot.list("a", "", "", None, 9, false);
         assert_eq!(list["visits"][0]["used"][0]["ip"], "8.8.5.2");
     }
 
