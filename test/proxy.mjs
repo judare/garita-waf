@@ -1,7 +1,7 @@
 // Prueba del proxy con un servidor real detrás: `node test/proxy.mjs <binario>`. Usa puertos propios y una carpeta temporal.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -64,6 +64,17 @@ const dir = mkdtempSync(join(tmpdir(), "waf-"));
 writeFileSync(join(dir, "waf.toml"), `proxy_listen="127.0.0.1:5600"\ncheck_listen="127.0.0.1:5602"\ndata_dir="${dir}/data"\nlists="${dir}"\n[cloud]\nurl="http://127.0.0.1:1"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5601"\n[[apps]]\nid="down"\nname="Caído"\nhosts=["down.co"]\nupstream="127.0.0.1:5699"\n[[apps]]\nid="who"\nname="Con cuentas"\nhosts=["*.who.co", "who.co"]\nupstream="127.0.0.1:5601"\n[apps.identity]\npath="/interna/quien"\ntoken=["bearer","cookie:sid"]\ntimeout_ms=400\n`);
 writeFileSync(join(dir, "tor.txt"), "66.6.6.6\n");
 writeFileSync(join(dir, "vpn-nord.txt"), "79.1.1.0/24\n");
+{
+  // 4 días de uso normal, para que la red neuronal tenga de qué aprender
+  const hour = 3_600_000, end = Math.floor(Date.now() / hour) - 24;
+  mkdirSync(join(dir, "data/behavior"), { recursive: true });
+  const near = (n, i, k) => Math.round(n * (0.6 + ((i * k) % 17) / 20));
+  for (let i = 0; i < 360; i++) {
+    const at = (Math.floor(end / 24) - (i % 4)) * 24 * hour + (i % 20) * hour;
+    const row = { at, app: "who", of: `user h${i % 30}`, n: near(60, i, 7), peak: near(12, i, 5), ids: near(6, i, 3), routes: near(12, i, 11), writes: near(8, i, 13), ips: 1 + (i % 5 === 0), countries: 1, devices: 1, gap: 40_000, spread: near(90_000, i, 9) };
+    appendFileSync(join(dir, `data/behavior/${Math.floor(at / 24 / hour)}.jsonl`), JSON.stringify(row) + "\n");
+  }
+}
 const waf = spawn(process.argv[2], [join(dir, "waf.toml")], { stdio: "inherit" });
 process.on("exit", () => waf.kill());
 // hasta que abra el puerto: con la máquina ocupada tarda más
@@ -267,6 +278,42 @@ try {
     await set("account-ips", "off");
     await amount("account-ips", null);
     ok("sin número vuelve al normal", (await rowOf("account-ips")).amount.value === 10);
+
+    // la red neuronal: aprendió al arrancar de la historia que se le dejó
+    const mind = () => mineOf("behavior", {});
+    for (let i = 0; i < 100 && !(await mind()).learned; i++) await new Promise((r) => setTimeout(r, 100));
+    ok("red neuronal: aprende sola al arrancar", (await mind()).learned?.hours === 360 && (await mind()).days === 4, JSON.stringify((await mind()).learned));
+    ok("empieza solo registrando, y no acepta bloquear", (await rowOf("behavior")).mode === "monitor" && (await api("set-rule", { app: "who", id: "behavior", mode: "block" }, token)).status === 400);
+    await set("behavior", "deny");
+    const walk = async (tok, ip, n) => { const out = []; for (let i = 0; i < n; i++) out.push((await as(tok, { ip, path: `/facturas/${i}` })).status); return out; };
+    const walked = await walk("viajera", "31.8.1.1", 200);
+    ok("recorrer datos en orden: empieza pasando y termina rechazado", walked[0] === 200 && walked.at(-1) === 429, walked.join());
+    ok("cambiar de IP no lo salva, y otra cuenta sigue", (await as("viajera", { ip: "31.8.1.2" })).status === 429 && (await as("ana", { ip: "31.8.1.1" })).status === 200);
+    const strange = (await mind()).odd[0];
+    ok("dice quién y por qué", strange.score >= 97 && strange.who?.userId && strange.why.some((x) => x.about === "datos en orden"), JSON.stringify(strange));
+    const told = (await mineOf("events", { rule: "behavior" })).events[0];
+    ok("queda en Ataques sin bloquear la IP", told?.action === "denied" && told.sample.startsWith("Rareza ") && (await anon("31.8.1.1")) === 200, JSON.stringify(told));
+    const usual = (on) => api("set-normal", { app: "who", id: strange.id, on }, token).then((x) => x.status);
+    ok("«Es normal»: deja de señalarla, y se puede quitar", (await usual(true)) === 200 && (await as("viajera", { ip: "31.8.1.2" })).status === 200 && (await usual(false)) === 200 && (await as("viajera", { ip: "31.8.1.2" })).status === 429);
+    ok("lo que puede gastar se escoge, con topes", (await amount("behavior-cpu", 5)) === 200 && (await amount("behavior-ram", 16)) === 200 && (await amount("behavior-ram", 4)) === 400 && (await amount("behavior-cpu", 101)) === 400 && (await mind()).cpu === 5 && (await mind()).ram === 16);
+    // las 30 cuentas de la historia se parecen: un solo grupo
+    const crowds = (extra = {}) => mineOf("crowds", extra);
+    const { crowds: made } = await crowds();
+    const inside = await crowds({ id: made[0].id });
+    ok("grupos: los hace sola y dice quién está adentro", made.length >= 1 && made.reduce((n, c) => n + c.count, 0) === 30 && inside.total === made[0].count && inside.members[0].id.startsWith("user h"), JSON.stringify(made));
+    const move = (ids, to) => api("move-crowd", { app: "who", ids, to }, token).then((x) => x.status);
+    const someone = inside.members[0].id;
+    ok("sacar a alguien de su grupo vale ya", (await move([someone], "")) === 200 && (await crowds({ id: made[0].id })).total === inside.total - 1 && (await crowds({ id: "", q: someone.slice(5) })).members.some((m) => m.id === someone && m.hand));
+    ok("y volver a meterlo", (await move([someone], made[0].id)) === 200 && (await crowds({ id: made[0].id })).members.some((m) => m.id === someone && m.hand));
+    ok("un grupo que no existe o alguien que no es nadie", (await move([someone], "g99")) === 404 && (await move(["x"], "")) === 400 && (await move([], "")) === 400);
+    await api("set-crowd", { app: "who", id: made[0].id, name: " Operadores " }, token);
+    ok("cambiarle el nombre", (await crowds()).crowds[0].name === "Operadores" && (await api("set-crowd", { app: "who", id: "g99", name: "x" }, token)).status === 404);
+    const learnedAt = (await mind()).learned.at;
+    for (let i = 0; i < 700 && (await mind()).learned.at === learnedAt; i++) await new Promise((r) => setTimeout(r, 100));
+    ok("al volver a aprender respeta el nombre y lo movido", (await mind()).learned.at > learnedAt && (await crowds()).crowds[0].name === "Operadores" && (await crowds({ id: made[0].id })).members.some((m) => m.id === someone && m.hand));
+    ok("marcar algo que no es una cuenta ni una IP", (await api("set-normal", { app: "who", id: "x", on: true }, token)).status === 400);
+    await set("behavior", "off");
+    ok("apagada no hace nada", (await as("viajera", { ip: "31.8.1.2" })).status === 200);
 
     await trust("trust-account", "customer", "c5");
     ok("cliente de confianza: no se revisa, los demás sí", (await inject("rica", "31.7.1.1")) === 200 && (await inject("viajera", "31.7.1.2")) === 403);

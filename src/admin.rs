@@ -10,8 +10,10 @@ use crate::{
     config::Mode,
     engine::Engine,
     geo::Place,
+    identity::Who,
     ip,
     lists::VPNS,
+    neural,
     proxy::{Out, full},
     rules::{self, RULES},
     scripts,
@@ -59,11 +61,12 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 21] = [
+const EDITS: [&str; 24] = [
     "block",
     "block-account",
     "distrust",
     "distrust-account",
+    "move-crowd",
     "remove-custom",
     "remove-group",
     "set-alerts",
@@ -71,9 +74,11 @@ const EDITS: [&str; 21] = [
     "set-app",
     "set-case",
     "set-country",
+    "set-crowd",
     "set-custom",
     "set-group",
     "set-network",
+    "set-normal",
     "set-route",
     "set-rule",
     "set-traps",
@@ -83,6 +88,12 @@ const EDITS: [&str; 21] = [
     "unblock-account",
 ];
 
+/// Los que se pueden mover a mano en un proyecto.
+const MOVED: usize = 5000;
+const NO_CROWD: (StatusCode, &str) = (
+    StatusCode::NOT_FOUND,
+    "Ese grupo ya no existe: se rehacen cada día",
+);
 const BAD: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Datos inválidos");
 
 #[derive(Deserialize)]
@@ -319,6 +330,34 @@ struct SetAmount {
     amount: Option<u32>,
 }
 #[derive(Deserialize)]
+struct Crowds {
+    app: String,
+    id: Option<String>,
+    #[serde(default)]
+    q: String,
+}
+#[derive(Deserialize)]
+struct SetCrowd {
+    app: String,
+    id: String,
+    /// Vacío vuelve al que se le puso solo
+    #[serde(default)]
+    name: String,
+}
+#[derive(Deserialize)]
+struct MoveCrowd {
+    app: String,
+    ids: Vec<String>,
+    to: Option<String>,
+}
+#[derive(Deserialize)]
+struct SetNormal {
+    app: String,
+    /// `user 12`, `customer 5` o `ip 1.2.3.4`
+    id: String,
+    on: bool,
+}
+#[derive(Deserialize)]
 struct SetRule {
     app: String,
     id: String,
@@ -543,6 +582,22 @@ impl Admin {
                 }
                 fields
             }
+            "set-crowd" => json!({ "name": own.crowds.get(id) }),
+            "move-crowd" => {
+                let ids: Vec<_> = input["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                target = match ids[..] {
+                    [one] => one.into(),
+                    _ => format!("{} cuentas o IP", ids.len()),
+                };
+                let to = ids.first().and_then(|id| own.moved.get(*id));
+                json!({ "crowd": to.map(|to| own.crowds.get(to).unwrap_or(to)) })
+            }
+            "set-normal" => json!({ "normal": own.normal.contains(id) }),
             "set-traps" => json!({ "traps": own.traps }),
             "set-route" => {
                 target = route_named(text("route")).unwrap_or_default();
@@ -726,6 +781,12 @@ impl Admin {
                 if late && input.mode == Mode::Deny {
                     return Err(BAD);
                 }
+                if input.mode == Mode::Block && input.id == rules::BEHAVIOR {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "Esta regla puede rechazar, pero no bloquear la IP",
+                    ));
+                }
                 let mut store = self.engine.store();
                 let own = store.state.apps.entry(input.app).or_default();
                 if input.mode == normal {
@@ -758,6 +819,31 @@ impl Admin {
                 Ok(json!({}))
             }
             "set-case" => self.set_case(read(body)?),
+            "crowds" => self.crowds(read(body)?),
+            "set-crowd" => self.set_crowd(read(body)?),
+            "move-crowd" => self.move_crowd(read(body)?),
+            "behavior" => self.behavior(&read::<One>(body)?.app),
+            "set-normal" => {
+                let input: SetNormal = read(body)?;
+                self.known(&input.app)?;
+                if !is_subject(&input.id) {
+                    return Err(BAD);
+                }
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.app).or_default();
+                if !input.on {
+                    own.normal.remove(&input.id);
+                } else if own.normal.len() >= 500 {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        "Ya hay demasiados marcados como normales",
+                    ));
+                } else {
+                    own.normal.insert(input.id);
+                }
+                store.touch();
+                Ok(json!({}))
+            }
             "set-traps" => self.set_traps(read(body)?),
             "routes" => Ok(self.routes(&read::<One>(body)?.app)),
             "set-route" => self.set_route(read(body)?),
@@ -1692,6 +1778,163 @@ impl Admin {
         ips
     }
 
+    /// `user 12` → de quién es.
+    fn subjects(&self, app: &str) -> HashMap<String, Who> {
+        let stats = self.engine.stats();
+        let mut names = HashMap::new();
+        for p in stats.accounts.of(app) {
+            for (kind, by) in [("user", By::User), ("customer", By::Customer)] {
+                if let Some(id) = by.id(&p.who) {
+                    names.insert(format!("{kind} {id}"), p.who.clone());
+                }
+            }
+        }
+        names
+    }
+
+    /// Los grupos que hizo la red, y con `id` quiénes están en ese (vacío = los que no están en ninguno).
+    fn crowds(&self, input: Crowds) -> Reply {
+        self.known(&input.app)?;
+        let (crowds, changes, loose) = self.engine.behavior().crowds(&input.app);
+        let (own, moved) = {
+            let store = self.engine.store();
+            let own = store.state.apps.get(&input.app);
+            own.map(|o| (o.crowds.clone(), o.moved.clone()))
+                .unwrap_or_default()
+        };
+        let list: Vec<_> = crowds
+            .iter()
+            .map(|c| {
+                let [n, items, routes, writes] = c.usual;
+                json!({ "id": c.id, "name": own.get(&c.id), "traits": c.traits, "count": c.members.len(), "usual": { "requests": n, "items": items, "routes": routes, "writes": writes } })
+            })
+            .collect();
+        let mut said = json!({ "crowds": list, "loose": loose.len() });
+        let Some(id) = input.id else { return Ok(said) };
+        let members = if id.is_empty() {
+            &loose
+        } else {
+            &crowds.iter().find(|c| c.id == id).ok_or(BAD)?.members
+        };
+        let names = self.subjects(&input.app);
+        let q = input.q.trim();
+        let mut found: Vec<_> = members
+            .iter()
+            .filter(|m| {
+                q.is_empty()
+                    || m.of.to_lowercase().contains(&q.to_lowercase())
+                    || names.get(&m.of).is_some_and(|w| w.has(q))
+            })
+            .collect();
+        found.sort_by(|a, b| b.hours.cmp(&a.hours).then(a.of.cmp(&b.of)));
+        said["total"] = json!(found.len());
+        // todos sus id, para moverlos juntos aunque no se vean
+        said["ids"] = json!(found.iter().take(MOVED).map(|m| &m.of).collect::<Vec<_>>());
+        said["members"] = found
+            .iter()
+            .take(100)
+            .map(|m| {
+                let change = changes.iter().find(|c| c.of == m.of);
+                let change = change.map(|c| json!({ "from": c.from, "at": c.at }));
+                json!({ "id": m.of, "who": names.get(&m.of), "hours": m.hours, "requests": m.n, "hand": moved.contains_key(&m.of), "change": change })
+            })
+            .collect();
+        Ok(said)
+    }
+
+    fn set_crowd(&self, input: SetCrowd) -> Reply {
+        self.known(&input.app)?;
+        if !self.engine.behavior().has_crowd(&input.app, &input.id) {
+            return Err(NO_CROWD);
+        }
+        let name: String = note(&input.name).chars().take(60).collect();
+        let mut store = self.engine.store();
+        let own = store.state.apps.entry(input.app).or_default();
+        if name.is_empty() {
+            own.crowds.remove(&input.id);
+        } else {
+            own.crowds.insert(input.id, name);
+        }
+        store.touch();
+        Ok(json!({}))
+    }
+
+    /// `to`: un grupo, vacío para sacarlos de todos, o nada para que decida el sistema.
+    fn move_crowd(&self, input: MoveCrowd) -> Reply {
+        self.known(&input.app)?;
+        if input.ids.is_empty()
+            || input.ids.len() > MOVED
+            || !input.ids.iter().all(|id| is_subject(id))
+        {
+            return Err(BAD);
+        }
+        let to = input.to.as_deref();
+        if to.is_some_and(|to| !to.is_empty() && !self.engine.behavior().has_crowd(&input.app, to))
+        {
+            return Err(NO_CROWD);
+        }
+        {
+            let mut store = self.engine.store();
+            let own = store.state.apps.entry(input.app.clone()).or_default();
+            let new = input.ids.iter().filter(|id| !own.moved.contains_key(*id));
+            if to.is_some() && own.moved.len() + new.count() > MOVED {
+                return Err((StatusCode::CONFLICT, "Ya hay demasiados movidos a mano"));
+            }
+            for id in &input.ids {
+                match to {
+                    Some(to) => own.moved.insert(id.clone(), to.into()),
+                    None => own.moved.remove(id),
+                };
+            }
+            store.touch();
+        }
+        self.engine.behavior().put(&input.app, &input.ids, to);
+        Ok(json!({}))
+    }
+
+    /// Qué ha aprendido la red neuronal y quién ha sido lo más raro en un día.
+    fn behavior(&self, app: &str) -> Reply {
+        self.known(app)?;
+        // se copia con el candado y se puntúa sin él
+        let copy = self.engine.behavior().snapshot(app);
+        let mut report = tokio::task::block_in_place(|| copy.report());
+        report.odd.truncate(30);
+        let names = self.subjects(app);
+        let store = self.engine.store();
+        let none = AppSettings::default();
+        let own = store.state.apps.get(app).unwrap_or(&none);
+        let amount = |id: &str| {
+            own.amounts
+                .get(id)
+                .copied()
+                .or(rules::amount_of(id).map(|a| a.normal))
+        };
+        let odd: Vec<_> = report
+            .odd
+            .iter()
+            .map(|o| {
+                let (of, row) = (&o.of, &o.row);
+                let why: Vec<_> = o
+                    .why
+                    .iter()
+                    .map(|r| json!({ "about": r.name, "value": r.value.round(), "usual": r.usual.round(), "percent": r.percent }))
+                    .collect();
+                json!({ "id": of, "who": names.get(of), "at": row.at, "requests": row.n, "stopped": row.stopped, "score": o.score, "why": why, "crowd": o.crowd, "grouped": o.grouped, "normal": own.normal.contains(of) })
+            })
+            .collect();
+        let learned = report
+            .learned
+            .map(|(hours, at)| json!({ "hours": hours, "at": at }));
+        let mode = own
+            .rules
+            .get(rules::BEHAVIOR)
+            .copied()
+            .or(rules::default_mode(rules::BEHAVIOR));
+        Ok(
+            json!({ "mode": mode, "log": amount(rules::BEHAVIOR), "deny": amount(rules::BEHAVIOR_DENY), "learned": learned, "hours": report.hours, "days": report.days, "enough": { "hours": neural::ENOUGH, "days": neural::ENOUGH_DAYS }, "spread": report.spread, "cpu": amount(rules::BEHAVIOR_CPU), "ram": amount(rules::BEHAVIOR_RAM), "used": report.used, "took": report.took, "cores": std::thread::available_parallelism().map_or(1, usize::from), "normal": own.normal.len(), "odd": odd }),
+        )
+    }
+
     /// Las cuentas de los últimos 30 días, por usuario o por cliente: primero las bloqueadas.
     fn accounts(&self, input: ListAccounts) -> Reply {
         self.known(&input.app)?;
@@ -1976,6 +2219,7 @@ impl Admin {
             .map(|a| self.engine.settings(a).2)
             .unwrap_or_default();
         let used = self.used(app);
+        let learned = self.engine.behavior().knows(app);
         let store = self.engine.store();
         let mut seen = HashMap::<&str, u64>::new();
         for e in store.events.iter().filter(|e| e.app == app) {
@@ -2027,6 +2271,12 @@ impl Admin {
                 list.push(account);
             }
         }
+        let mut behavior = row(rules::BEHAVIOR, rules::BEHAVIOR, "Red neuronal");
+        behavior["detail"] = json!(
+            "Aprende sola cómo se usa tu app y le pone a cada cuenta o IP un puntaje de rareza, de 0 a 100. Rechaza hasta que acabe la hora; nunca bloquea la IP"
+        );
+        behavior["learned"] = json!(learned);
+        list.push(behavior);
         for o in &rules::ORIGINS {
             let mut origin = row(o.id, "origin", o.about);
             origin["days"] = json!(rules::ban_days(o.id, o.id, false));
@@ -2070,8 +2320,16 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
     }
+}
+
+/// `user 12`, `customer 5` o `ip 1.2.3.4`.
+fn is_subject(id: &str) -> bool {
+    let of = id.split_once(' ');
+    of.is_some_and(|(by, id)| {
+        ["user", "customer", "ip"].contains(&by) && !id.is_empty() && id.len() <= 200
+    })
 }
 
 fn average(sum: u64, n: u64) -> Option<u64> {

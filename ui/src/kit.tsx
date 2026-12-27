@@ -344,6 +344,9 @@ export const MODES = [
   ['off', tr('No revisar', 'Do not check')],
 ] as const satisfies readonly (readonly [Mode, string])[]
 
+/** El color de cada uno. */
+export const MODE_TONES: Record<Mode, string> = { block: 'bg-good', deny: 'bg-good/50', monitor: 'bg-warn', off: 'bg-fill/25' }
+
 /** Valor, texto y, si se sabe, cuántos hay. */
 export type Option = readonly [value: string, label: string, count?: number]
 const MENU = 264

@@ -232,7 +232,8 @@ impl Loaded {
     fn play(
         &self,
         raw: &str,
-        which: impl Iterator<Item = usize>,
+        // cuál, y con qué nombre se anota lo que se demora
+        which: impl Iterator<Item = (usize, String)>,
         mut each: impl FnMut(usize, Result<Option<(Act, String)>, Fault>) -> bool,
     ) {
         self.context.with(|ctx| {
@@ -241,8 +242,8 @@ impl Loaded {
                 let request: Object = build.call((raw,)).catch(&ctx).map_err(fault)?;
                 Ok((request, restore(&self.run)?))
             });
-            for i in which {
-                let said = (|| {
+            for (i, key) in which {
+                let said = crate::cost::timed(key, || {
                     let (request, run) = tools.as_ref().map_err(Clone::clone)?;
                     let rule = restore(self.rules[i].as_ref().map_err(Clone::clone)?)?;
                     let out: String = run
@@ -257,7 +258,7 @@ impl Loaded {
                         };
                         (act, reason.to_string())
                     }))
-                })();
+                });
                 if !each(i, said) {
                     break;
                 }
@@ -293,10 +294,14 @@ pub fn rehearse(
             break;
         }
         DEADLINE.set(Some(Instant::now() + TIME));
-        loaded.play(&request.to_string(), 0..1, |_, said| {
-            out.push(said);
-            true
-        });
+        loaded.play(
+            &request.to_string(),
+            [(0, String::new())].into_iter(),
+            |_, said| {
+                out.push(said);
+                true
+            },
+        );
     }
     DEADLINE.set(None);
     Ok(out)
@@ -367,7 +372,10 @@ impl Scripts {
                 js.loaded.insert(app.into(), loaded);
                 DEADLINE.set(Some(Instant::now() + TIME));
             }
-            js.loaded[app].play(&request.to_string(), wanted.iter().copied(), |i, result| {
+            let which = wanted
+                .iter()
+                .map(|i| (*i, format!("custom:{}", set.rules[*i].id)));
+            js.loaded[app].play(&request.to_string(), which, |i, result| {
                 let rule = &set.rules[i];
                 match result {
                     Ok(None) => true,

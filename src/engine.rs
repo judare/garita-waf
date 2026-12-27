@@ -2,13 +2,17 @@
 
 use crate::{
     activity::Activity,
+    behavior::{self, Behavior},
     bots,
     config::{App, Config, Mode},
+    cost::{self, Costs, timed},
+    crowds::Hand,
     files::{self, Piece},
     geo::Geo,
     identity::{Identities, Session, Who},
     ip,
     lists::Lists,
+    neural,
     reputation::{self, Reputation},
     rules::{self, Hit, Kind, Rule},
     scripts::{Act, Scripts},
@@ -51,10 +55,12 @@ pub struct Engine {
     pub reputation: Arc<Reputation>,
     pub scripts: Scripts,
     pub identities: Arc<Identities>,
+    pub costs: Arc<Costs>,
     builtin: Vec<IpNet>,
     store: Mutex<Store>,
     memory: Mutex<Memory>,
     stats: Mutex<Stats>,
+    behavior: Mutex<Behavior>,
 }
 
 /// Contadores que no importa perder al reiniciar.
@@ -206,9 +212,14 @@ impl Policy {
 /// Algo que se revisa con las reglas que se le digan.
 type Look<'a> = &'a dyn Fn(&dyn Fn(&'static Rule) -> bool) -> Option<Hit>;
 
+/// Las de archivos se miran todas juntas.
+const FILES: &str = "file";
+
 /// Lo que hay que saber para revisar un cuerpo mientras pasa, sin volver al motor.
 pub struct Screen {
     policy: Policy,
+    app: String,
+    costs: Arc<Costs>,
 }
 
 impl Screen {
@@ -226,13 +237,16 @@ impl Screen {
 
     /// Lo que encuentra en estos pedazos; si algo se rechaza, eso.
     pub fn look(&self, pieces: &[Piece]) -> Option<Hit> {
+        let _meter = self.costs.start(&self.app, false);
         let applies = |rule: &'static Rule| self.policy.applies(rule);
         let mut first = None;
         for p in pieces {
-            let mut hit = files::inspect(&p.names, &p.kind, &p.head, &applies);
+            let mut hit = timed(FILES, || {
+                files::inspect(&p.names, &p.kind, &p.head, &applies)
+            });
             if hit.is_none() && !p.file {
                 let text = String::from_utf8_lossy(&p.head);
-                hit = files::embedded(&text, &applies);
+                hit = timed(FILES, || files::embedded(&text, &applies));
                 // los del comienzo ya los vio `check_body`
                 if hit.is_none() && p.at >= rules::MAX_BODY && self.policy.body != Mode::Off {
                     let mode = self.policy.in_body();
@@ -251,6 +265,11 @@ impl Screen {
 
     /// Lo que puede medir el cuerpo, en MB, y qué se hace al pasarse.
     pub fn most(&self) -> Option<(u32, Mode)> {
+        let _meter = self.costs.start(&self.app, false);
+        timed(rules::SIZE, || self.size())
+    }
+
+    fn size(&self) -> Option<(u32, Mode)> {
         let policy = &self.policy;
         let stop = policy.mode.stops();
         if policy.route.skip.iter().any(|k| k == rules::SIZE) {
@@ -271,7 +290,10 @@ impl Screen {
 
     /// Los archivos en base64 de un texto.
     pub fn embedded(&self, text: &str) -> Option<Hit> {
-        files::embedded(text, &|rule| self.policy.applies(rule))
+        let _meter = self.costs.start(&self.app, false);
+        timed(FILES, || {
+            files::embedded(text, &|rule| self.policy.applies(rule))
+        })
     }
 }
 
@@ -475,12 +497,14 @@ impl Engine {
                 .iter()
                 .filter_map(|n| ip::parse_net(n)),
         );
+        let behavior = Behavior::new(&config.data_dir, now());
         let scripts = Scripts::default();
         for (app, own) in &store.state.apps {
             scripts.set(app, &own.custom);
         }
         Self {
             scripts,
+            costs: Arc::default(),
             identities: Arc::new(Identities::new(&config)),
             geo: Geo::new(config.geo_db.clone()),
             activity: Activity::open(&config.data_dir),
@@ -491,6 +515,77 @@ impl Engine {
             store: Mutex::new(store),
             memory: Mutex::default(),
             stats: Mutex::new(stats),
+            behavior: Mutex::new(behavior),
+        }
+    }
+
+    pub fn behavior(&self) -> MutexGuard<'_, Behavior> {
+        lock(&self.behavior)
+    }
+
+    /// Resume y guarda las horas que ya pasaron.
+    pub fn settle(&self, stop: bool) -> std::io::Result<()> {
+        behavior::settle(&self.behavior, now(), stop)
+    }
+
+    /// Aprende de cada proyecto, de a uno, con la CPU y la RAM que se le dieron. En un hilo aparte y de última en la
+    /// fila: ni las solicitudes ni el apagado lo esperan.
+    pub fn learn(self: &Arc<Self>) {
+        if !self.behavior().due(now()) {
+            return;
+        }
+        let engine = self.clone();
+        let work = move || {
+            behavior::polite();
+            // si algo falla, se intenta de nuevo cuando vuelva a tocar
+            let study = std::panic::AssertUnwindSafe(|| engine.study());
+            if std::panic::catch_unwind(study).is_err() {
+                eprintln!("{{\"level\":\"error\",\"msg\":\"la red neuronal no pudo aprender\"}}");
+            }
+            engine.behavior().rest();
+        };
+        let named = std::thread::Builder::new().name("garita-aprende".into());
+        if named.spawn(work).is_err() {
+            self.behavior().rest();
+        }
+    }
+
+    /// Lo que alguien les hizo a los grupos en el panel.
+    fn hand(&self, app: &str) -> Hand {
+        let store = self.store();
+        let own = store.state.apps.get(app);
+        own.map(|o| Hand {
+            names: o.crowds.clone(),
+            moved: o.moved.clone(),
+        })
+        .unwrap_or_default()
+    }
+
+    fn study(&self) {
+        let dir = self.behavior().dir();
+        behavior::clean(&dir, now());
+        let on = |app: &&App| {
+            let store = self.store();
+            let own = store.state.apps.get(&app.id);
+            let mode = own.and_then(|o| o.rules.get(rules::BEHAVIOR)).copied();
+            !app.private && mode != Some(Mode::Off)
+        };
+        for app in self.config.apps.iter().filter(on) {
+            let of = behavior::Lessons {
+                app: app.id.clone(),
+                cpu: self.amount(&app.id, rules::BEHAVIOR_CPU) as u32,
+                ram: self.amount(&app.id, rules::BEHAVIOR_RAM) as u32,
+                hand: self.hand(&app.id),
+            };
+            let (fresh, old) = self.behavior().lacks(&app.id, now());
+            if fresh {
+                let saved = behavior::recall(&dir, &of, now());
+                self.behavior().restore(&app.id, saved);
+            }
+            if old && let Some(new) = behavior::study(&dir, &of, now()) {
+                let moved = self.hand(&app.id).moved;
+                self.behavior().learned(&app.id, new, &moved);
+            }
         }
     }
 
@@ -667,6 +762,7 @@ impl Engine {
 
     /// Antes de leer el cuerpo: acceso, bloqueos, límites, ruta, consulta y `User-Agent`.
     pub fn check(&self, r: &Request) -> (Verdict, Seen) {
+        let _meter = self.costs.start(&r.app.id, true);
         let policy = self.policy(r);
         let client = ip::client_net(r.ip);
         let app = &r.app.id;
@@ -722,7 +818,7 @@ impl Engine {
         }
         // lo que se dice de ella si pasa sin más
         let mut seen = shut.unwrap_or_else(|| Seen::plain("clean", false));
-        for id in self.lists.find(r.ip) {
+        for id in timed(cost::ORIGIN, || self.lists.find(r.ip)) {
             let mode = policy.rule(id, id);
             if mode == Mode::Off {
                 continue;
@@ -742,7 +838,7 @@ impl Engine {
                 return (Verdict::Deny, seen);
             }
         }
-        if let Some(cc) = self.shut_out(r, &policy) {
+        if let Some(cc) = timed(rules::COUNTRY, || self.shut_out(r, &policy)) {
             let act = policy.rule(rules::COUNTRY, rules::COUNTRY).when(stop);
             let deny = act.stops();
             self.from(r, client, rules::COUNTRY, rules::COUNTRY, "ip", &cc, act);
@@ -757,7 +853,7 @@ impl Engine {
                 return (Verdict::Deny, seen);
             }
         }
-        if let Some(name) = self.shut_network(r, &policy) {
+        if let Some(name) = timed(rules::NETWORK, || self.shut_network(r, &policy)) {
             let act = policy.rule(rules::NETWORK, rules::NETWORK).when(stop);
             let deny = act.stops();
             self.from(r, client, rules::NETWORK, rules::NETWORK, "ip", &name, act);
@@ -772,7 +868,8 @@ impl Engine {
                 return (Verdict::Deny, seen);
             }
         }
-        if let Some((act, sample)) = self.ill_famed(r, &client, &policy) {
+        let fame = timed(rules::REPUTATION, || self.ill_famed(r, &client, &policy));
+        if let Some((act, sample)) = fame {
             let (id, act) = (rules::REPUTATION, act.when(stop));
             let deny = act.stops();
             self.from(r, client, id, id, "ip", &sample, act);
@@ -787,7 +884,10 @@ impl Engine {
                 return (Verdict::Deny, seen);
             }
         }
-        if let Some(bot) = bots::find(r.agent, r.headers, r.ip, &self.lists) {
+        let bot = timed(bots::KIND, || {
+            bots::find(r.agent, r.headers, r.ip, &self.lists)
+        });
+        if let Some(bot) = bot {
             let mode = policy.rule(bot.id, bots::KIND);
             if mode != Mode::Off {
                 let act = mode.when(stop && bot.sure);
@@ -810,7 +910,7 @@ impl Engine {
             }
         }
         if let Some((route, limit)) = &policy.route.limit
-            && self.bump(format!("{app} {route}"), client) > *limit
+            && timed(rules::FLOOD, || self.bump(format!("{app} {route}"), client)) > *limit
         {
             let sample = format!("Más de {limit} por minuto en {route}");
             let action = if stop {
@@ -822,7 +922,7 @@ impl Engine {
             return refuse(Verdict::Wait, "flood");
         }
         let flood = policy.rule(rules::FLOOD, rules::FLOOD);
-        let count = self.bump(app.clone(), client);
+        let count = timed(rules::FLOOD, || self.bump(app.clone(), client));
         if flood != Mode::Off {
             if count > policy.flood {
                 let act = flood.when(stop);
@@ -841,16 +941,28 @@ impl Engine {
                 seen = Seen::plain("flood", false);
             }
         }
-        if let Some((verdict, found)) = self.account(r, client, &policy, stop) {
+        let account = timed(rules::IDENTITY, || self.account(r, client, &policy, stop));
+        if let Some((verdict, found)) = account {
             if verdict != Verdict::Pass {
                 self.store().count(app, true, false);
                 return (verdict, found);
             }
             seen = found;
         }
+        let behaved = timed(rules::BEHAVIOR, || self.behaved(r, client, &policy, stop));
+        if let Some(found) = behaved {
+            if found.stopped {
+                self.store().count(app, true, false);
+                return (Verdict::Wait, found);
+            }
+            seen = found;
+        }
         // las propias que no miran el cuerpo; en un sitio estático el cuerpo no llega: van todas
         let early = r.app.upstream.is_some().then_some(false);
-        if let Some(found) = self.custom(r, client, &policy, early, None, count) {
+        let custom = timed(rules::CUSTOM, || {
+            self.custom(r, client, &policy, early, None, count)
+        });
+        if let Some(found) = custom {
             if found.stopped {
                 self.store().count(app, true, true);
                 return (Verdict::Deny, found);
@@ -858,7 +970,7 @@ impl Engine {
             seen = found;
         }
         if policy.mode != Mode::Off
-            && let Some(hit) = rules::trapped(r.uri, &policy.traps)
+            && let Some(hit) = timed(rules::TRAP, || rules::trapped(r.uri, &policy.traps))
                 .filter(|hit| policy.applies(hit.rule))
                 .or_else(|| {
                     policy.strongest(policy.mode, &|rules| {
@@ -871,6 +983,55 @@ impl Engine {
         }
         self.store().count(app, false, seen.tag == "attack");
         (Verdict::Pass, seen)
+    }
+
+    /// La red neuronal: ¿lo que alguien lleva en esta hora se sale de lo normal del proyecto?
+    fn behaved(&self, r: &Request, client: IpNet, policy: &Policy, stop: bool) -> Option<Seen> {
+        let id = rules::BEHAVIOR;
+        let mode = policy.rule(id, id);
+        // el permiso de CORS llega sin la sesión: se contaría a la IP
+        if mode == Mode::Off || r.method == "OPTIONS" {
+            return None;
+        }
+        // antes del candado: nunca dos a la vez
+        let least = |id: &str| self.amount(&r.app.id, id) as u32;
+        let deny = mode.when(stop).stops();
+        let visit = behavior::Visit {
+            app: &r.app.id,
+            private: r.app.private,
+            ip: &ip::show(&client),
+            who: r.session.account().map(|a| &*a.who),
+            uri: r.uri,
+            log: least(id),
+            deny: deny.then(|| least(rules::BEHAVIOR_DENY)),
+            ram: least(rules::BEHAVIOR_RAM),
+        };
+        let odd = self.behavior().visit(&visit, now())?;
+        let fine = {
+            let store = self.store();
+            let own = store.state.apps.get(&r.app.id);
+            own.is_some_and(|o| o.normal.contains(&odd.of))
+        };
+        if fine {
+            return None;
+        }
+        let sample = neural::told(odd.score, &odd.why, odd.grouped);
+        if odd.first {
+            let action = if odd.deny {
+                Action::Denied
+            } else {
+                Action::Monitored
+            };
+            self.record(r, client, id, id, "path", &sample, action);
+        }
+        // lo que solo se registra es una visita normal
+        let tag = if odd.deny { "flood" } else { "origin" };
+        Some(Seen {
+            kind: id.into(),
+            rule: id.into(),
+            sample,
+            ..Seen::plain(tag, odd.deny)
+        })
     }
 
     /// La cuenta que alguien bloqueó desde el panel, por usuario o por cliente. Si así se pidió, también cae su IP.
@@ -941,7 +1102,9 @@ impl Engine {
                 let id = rules::TOKENS;
                 let act = on(id)?;
                 let most = self.amount(&r.app.id, id);
-                if !self.many_tokens(r, client, *token, most, act == Mode::Deny) {
+                if !timed(id, || {
+                    self.many_tokens(r, client, *token, most, act == Mode::Deny)
+                }) {
                     return None;
                 }
                 let detail = format!("{most} tokens que no abren sesión en 5 minutos");
@@ -984,7 +1147,7 @@ impl Engine {
                 }
             }
         }
-        let high = account.who.risk.as_deref() == Some("high");
+        let high = timed(rules::RISK, || account.who.risk.as_deref() == Some("high"));
         let mut odd = vec![];
         if high && let Some(act) = on(rules::RISK) {
             odd.push((rules::RISK, act, account.who.risk_reasons.join(", ")));
@@ -993,12 +1156,15 @@ impl Engine {
         if (ips.is_some() || countries.is_some())
             && let Some(user) = &account.who.user_id
         {
-            let hidden = !self.lists.find(r.ip).is_empty();
-            let place = (!hidden).then(|| self.geo.find(r.ip)).flatten();
-            let cc = place.map(|p| p.cc).unwrap_or_default();
-            let most = self.amount(&r.app.id, rules::IPS);
-            let far = self.amount(&r.app.id, rules::COUNTRIES);
-            let (seats, away) = self.seats(&r.app.id, client, user, cc, most);
+            let (most, far, seats, away) = timed(cost::PLACES, || {
+                let hidden = !self.lists.find(r.ip).is_empty();
+                let place = (!hidden).then(|| self.geo.find(r.ip)).flatten();
+                let cc = place.map(|p| p.cc).unwrap_or_default();
+                let most = self.amount(&r.app.id, rules::IPS);
+                let far = self.amount(&r.app.id, rules::COUNTRIES);
+                let (seats, away) = self.seats(&r.app.id, client, user, cc, most);
+                (most, far, seats, away)
+            });
             if let Some(act) = countries
                 && away.len() >= far
             {
@@ -1029,6 +1195,11 @@ impl Engine {
     /// Justo antes de pasarla a la app: ¿este usuario tiene otra igual en curso, desde donde sea? Solo cuenta lo que
     /// cambia datos, y cada ruta aparte: una página pide varias cosas a la vez.
     pub fn turn(self: &Arc<Self>, r: &Request) -> Result<Option<Turn>, (Verdict, Seen)> {
+        let _meter = self.costs.start(&r.app.id, false);
+        timed(rules::RACE, || self.take_turn(r))
+    }
+
+    fn take_turn(self: &Arc<Self>, r: &Request) -> Result<Option<Turn>, (Verdict, Seen)> {
         let user = r.session.account().and_then(|a| a.who.user_id.clone());
         let Some(user) = user.filter(|_| !["GET", "HEAD", "OPTIONS"].contains(&r.method)) else {
             return Ok(None);
@@ -1245,6 +1416,7 @@ impl Engine {
     pub fn check_custom(&self, r: &Request, body: Option<&[u8]>) -> Option<(Verdict, Seen)> {
         // casi nunca hay: sin ellas no se calcula nada
         self.scripts.of(&r.app.id).filter(|s| s.any(true))?;
+        let _meter = self.costs.start(&r.app.id, false);
         let policy = self.policy(r);
         let client = ip::client_net(r.ip);
         if policy.project == Mode::Off || self.is_friend(r, &client) {
@@ -1252,7 +1424,9 @@ impl Engine {
         }
         let key = (r.app.id.clone(), client);
         let requests = lock(&self.memory).requests.get(&key).copied();
-        let seen = self.custom(r, client, &policy, Some(true), body, requests.unwrap_or(0))?;
+        let seen = timed(rules::CUSTOM, || {
+            self.custom(r, client, &policy, Some(true), body, requests.unwrap_or(0))
+        })?;
         self.found_late(&r.app.id, seen.stopped);
         let verdict = if seen.stopped {
             Verdict::Deny
@@ -1371,6 +1545,7 @@ impl Engine {
 
     /// Con el cuerpo. `check` ya contó la petición. `None` = nada que decir.
     pub fn check_body(&self, r: &Request, body: &str, form: bool) -> Option<(Verdict, Seen)> {
+        let _meter = self.costs.start(&r.app.id, false);
         let policy = self.policy(r);
         let client = ip::client_net(r.ip);
         if [policy.project, policy.mode, policy.body].contains(&Mode::Off)
@@ -1387,7 +1562,11 @@ impl Engine {
     pub fn screen(&self, r: &Request) -> Option<Screen> {
         let policy = self.policy(r);
         let off = [policy.project, policy.mode].contains(&Mode::Off);
-        (!off && !self.is_friend(r, &ip::client_net(r.ip))).then_some(Screen { policy })
+        (!off && !self.is_friend(r, &ip::client_net(r.ip))).then(|| Screen {
+            policy,
+            app: r.app.id.clone(),
+            costs: self.costs.clone(),
+        })
     }
 
     /// Anota lo que encontró `Screen`.
@@ -1420,8 +1599,24 @@ impl Engine {
 
     /// Anota cómo terminó una petición. `status` = lo que recibió quien la hizo, si el WAF lo sabe.
     pub fn done(&self, r: &Request, seen: Seen, status: Option<u16>, ms: Option<u64>) {
+        let _meter = self.costs.start(&r.app.id, false);
         let private = r.app.private;
         let place = (!private).then(|| self.geo.find(r.ip)).flatten();
+        let end = behavior::End {
+            app: &r.app.id,
+            ip: &ip::show(&ip::client_net(r.ip)),
+            who: r.session.account().map(|a| &*a.who),
+            method: r.method,
+            uri: r.uri,
+            device: device_of(r.agent),
+            cc: place.as_ref().map_or("", |p| &p.cc),
+            status,
+            stopped: seen.stopped,
+            attack: seen.tag == "attack",
+        };
+        if r.method != "OPTIONS" {
+            timed(rules::BEHAVIOR, || self.behavior().end(&end, now()));
+        }
         self.stats().done(Done {
             place,
             app: &r.app.id,
@@ -1446,6 +1641,11 @@ impl Engine {
 
     /// Con la respuesta de la app: frena a quien prueba rutas a ciegas, aunque se presente como un navegador.
     pub fn wandered(&self, r: &Request, status: u16) {
+        let _meter = self.costs.start(&r.app.id, false);
+        timed(rules::SCAN, || self.count_missing(r, status));
+    }
+
+    fn count_missing(&self, r: &Request, status: u16) {
         // la imagen o el archivo que pide una página, y lo que un cliente busca por norma, no es buscar a ciegas
         let part = r.headers.is_some_and(|h| {
             h.get("sec-fetch-dest").is_some_and(|v| {
@@ -1527,6 +1727,11 @@ impl Engine {
     /// intentos distintos (dirección, credencial y datos): una pestaña con la sesión vencida repite el mismo miles de
     /// veces. `body` = el comienzo de lo que se mandó.
     pub fn answered(&self, r: &Request, status: u16, body: Option<&[u8]>) {
+        let _meter = self.costs.start(&r.app.id, false);
+        timed(rules::ERRORS, || self.count_errors(r, status, body));
+    }
+
+    fn count_errors(&self, r: &Request, status: u16, body: Option<&[u8]>) {
         let client = ip::client_net(r.ip);
         let rule = rules::ANSWERS.iter().find(|a| a.1 == status);
         // antes de los demás candados: nunca dos a la vez
@@ -2078,6 +2283,56 @@ pub mod tests {
     }
 
     #[test]
+    fn lo_raro_se_registra_o_se_rechaza() {
+        let e = engine("");
+        let net = || neural::tests::train(&neural::tests::normal(400, 5)).unwrap();
+        e.behavior()
+            .learned("a", behavior::tests::plain(net()), &Default::default());
+        let walk = |ip: &str, folder: &str| -> Vec<Verdict> {
+            let all = (0..700).map(|i| {
+                let v = go(&e, ip, &format!("/{folder}/{i}"));
+                e.store().state.blocks.clear();
+                v
+            });
+            all.collect()
+        };
+        let own = |f: &dyn Fn(&mut AppSettings)| {
+            f(e.store().state.apps.entry("a".into()).or_default());
+        };
+        own(&|o| o.flood_per_minute = Some(100_000));
+        // viene solo registrando, y una vez por hora
+        assert!(walk("1.1.1.1", "o").iter().all(|v| *v == Verdict::Pass));
+        assert_eq!(e.store().events.len(), 1);
+        let event = e.store().events[0].clone();
+        assert_eq!(
+            (event.action, &*event.rule),
+            (Action::Monitored, rules::BEHAVIOR)
+        );
+        assert!(event.sample.starts_with("Rareza "), "{}", event.sample);
+        set_rule(&e, rules::BEHAVIOR, Mode::Deny);
+        assert_eq!(walk("1.1.1.2", "o").last(), Some(&Verdict::Wait));
+        assert_eq!(e.store().events.back().unwrap().action, Action::Denied);
+        assert_eq!(go(&e, "1.1.1.3", "/"), Verdict::Pass);
+        // aunque alguien lo escriba en el archivo, no bloquea la IP
+        set_rule(&e, rules::BEHAVIOR, Mode::Block);
+        go(&e, "1.1.1.2", "/");
+        assert!(e.store().state.blocks.is_empty());
+        // "es normal", la confianza, la ruta exceptuada, solo registrar y apagada
+        own(&|o| {
+            o.normal.insert("ip 1.1.1.2".into());
+        });
+        assert_eq!(go(&e, "1.1.1.2", "/"), Verdict::Pass);
+        assert!(walk("9.9.9.9", "o").iter().all(|v| *v == Verdict::Pass));
+        route(&e, "* /libre/*", skip(&[rules::BEHAVIOR]));
+        assert!(walk("1.1.1.5", "libre").iter().all(|v| *v == Verdict::Pass));
+        own(&|o| o.mode = Some(Mode::Monitor));
+        assert!(walk("1.1.1.6", "o").iter().all(|v| *v == Verdict::Pass));
+        own(&|o| o.mode = None);
+        set_rule(&e, rules::BEHAVIOR, Mode::Off);
+        assert!(walk("1.1.1.7", "o").iter().all(|v| *v == Verdict::Pass));
+    }
+
+    #[test]
     fn si_la_app_esta_caida_no_bloquea_a_nadie() {
         let e = engine("");
         for i in 0..40 {
@@ -2471,6 +2726,34 @@ pub mod tests {
         assert_eq!(go(&e, "4.4.1.1", "/admin/x?a=%3Cscript%3E"), Verdict::Deny);
         e.store().remove_group("oficina");
         assert_eq!(go(&e, "4.4.1.2", "/admin/x"), Verdict::Deny);
+    }
+
+    #[test]
+    fn cuanto_suma_cada_regla() {
+        let e = engine("");
+        let code = "let n = 0; for (let i = 0; i < 2000; i++) n += i; return n < 0";
+        let custom = store::Custom {
+            id: "lenta".into(),
+            name: "lenta".into(),
+            code: code.into(),
+            conditions: Value::Null,
+            mode: Mode::Block,
+            at: 0,
+        };
+        e.scripts.set("a", &[custom]);
+        set_rule(&e, "union-select", Mode::Off);
+        for i in 0..400 {
+            let ip = format!("1.1.{}.{}", i / 200, i % 200);
+            assert_eq!(go(&e, &ip, "/v1/users?name=ana&page=2"), Verdict::Pass);
+        }
+        let said = e.costs.of("a");
+        let ns = |id: &str| said["ns"][id].as_f64();
+        assert!((10..150).contains(&said["requests"].as_u64().unwrap()));
+        for id in ["flood", "bot", "origin", "behavior", "common", "time-based"] {
+            assert!(ns(id).is_some(), "{id}: {said}");
+        }
+        assert!(ns("custom:lenta") > ns("bot"), "{said}");
+        assert!(ns("union-select").is_none(), "{said}");
     }
 
     #[test]

@@ -16,6 +16,7 @@ export const KINDS: Record<string, string> = {
   redis: 'Redis',
   elastic: 'Elasticsearch',
   errors: tr('Muchos errores', 'Many errors'),
+  behavior: tr('Comportamiento raro', 'Odd behavior'),
   tor: 'Tor',
   vpn: 'VPN',
   flood: tr('Exceso de solicitudes', 'Too many requests'),
@@ -54,6 +55,10 @@ const ACCOUNT_TAGS: Record<string, string> = {
   'reputation-deny-reports': tr('Reputación: reportes para rechazar', 'Reputation: reports to reject'),
   'reputation-block': tr('Reputación: puntaje para bloquear', 'Reputation: score to block'),
   'reputation-block-reports': tr('Reputación: reportes para bloquear', 'Reputation: reports to block'),
+  behavior: tr('Red neuronal', 'Neural network'),
+  'behavior-deny': tr('Red neuronal: rechazar desde', 'Neural network: reject from'),
+  'behavior-cpu': tr('Red neuronal: CPU máxima', 'Neural network: most CPU'),
+  'behavior-ram': tr('Red neuronal: RAM máxima', 'Neural network: most RAM'),
   strikes: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'),
   'strikes-body': tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'),
 }
@@ -62,7 +67,7 @@ export const ruleName = (id: string) => ACCOUNT_TAGS[id] ?? kindName(id)
 /** Qué fue un ataque: el tipo y, si es de una cuenta, por qué. */
 export const attackName = (o: { kind: string; rule: string }) => (o.kind === 'identity' && ACCOUNT_TAGS[o.rule]) || kindName(o.kind)
 export const tagName = (r: Pick<Live, 'tag' | 'kind' | 'rule'>) =>
-  r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? kindName(r.kind) : TAGS[r.tag].label
+  r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : r.kind === 'behavior' ? KINDS.behavior! : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? kindName(r.kind) : TAGS[r.tag].label
 
 const NOT_COUNTRIES = 'AC AN BU CP CQ CS DD DG DY EA EU EZ FX HV IC NH NT QO QU RH SU TA TP UK UN VD XA XB XX YD YU ZR ZZ'.split(' ')
 const regions = new Intl.DisplayNames(LANG, { type: 'region' })

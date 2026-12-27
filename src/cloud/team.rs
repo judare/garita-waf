@@ -67,14 +67,16 @@ const EVERYWHERE: (StatusCode, &str) = (
 );
 pub const VIEWER: (StatusCode, &str) = (StatusCode::FORBIDDEN, "Solo puedes ver este proyecto");
 
-const READS: [&str; 17] = [
+const READS: [&str; 19] = [
     "account",
     "accounts",
     "activity",
     "audit",
+    "behavior",
     "blocks",
     "country",
     "country-ips",
+    "crowds",
     "events",
     "map",
     "networks",
@@ -86,20 +88,23 @@ const READS: [&str; 17] = [
     "traffic",
     "trusted",
 ];
-const EDITS: [&str; 21] = [
+const EDITS: [&str; 24] = [
     "block",
     "block-account",
     "distrust",
     "distrust-account",
+    "move-crowd",
     "remove-custom",
     "remove-group",
     "set-amount",
     "set-app",
     "set-case",
     "set-country",
+    "set-crowd",
     "set-custom",
     "set-group",
     "set-network",
+    "set-normal",
     "set-route",
     "set-rule",
     "set-traps",

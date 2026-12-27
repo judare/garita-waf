@@ -45,7 +45,7 @@ impl Settings {
             | "elastic" => true,
             "file" => e.action != Action::Monitored,
             "flood" => e.action == Action::Blocked,
-            "custom" => e.action != Action::Monitored,
+            "custom" | "behavior" => e.action != Action::Monitored,
             "identity" => {
                 e.rule == rules::TOKENS || (e.rule == rules::RACE && e.action != Action::Monitored)
             }
@@ -124,6 +124,7 @@ fn what(e: &Event) -> &'static str {
         "redis" => "Redis",
         "elastic" => "Elasticsearch",
         "errors" => "Muchos errores",
+        "behavior" => "Comportamiento raro",
         "tool" => "Herramienta de ataque",
         "file" => "Archivo peligroso",
         "flood" => "Exceso de solicitudes",

@@ -1,6 +1,6 @@
 [package]
 name = "waf"
-version = "1.8.0"
+version = "1.9.0"
 edition = "2024"
 description = "WAF genérico: proxy inverso que detecta y bloquea ataques delante de cualquier proyecto"
 license = "MIT"
@@ -37,6 +37,8 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 ipnet = { version = "2", features = ["serde"] }
 include_dir = { version = "0.7", optional = true }
+# para que aprender (`neural.rs`) ceda el paso: ya venía con tokio
+libc = "0.2"
 maxminddb = { version = "0.24", features = ["mmap"] }
 percent-encoding = "2"
 regex = "1"

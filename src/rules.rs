@@ -1,7 +1,7 @@
 //! Qué es un ataque. Patrones de alta señal, probados contra tráfico real y llevados
 //! a `regex`, que corre en tiempo lineal: ningún texto puede colgarlo.
 
-use crate::{body::unescape, bots, config::Mode};
+use crate::{body::unescape, bots, config::Mode, cost};
 use hyper::HeaderMap;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -981,6 +981,14 @@ pub static ACCOUNTS: [AccountRule; 6] = [
 ];
 pub const MANUAL: &str = "manual";
 
+/// La red neuronal que aprende cómo se usa cada proyecto (`neural.rs`). Raro no es malo: nunca bloquea la IP, y empieza
+/// solo registrando. Su número es desde qué puntaje registra; el otro, desde cuál rechaza.
+pub const BEHAVIOR: &str = "behavior";
+pub const BEHAVIOR_DENY: &str = "behavior-deny";
+/// Lo que puede gastar en cada proyecto: porcentaje de un núcleo mientras aprende, y MB en total.
+pub const BEHAVIOR_CPU: &str = "behavior-cpu";
+pub const BEHAVIOR_RAM: &str = "behavior-ram";
+
 /// Las reglas que cuentan algo: desde cuánto actúan si nadie lo cambia en el panel, y hasta dónde se puede cambiar.
 pub struct Amount {
     pub id: &'static str,
@@ -1000,7 +1008,7 @@ const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
 pub const STRIKES: &str = "strikes";
 /// Los que llegan en el cuerpo van aparte: ahí cabe el código que alguien pega en un chat.
 pub const BODY_STRIKES: &str = "strikes-body";
-pub static AMOUNTS: [Amount; 14] = [
+pub static AMOUNTS: [Amount; 18] = [
     amount("errors-401", 20, 3, 500),
     amount("errors-403", 50, 3, 500),
     amount("errors-500", 30, 3, 500),
@@ -1015,6 +1023,10 @@ pub static AMOUNTS: [Amount; 14] = [
     amount(DENY_REPORTS, 0, 0, 10_000),
     amount(BLOCK_SCORE, 90, 1, 100),
     amount(BLOCK_REPORTS, 0, 0, 10_000),
+    amount(BEHAVIOR, 90, 50, 100),
+    amount(BEHAVIOR_DENY, 97, 50, 100),
+    amount(BEHAVIOR_CPU, 20, 1, 100),
+    amount(BEHAVIOR_RAM, 32, 8, 512),
 ];
 
 pub fn amount_of(id: &str) -> Option<&'static Amount> {
@@ -1073,6 +1085,9 @@ pub fn default_mode(id: &str) -> Option<Mode> {
             Kind::Graphql => Mode::Deny,
             _ => Mode::Block,
         });
+    }
+    if id == BEHAVIOR {
+        return Some(Mode::Monitor);
     }
     if let Some(rule) = ACCOUNTS.iter().find(|r| r.id == id) {
         return Some(rule.mode);
@@ -1148,6 +1163,7 @@ pub fn skippable(kind: &str) -> bool {
         CUSTOM,
         IDENTITY,
         ERRORS,
+        BEHAVIOR,
         bots::KIND,
     ]
     .contains(&kind)
@@ -1217,23 +1233,28 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
         if !applies || rule.kind == Kind::File || !allowed(rule) {
             return None;
         }
-        if rule.kind == Kind::Graphql && rule.id != "graphql-introspection" {
-            return graphql(rule, text).map(|sample| Hit { rule, part, sample });
-        }
-        // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
-        let found = if rule.id == "numeric-tautology" {
-            rule.re
-                .captures_iter(text)
-                .find(|c| c[1] == c[2])
-                .map(|c| c.get(0).unwrap())
-        } else {
-            // `/.well-known/` es de certificados y apps, no algo escondido
-            let mut all = rule.re.find_iter(text);
-            all.find(|m| !m.as_str().starts_with("/.well-known"))
-        }?;
-        let sample = clip(found.as_str());
+        let sample = cost::timed(rule.id, || sample(rule, text))?;
         Some(Hit { rule, part, sample })
     })
+}
+
+/// Lo que coincide con esta regla, recortado.
+fn sample(rule: &'static Rule, text: &str) -> Option<String> {
+    if rule.kind == Kind::Graphql && rule.id != "graphql-introspection" {
+        return graphql(rule, text);
+    }
+    // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
+    let found = if rule.id == "numeric-tautology" {
+        rule.re
+            .captures_iter(text)
+            .find(|c| c[1] == c[2])
+            .map(|c| c.get(0).unwrap())
+    } else {
+        // `/.well-known/` es de certificados y apps, no algo escondido
+        let mut all = rule.re.find_iter(text);
+        all.find(|m| !m.as_str().starts_with("/.well-known"))
+    }?;
+    Some(clip(found.as_str()))
 }
 
 /// Cuántas consultas en una solicitud, cuántas veces el mismo campo y cuántas llaves abiertas son demasiadas.

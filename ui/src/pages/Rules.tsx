@@ -1,13 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { canEdit, api, stops, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
+import { canEdit, api, stops, type Custom, type Find, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
+import { Behavior, GENTLE } from './Behavior'
+import { HowItWorks } from './HowItWorks'
 import { Networks } from './Networks'
+import { Performance } from './Performance'
 import { Score } from './Score'
 import { ReputationSheet } from './ReputationSheet'
 import { Single } from './Single'
 import { forgetReputation } from '../reputation'
 import { RuleEditor } from './RuleEditor'
 import { country, kindName, number, plural } from '../format'
-import { act, Countries, Heading, Hint, Locked, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
+import { act, Countries, Heading, Hint, Locked, MODES, MODE_TONES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { EXAMPLES } from '../examples'
 import { suggestTraps } from '../traps'
@@ -61,7 +64,7 @@ const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent'
 const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
 /** Todas, con su nombre, para buscarlas. */
 export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
-  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'bot'].includes(r.kind))
+  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot'].includes(r.kind))
   const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
   return [
     ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
@@ -74,7 +77,7 @@ export function findable({ rules, custom }: Data, p: Project): { icon: string; t
   ]
 }
 
-export function Rules({ project: p, reload: reloadProject, find, first, onFirst }: { /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
+export function Rules({ project: p, reload: reloadProject, find, onStream, first, onFirst }: { onStream: (f: Find) => void; /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
   const app = p.id
   const { value, error, reload } = useLoad<Data>('rules', { app })
   const [editing, setEditing] = useState<Custom | 'new' | null>(null)
@@ -82,6 +85,9 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
   const [networks, setNetworks] = useState(false)
   const [single, setSingle] = useState(false)
   const [fame, setFame] = useState(false)
+  const [odd, setOdd] = useState(false)
+  const [how, setHow] = useState(false)
+  const [speed, setSpeed] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const rules = value?.rules ?? []
   const [start] = useState(first)
@@ -99,8 +105,9 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
   const bots = rules.filter((r) => r.kind === 'bot')
   // salen solas cuando la app manda el dato que cada una necesita
   const accounts = rules.filter((r) => r.kind === 'identity')
+  const brain = rules.find((r) => r.kind === 'behavior')
   const errors = rules.filter((r) => r.kind === 'errors')
-  const kinds = [...new Set(rules.filter((r) => ![...general, ...bots, ...accounts, ...errors].includes(r)).map((r) => r.kind))]
+  const kinds = [...new Set(rules.filter((r) => ![...general, ...bots, ...accounts, ...errors].includes(r) && r !== brain).map((r) => r.kind))]
   const tools = kinds.filter((k) => TOOLS.includes(k))
 
   const setPart = async (change: { mode?: Mode; body?: Mode }) => {
@@ -184,9 +191,13 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
     <>
       <PageTitle
         right={
-          <TextButton edits tone="accent" onClick={() => setEditing('new')}>
-            {tr('Crear regla', 'New rule')}
-          </TextButton>
+          <div className="flex flex-wrap items-center">
+            <TextButton tone="accent" onClick={() => setHow(true)}>{tr('Cómo funciona', 'How it works')}</TextButton>
+            <TextButton tone="accent" onClick={() => setSpeed(true)}>Performance</TextButton>
+            <TextButton edits tone="accent" onClick={() => setEditing('new')}>
+              {tr('Crear regla', 'New rule')}
+            </TextButton>
+          </div>
         }
         beside={<Score project={p} rules={value} reload={() => Promise.all([reload(), reloadProject()])} find={find} onRules={() => setOpen('probe')} />}
       >
@@ -331,6 +342,20 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
         </Table>
       )}
 
+      {brain && (
+        <Table title={tr('Comportamiento', 'Behavior')}>
+          <Line
+            icon="behavior"
+            title={brain.about}
+            detail={brain.detail}
+            more={brain.learned ? tr('Ver grupos y lo más raro', 'See groups and the oddest') : tr('Aprendiendo', 'Learning')}
+            onOpen={() => setOdd(true)}
+            count={brain.count} onCount={() => find({ rule: brain.id })}
+            end={<ModeMenu label={brain.about} value={brain.mode} options={GENTLE} onChange={(m) => void setRules([brain], m)} />}
+          />
+        </Table>
+      )}
+
       <Table title="Bots">
         {bots.map((r) => (
           <Line
@@ -426,6 +451,9 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
           onClose={() => setFame(false)}
         />
       )}
+      {how && <HowItWorks project={p} rules={value} onClose={() => setHow(false)} />}
+      {speed && <Performance rules={value} onClose={() => setSpeed(false)} />}
+      {odd && <Behavior app={app} onChange={() => void reload()} onStream={onStream} onClose={() => setOdd(false)} />}
       {networks && <Networks app={app} onChange={() => void reload()} onClose={() => setNetworks(false)} />}
       {open && (
         <Sheet
@@ -550,11 +578,9 @@ const named = (ids: string[]) =>
 /** El modo que comparten; `null` si hay de varios. */
 const shared = (list: Rule[]) => (list.every((r) => r.mode === list[0]?.mode) ? (list[0]?.mode ?? null) : null)
 
-const TONES: Record<Mode, string> = { block: 'bg-good', deny: 'bg-good/50', monitor: 'bg-warn', off: 'bg-fill/25' }
-
 const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode) => void; options?: readonly (readonly [Mode, string])[] }) => (
   <span className="flex w-[126px] items-center max-sm:w-auto">
-    <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.value ? TONES[p.value] : 'bg-accent'}`} />
+    <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.value ? MODE_TONES[p.value] : 'bg-accent'}`} />
     {!canEdit() ? <span className="px-2 text-[13px] font-medium">{p.value ? MODES.find(([m]) => m === p.value)![1] : tr('Varios', 'Mixed')}</span> : <TextMenu
       label={p.label}
       options={p.options ?? (p.value ? MODES : [['', tr('Varios', 'Mixed')], ...MODES])}

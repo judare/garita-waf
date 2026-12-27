@@ -118,6 +118,27 @@
 
   --animate-block: block 0.7s cubic-bezier(0.34, 1.4, 0.5, 1) backwards;
 
+  --animate-flow: flow 15s linear infinite;
+  --animate-leave: leave 2.4s ease-in infinite;
+  --animate-ask: leave 1.6s ease-in-out infinite alternate;
+
+  /* `Cómo funciona`: la solicitud baja, sale o pregunta */
+  @keyframes flow {
+    from {
+      top: 0;
+    }
+    to {
+      top: 100%;
+    }
+  }
+  @keyframes leave {
+    from {
+      left: 0;
+    }
+    to {
+      left: calc(100% - 6px);
+    }
+  }
   @keyframes block {
     from {
       opacity: 0;

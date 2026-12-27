@@ -205,6 +205,11 @@ pub struct AppSettings {
     pub countries_only: bool,
     /// Los que no entran por la regla `rules::NETWORK`: `isp:Comcast Cable`, `AS7922` o `vpn-nord`
     pub networks: Vec<String>,
+    /// Quién es así siempre, según el panel (`user 12`, `ip 1.2.3.4`): la red neuronal no lo señala
+    pub normal: BTreeSet<String>,
+    /// Los grupos de `crowds.rs` con nombre propio, y a quién se movió a mano (vacío = a ninguno)
+    pub crowds: BTreeMap<String, String>,
+    pub moved: BTreeMap<String, String>,
     /// Qué datos de la cuenta ha mandado la app (`identity::Account::fields`)
     pub fields: BTreeSet<String>,
 }

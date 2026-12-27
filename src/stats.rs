@@ -606,7 +606,7 @@ pub fn route_of(method: &str, uri: &str) -> String {
 }
 
 /// ¿Este trozo de la ruta es un identificador y no un nombre?
-fn is_id(s: &str) -> bool {
+pub fn is_id(s: &str) -> bool {
     // `{token:24+}`, de una ruta con ajustes
     if s.starts_with('{') {
         return false;

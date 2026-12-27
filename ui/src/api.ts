@@ -315,7 +315,7 @@ export type Trial = {
   faults: number
   last: Fault | null
 }
-export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
+export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Nanosegundos que suma cada regla a una solicitud; un agente viejo no lo dice */ costs?: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
 export type Amount = { value: number; normal: number; min: number; max: number }
 export type Rule = {
   id: string
@@ -337,6 +337,8 @@ export type Rule = {
   /** Solo los bots: qué incluye y si se puede bloquear sin riesgo de equivocarse */
   detail?: string
   sure?: boolean
+  /** Solo la red neuronal: ya aprendió */
+  learned?: boolean
   /** Solo Tor y VPN: redes en la lista */
   size?: number
 }

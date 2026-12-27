@@ -25,14 +25,16 @@ const CALLS: usize = 120;
 /// Mensajes en un lote.
 const BATCH: usize = 20;
 /// Lo único que una llave de solo lectura le puede pedir al agente, diga lo que diga `TOOLS`.
-const READS: [&str; 18] = [
+const READS: [&str; 20] = [
     "account",
     "accounts",
     "activity",
     "apps",
     "audit",
+    "behavior",
     "blocks",
     "country",
+    "crowds",
     "events",
     "map",
     "networks",
@@ -203,8 +205,20 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         ),
         see(
             "list_rules",
-            "Every built-in rule with its mode, amount and hits; custom rules with their code and whether they are failing; blocked countries and networks; trap paths.",
+            "Every built-in rule with its mode, amount and hits; custom rules with their code and whether they are failing; blocked countries and networks; trap paths. `costs.ns` = the nanoseconds each rule adds to a request on average (`origin`, `bot`, `file`, `errors` and `account-places` are whole groups; `common` belongs to no rule).",
             json!({}),
+            &[],
+        ),
+        see(
+            "get_behavior",
+            "The neural network that learns how the app is used: whether it has learned, the thresholds, how many hours fell in each oddity score (`spread`, 5 by 5) and the oddest accounts and IPs of the last 24 h with why. Odd is not bad: look before acting.",
+            json!({}),
+            &[],
+        ),
+        see(
+            "list_crowds",
+            "The groups the neural network made of accounts and IPs that use the app alike: how many, what sets each apart (`traits`) and its usual hour. With `id`, who is in it; an empty `id`, those in none.",
+            json!({ "id": text("A group's id, or empty for those in none"), "q": text("Part of a name, customer, id or IP") }),
             &[],
         ),
         see(
@@ -274,6 +288,27 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             false,
             json!({ "ip": ip() }),
             &["ip"],
+        ),
+        set(
+            "set_normal",
+            "Tells the neural network that an account or IP is always like that, so it stops pointing at it, or undoes it. Other rules still apply.",
+            true,
+            json!({ "id": text("As get_behavior gives it: user 12, customer 5 or ip 1.2.3.4"), "normal": flag("true = it is normal") }),
+            &["id", "normal"],
+        ),
+        set(
+            "set_crowd",
+            "Renames a group of list_crowds (`id` and `name`; an empty name goes back to the automatic one).",
+            false,
+            json!({ "id": text("The group's id"), "name": text("Its new name") }),
+            &["id", "name"],
+        ),
+        set(
+            "move_to_crowd",
+            "Moves accounts or IPs to another group, takes them out of every group, or lets the network decide again. By hand it stays that way. It changes what they are compared with.",
+            true,
+            json!({ "ids": texts("As list_crowds gives them: user 12, customer 5 or ip 1.2.3.4"), "to": text("The group's id; empty = in none; `auto` = the network decides") }),
+            &["ids", "to"],
         ),
         set(
             "set_case",
@@ -350,7 +385,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         ),
         set(
             "set_rule",
-            "Changes a built-in rule: its mode, its amount, or both.",
+            "Changes a built-in rule: its mode, its amount, or both. `behavior` (the neural network) takes no block; its amount is the oddity score, 0 to 100, from which it records, and the amount of `behavior-deny` the one from which it rejects, of `behavior-cpu` the most it may use of one core while learning (percent) and of `behavior-ram` its most memory (MB).",
             true,
             json!({
                 "id": text("From list_rules"),
@@ -643,6 +678,27 @@ impl Call<'_> {
                 self.ask("audit", body).await
             }
             "list_rules" => self.ask("rules", json!({})).await,
+            "list_crowds" => {
+                self.ask(
+                    "crowds",
+                    json!({ "id": args.get("id"), "q": args.text("q") }),
+                )
+                .await
+            }
+            "set_crowd" => {
+                let body = json!({ "id": args.get("id"), "name": args.text("name") });
+                self.ask("set-crowd", body).await
+            }
+            "move_to_crowd" => {
+                let to = Some(args.text("to")).filter(|to| *to != "auto");
+                self.ask("move-crowd", json!({ "ids": args.get("ids"), "to": to }))
+                    .await
+            }
+            "get_behavior" => self.ask("behavior", json!({})).await,
+            "set_normal" => {
+                let body = json!({ "id": args.get("id"), "on": args.yes("normal") });
+                self.ask("set-normal", body).await
+            }
             "list_trusted" => {
                 let mut said = self.ask("trusted", json!({})).await?;
                 // sería la IP del asistente, no la de la persona

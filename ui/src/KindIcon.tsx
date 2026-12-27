@@ -41,6 +41,17 @@ const ICONS: Record<string, ReactNode> = {
   redis: <path d="m10 3.4 7 3-7 3-7-3zM3 10l7 3 7-3M3 13.6l7 3 7-3" />,
   // lupa sobre renglones
   elastic: <path d="M3 5h14M3 10h5M3 15h4M12.6 8.8a3.1 3.1 0 1 1 0 6.2 3.1 3.1 0 0 1 0-6.2zM14.9 14.2l2.3 2.3" />,
+  // red: dos entradas, un medio y dos salidas
+  behavior: (
+    <>
+      <path d="M5.6 5.6 8.5 8.6M5.6 14.4l2.9-3M11.5 8.6l2.9-3M11.5 11.4l2.9 3" />
+      <circle cx="4.2" cy="4.6" r="1.7" />
+      <circle cx="4.2" cy="15.4" r="1.7" />
+      <circle cx="10" cy="10" r="2.1" />
+      <circle cx="15.8" cy="4.6" r="1.7" />
+      <circle cx="15.8" cy="15.4" r="1.7" />
+    </>
+  ),
   // aviso
   errors: <path d="M10 3.2 17.4 16H2.6zM10 8.2v3.6M10 13.9v.01" />,
   // etiqueta: </>

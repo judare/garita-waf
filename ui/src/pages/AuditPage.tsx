@@ -11,7 +11,7 @@ type Page = { entries: Audited[]; more: boolean; people: string[] }
 
 /** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
 const GROUPS: [string, string, string[]][] = [
-  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-custom', 'remove-custom', 'set-traps', 'set-country', 'set-network']],
+  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-country', 'set-network']],
   ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
   ['cases', tr('Casos', 'Cases'), ['set-case']],
@@ -37,6 +37,8 @@ const FIELDS: Record<string, string> = {
   out: tr('Por fuera', 'Left out'),
   code: tr('Código', 'Code'),
   amount: tr('Desde cuánto', 'Threshold'),
+  normal: tr('Siempre es así', 'Always like that'),
+  crowd: tr('Grupo', 'Group'),
   traps: tr('Rutas trampa', 'Trap paths'),
   limit: tr('Límite por minuto', 'Limit per minute'),
   max_mb: tr('Tamaño máximo, en MB', 'Largest body, in MB'),
@@ -93,6 +95,12 @@ function done(e: Audited): string {
     case 'set-rule':
     case 'set-amount':
       return tr('Cambió la regla', 'Changed the rule')
+    case 'set-normal':
+      return now('normal') ? tr('Marcó como normal a', 'Marked as normal') : tr('Ya no da por normal a', 'No longer takes as normal')
+    case 'set-crowd':
+      return tr('Cambió el nombre del grupo', 'Renamed the group')
+    case 'move-crowd':
+      return now('crowd') === '' ? tr('Sacó de su grupo a', 'Took out of its group') : now('crowd') ? tr('Movió de grupo a', 'Moved to another group') : tr('Dejó que la red decida el grupo de', 'Let the network decide the group of')
     case 'set-case':
       return now('closed') === true || Number(now('cases')) > 0 ? tr('Cerró el caso', 'Closed the case') : now('closed') === false || now('cases') === 0 ? tr('Abrió otra vez el caso', 'Reopened the case') : tr('Dejó una nota en', 'Left a note on')
     case 'set-traps':

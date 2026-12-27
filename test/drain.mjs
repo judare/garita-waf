@@ -35,9 +35,11 @@ app.on("upgrade", (_, socket) => {
 });
 app.listen(5882, "127.0.0.1");
 
+// de varias IP: desde una sola, un WAF rápido llega al máximo por minuto
+let turn = 0;
 const once = (port, path, body) =>
   new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path, method: body ? "POST" : "GET", agent: false, headers: { host: "uno.co", "x-real-ip": "7.0.0.1", ...(body && { "content-type": "text/plain", "content-length": body.length }) } }, async (res) => {
+    const req = http.request({ host: "127.0.0.1", port, path, method: body ? "POST" : "GET", agent: false, headers: { host: "uno.co", "x-real-ip": `7.0.0.${1 + (turn++ % 50)}`, ...(body && { "content-type": "text/plain", "content-length": body.length }) } }, async (res) => {
       let text = "";
       try {
         for await (const part of res) text += part;

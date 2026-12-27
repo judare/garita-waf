@@ -62,8 +62,9 @@ pub struct Who {
 }
 
 impl Who {
-    /// ¿Alguno de sus datos contiene esto (ya en minúscula)?
+    /// ¿Alguno de sus datos contiene esto? Sin fijarse en mayúsculas ni tildes.
     pub fn has(&self, q: &str) -> bool {
+        let q = plain(q);
         [
             &self.user_id,
             &self.user_name,
@@ -72,8 +73,23 @@ impl Who {
         ]
         .into_iter()
         .flatten()
-        .any(|v| v.to_lowercase().contains(q))
+        .any(|v| plain(v).contains(&q))
     }
+}
+
+/// `Marín` como `marin`.
+fn plain(text: &str) -> String {
+    let same = |c: char| match c {
+        'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        c => c,
+    };
+    text.to_lowercase().chars().map(same).collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -532,6 +548,18 @@ pub fn is_private(ask: &Ask, uri: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busca_sin_tildes() {
+        let who = Who {
+            user_name: Some("Leo Marín Ñáñez".into()),
+            ..Who::default()
+        };
+        for q in ["marin", "marín", "nanez"] {
+            assert!(who.has(q));
+        }
+        assert!(!who.has("mora"));
+    }
 
     #[test]
     fn saca_el_token() {

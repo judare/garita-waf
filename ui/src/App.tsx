@@ -284,7 +284,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} several={several} find={filters.auditoria} setFind={setAudit} />}
         {at.tab === 'configuracion' && <SettingsPage part={at.part} agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
-        {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} first={rule} onFirst={() => setRule(null)} />}
+        {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}
       </main>
       {finding && (
         <Finder
