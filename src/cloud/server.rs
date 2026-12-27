@@ -3,7 +3,7 @@
 
 use super::{
     Cloud, chat,
-    files::{FILES, FLAGS, HTML, LANDING, LANDING_EN},
+    files::{FILES, FLAGS, HTML, LANDING, LANDING_EN, VERSUS},
     hub::{Failed, Line},
     lessons::Input,
     mail, mfa,
@@ -179,6 +179,19 @@ fn is_agent(path: &str) -> bool {
 }
 
 /// Los archivos se piden desde la raíz: la página puede estar varias carpetas adentro (`/app/<servidor>/tienda`).
+/// `/vs/aws-waf` y `/en/vs/aws-waf`: la comparación con ese WAF, si la hay.
+fn versus(path: &str) -> Option<&'static str> {
+    let (id, lang) = match path.strip_prefix("/en/vs/") {
+        Some(id) => (id, "-en"),
+        None => (path.strip_prefix("/vs/")?, ""),
+    };
+    // `aws-waf-en` no es otra dirección de la misma página
+    if id.ends_with("-en") {
+        return None;
+    }
+    VERSUS.get_file(format!("{id}{lang}.html"))?.contents_utf8()
+}
+
 fn page(html: &str, base: &str) -> Out {
     let html = html.replace("=\"./", &format!("=\"{base}/"));
     full(StatusCode::OK, "text/html; charset=utf-8", html)
@@ -227,6 +240,9 @@ impl Server {
             (&Method::GET, "") => moved(StatusCode::PERMANENT_REDIRECT, &format!("{base}/")),
             (&Method::GET, "/") if landing => page(LANDING, base),
             (&Method::GET, "/en") if landing => page(LANDING_EN, base),
+            (&Method::GET, p) if landing && versus(p).is_some() => {
+                page(versus(p).unwrap_or_default(), base)
+            }
             // el navegador conserva lo que iba tras el `#` en los enlaces de antes, y el panel lo entiende
             (&Method::GET, "/") => moved(StatusCode::FOUND, &format!("{base}/app")),
             // qué parte del panel es lo decide él (`ui/src/path.ts`)
@@ -316,7 +332,12 @@ impl Server {
             // la presentación sí se busca; el panel no
             (
                 "x-robots-tag",
-                if landing && (path == "/" || path == "/en" || path.starts_with("/og-")) {
+                if landing
+                    && (path == "/"
+                        || path == "/en"
+                        || path.starts_with("/og-")
+                        || versus(&path).is_some())
+                {
                     "all"
                 } else {
                     "noindex, nofollow"
@@ -1093,5 +1114,30 @@ impl Server {
             })
         })
         .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn las_comparaciones_en_los_dos_idiomas() {
+        let title = "<title>Garita vs AWS WAF</title>";
+        let es = versus("/vs/aws-waf").unwrap();
+        assert!(es.contains(title) && es.contains("lang=\"es\"") && es.contains("Mil ataques"));
+        let en = versus("/en/vs/aws-waf").unwrap();
+        assert!(en.contains(title) && en.contains("lang=\"en\"") && !en.contains("Mil ataques"));
+        // todas están enlazadas en el pie de la presentación
+        for page in VERSUS.files().filter_map(|f| f.path().to_str()) {
+            let id = page.trim_end_matches(".html");
+            match id.strip_suffix("-en") {
+                Some(id) => assert!(LANDING_EN.contains(&format!("./en/vs/{id}\"")), "{id}"),
+                None => assert!(LANDING.contains(&format!("./vs/{id}\"")), "{id}"),
+            }
+        }
+        for no in ["/vs/", "/vs/aws-waf-en", "/vs/../index", "/vs/nadie"] {
+            assert!(versus(no).is_none(), "{no}");
+        }
     }
 }

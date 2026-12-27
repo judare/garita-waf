@@ -9,7 +9,7 @@ pub const LANDING_EN: &str = include_str!("../../ui/dist/landing-en.html");
 const CSS_TYPE: &str = "text/css; charset=utf-8";
 const JS_TYPE: &str = "text/javascript; charset=utf-8";
 /// El mapa y el editor de código van aparte: pesan y solo se bajan al abrirlos. `main` es la presentación
-pub const FILES: [(&str, &str, &[u8]); 21] = [
+pub const FILES: [(&str, &str, &[u8]); 23] = [
     (
         "/app.css",
         CSS_TYPE,
@@ -54,10 +54,12 @@ pub const FILES: [(&str, &str, &[u8]); 21] = [
         include_bytes!("../../ui/dist/enter.js"),
     ),
     (
-        "/main.css",
+        "/landing.css",
         CSS_TYPE,
-        include_bytes!("../../ui/dist/main.css"),
+        include_bytes!("../../ui/dist/landing.css"),
     ),
+    ("/vs.css", CSS_TYPE, include_bytes!("../../ui/dist/vs.css")),
+    ("/vs.js", JS_TYPE, include_bytes!("../../ui/dist/vs.js")),
     ("/main.js", JS_TYPE, include_bytes!("../../ui/dist/main.js")),
     (
         "/sea-dark.webp",
@@ -100,5 +102,7 @@ pub const FILES: [(&str, &str, &[u8]); 21] = [
         include_bytes!("../../ui/dist/sky-night-tall.webp"),
     ),
 ];
+/// Garita y otro WAF, uno por página: `aws-waf.html` y `aws-waf-en.html` (`ui/src/vs/pages.ts`)
+pub static VERSUS: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist/vs");
 /// Banderas del paquete `flag-icons` (MIT): `/flags/co.svg`
 pub static FLAGS: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist/flags");
