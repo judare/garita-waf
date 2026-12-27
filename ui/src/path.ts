@@ -32,3 +32,6 @@ document.addEventListener('click', (e) => {
   e.preventDefault()
   go(a.pathname.slice(APP.length + 1) + a.search)
 })
+
+/** Lo que instala o actualiza el agente. */
+export const INSTALLER = 'https://github.com/judare/garita-waf/releases/latest/download/install.sh'

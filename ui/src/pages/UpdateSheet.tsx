@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 import type { Agent, Home } from '../api'
 import { Sheet } from '../kit'
 import { tr } from '../lang'
-import { INSTALLER, Snippet } from './AddProject'
+import { INSTALLER } from '../path'
+import { Snippet } from './AddProject'
 
 const NOTES = INSTALLER.replace('/download/install.sh', '')
 

@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react'
-import { Field, Part, Segmented, Sheet, TextButton, copy } from '../kit'
+import type { Agent, Home } from '../api'
+import { plural } from '../format'
+import { Field, Hint, Part, Segmented, Sheet, TextButton, copy } from '../kit'
 import { tr } from '../lang'
+import { AddAgent, Dot, stateOf } from './AgentSheet'
 
 type Kind = 'api' | 'static'
 type Lang = 'toml' | 'nginx' | 'shell'
@@ -38,9 +41,6 @@ function Highlight({ text, lang }: { text: string; lang: Lang }) {
   return <>{parts}{text.slice(from)}</>
 }
 
-export const INSTALLER = 'https://github.com/judare/garita-waf/releases/latest/download/install.sh'
-
-
 /** Un pedazo de código, con su botón de copiar. */
 export const Snippet = ({ label, text, lang }: { label: string; text: string; lang: Lang }) => (
   <div className="mt-3 overflow-hidden rounded-[12px] bg-fill/[.06]">
@@ -68,7 +68,7 @@ function files({ name, host, server: machine, port, kind }: { name: string; host
     api && `upstream = "${app}"`,
     tr('mode = "monitor"  # solo registra', 'mode = "monitor"  # log only'),
   ]
-  const install = `curl -fsSL ${INSTALLER} \\\n  | sudo bash -s -- ${id}.toml`
+  const install = `sudo garita project add ${id}.toml`
   const upstream = `upstream waf_${id} {
     server 127.0.0.1:4500 max_fails=1 fail_timeout=2s;
     server ${app} backup;
@@ -88,8 +88,49 @@ include snippets/waf-error-page.conf;`
   return { id, toml: toml.filter(Boolean).join('\n'), install, upstream, server, reload: 'sudo nginx -t && sudo systemctl reload nginx' }
 }
 
-/** Cómo poner otro proyecto detrás del WAF. Se instala desde el servidor: el panel no toca su configuración. */
-export function AddProject({ onClose }: { onClose: () => void }) {
+/** Un título que se queda en su línea: las hojas de aquí cambian de paso sin cerrarse. */
+const Title = ({ children }: { children: ReactNode }) => <h2 className="text-[20px] font-bold tracking-[-0.02em]">{children}</h2>
+
+/** Agregar un proyecto: primero en qué servidor. Uno conocido ya tiene Garita; uno nuevo se conecta antes. */
+export function AddProject({ home, reload, server, onClose }: { home: Home; reload: () => Promise<void>; /** Si ya se sabe cuál */ server?: string; onClose: () => void }) {
+  const [picked, setPicked] = useState<string | null>(server ?? null)
+  const [adding, setAdding] = useState(false)
+  // en el de otra persona no se instala nada
+  const mine = home.agents.filter((a) => !a.owner)
+  const on = mine.find((a) => a.id === picked)
+  if (adding) return <AddAgent home={home} reload={reload} onProject={(id) => (setPicked(id), setAdding(false))} onClose={onClose} />
+  if (on) return <Steps key={on.id} on={on} onBack={() => setPicked(null)} onClose={onClose} />
+  const row = 'flex w-full items-center gap-3 rounded-[13px] px-2.5 py-2.5 text-left transition-colors hover:bg-fill/[.08] disabled:pointer-events-none disabled:opacity-50'
+  return (
+    <Sheet title={<Title>{tr('¿En qué servidor?', 'On which server?')}</Title>} onClose={onClose}>
+      <ul className="-mx-2.5">
+        {mine.map((a) => (
+          <li key={a.id}>
+            {/* sin instalar todavía no hay dónde agregarlo */}
+            <button type="button" disabled={!a.seen} onClick={() => setPicked(a.id)} className={row}>
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-fill/[.08]"><Dot agent={a} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-medium">{a.name}</span>
+                <span className="block truncate text-[12.5px] text-ink-3">
+                  {[a.online && a.apps ? plural(a.apps.length, tr('proyecto', 'project'), tr('proyectos', 'projects')) : stateOf(a), a.apps?.slice(0, 3).map((x) => x.name).join(', ')].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+        <li className={mine.length ? 'mt-1.5 border-t border-fill/[.09] pt-1.5' : ''}>
+          <button type="button" onClick={() => setAdding(true)} className={row}>
+            <Plus className="h-9 w-9 rounded-[10px]" />
+            <span className="text-[15px] font-medium">{tr('Servidor nuevo', 'New server')}</span>
+          </button>
+        </li>
+      </ul>
+    </Sheet>
+  )
+}
+
+/** Los pasos en un servidor que ya tiene Garita. Se hacen allá: el panel no toca su configuración. */
+function Steps({ on, onBack, onClose }: { on: Agent; onBack: () => void; onClose: () => void }) {
   const [kind, setKind] = useState<Kind>('api')
   const [name, setName] = useState('')
   const [domain, setDomain] = useState('')
@@ -114,7 +155,7 @@ export function AddProject({ onClose }: { onClose: () => void }) {
     },
     {
       title: tr('Instálalo', 'Install it'),
-      about: tr(`En el servidor, en la carpeta de ese archivo. Baja el instalador de la última versión en GitHub; si el WAF ya está, no lo actualiza: solo agrega el proyecto. Si algo está mal, vuelve a lo de antes.${remote ? ' Le abre al WAF la IP de ese servidor, y avisa si no llega.' : ''} Reinicia el WAF: desde la 1.5.0 espera hasta 2 minutos a que termine lo abierto.`, `On the server, in that file's folder. It downloads the installer of the latest release on GitHub; if the WAF is already there it does not update it, it only adds the project. If something is wrong, it goes back to how it was.${remote ? " It lets the WAF reach that server's IP, and warns if it can't." : ''} It restarts the WAF: from 1.5.0 on it waits up to 2 minutes for what is open to finish.`),
+      about: tr(`En la carpeta de ese archivo. Si algo está mal, vuelve a lo de antes.${remote ? ' Le abre al WAF la IP de ese servidor, y avisa si no llega.' : ''} Reinicia el WAF cuando termine lo que esté abierto, máximo 2 minutos.`, `In that file's folder. If something is wrong, it goes back to how it was.${remote ? " It lets the WAF reach that server's IP, and warns if it can't." : ''} It restarts the WAF once what is open finishes, 2 minutes at most.`),
       code: [[tr('Terminal', 'Terminal'), f.install, 'shell']],
     },
     {
@@ -137,7 +178,7 @@ export function AddProject({ onClose }: { onClose: () => void }) {
   const all = () => steps.map((s, i) => [`${i + 1}. ${s.title}. ${s.about}`, ...s.code.map(([label, text]) => `${label}:\n\`\`\`\n${text}\n\`\`\``)].join('\n\n')).join('\n\n')
   return (
     <Sheet
-      title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Agregar proyecto', 'Add project')}</h2>}
+      title={<Title>{tr('Agregar proyecto', 'Add project')}</Title>}
       onClose={onClose}
       footer={
         <span className="-ml-2.5">
@@ -149,6 +190,12 @@ export function AddProject({ onClose }: { onClose: () => void }) {
     >
       <div className="space-y-7">
         <div className="space-y-5">
+          <p className="flex items-center gap-2 text-[13.5px]">
+            <Dot agent={on} />
+            <span className="min-w-0 truncate font-medium">{on.name}</span>
+            <span className="flex-1" />
+            <span className="-my-2"><TextButton onClick={onBack}>{tr('Cambiar', 'Change')}</TextButton></span>
+          </p>
           <Segmented small label={tr('Qué es', 'What it is')} options={[['api', tr('App o API', 'App or API')], ['static', tr('Sitio estático', 'Static site')]]} value={kind} onChange={setKind} />
           <Part label={tr('Nombre', 'Name')}>
             <Field autoFocus aria-label={tr('Nombre', 'Name')} className="w-full border-b border-fill/[.14]" placeholder={tr('Tienda', 'Store')} value={name} onChange={(e) => setName(e.target.value)} />
@@ -175,11 +222,11 @@ export function AddProject({ onClose }: { onClose: () => void }) {
         <ol className="space-y-7">
           {steps.map((s, i) => (
             <li key={s.title}>
-              <h3 className="flex items-baseline gap-2.5 text-[15px] font-semibold tracking-[-0.01em]">
-                <span className="text-ink-4">{i + 1}</span>
-                {s.title}
+              <h3 className="flex items-center text-[15px] font-semibold tracking-[-0.01em]">
+                <span className="pr-2.5 text-ink-4">{i + 1}</span>
+                <span className="pr-0.5">{s.title}</span>
+                <Hint label={s.title}>{s.about}</Hint>
               </h3>
-              <p className="pt-1 text-[13px] leading-5 text-ink-3">{s.about}</p>
               {s.code.map(([label, text, lang]) => (
                 <Snippet key={label} label={label} text={text} lang={lang} />
               ))}

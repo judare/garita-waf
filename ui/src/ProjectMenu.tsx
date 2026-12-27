@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { Agent, Project } from './api'
+import type { Agent, Home, Project } from './api'
 import { Icon } from './kit'
 import { AddProject, Plus } from './pages/AddProject'
 import { Dot } from './pages/AgentSheet'
 import { tr } from './lang'
 
 /** El proyecto que se administra: su favicon y su nombre abren la lista de todos, por servidor. */
-export function ProjectMenu(p: { agents: Agent[]; agent: Agent; current: Project; onPick: (agent: string, app: string) => void }) {
+export function ProjectMenu(p: { home: Home; reload: () => Promise<void>; agent: Agent; current: Project; onPick: (agent: string, app: string) => void }) {
   // de uno que no contesta, y del que no se sabe nada, no hay qué listar
-  const agents = p.agents.filter((a) => a.apps?.length)
+  const agents = p.home.agents.filter((a) => a.apps?.length)
   const here = (a: Agent, project: Project) => a.id === p.agent.id && project.id === p.current.id
   const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -98,7 +98,7 @@ export function ProjectMenu(p: { agents: Agent[]; agent: Agent; current: Project
               </div>
             ))}
           </div>
-          {p.agents.some((a) => !a.owner) && <>
+          {p.home.agents.some((a) => !a.owner) && <>
           <div className="mx-2.5 my-1.5 border-t border-fill/[.09]" />
           <button
             type="button"
@@ -116,7 +116,7 @@ export function ProjectMenu(p: { agents: Agent[]; agent: Agent; current: Project
         </div>
       )}
     </div>
-    {adding && <AddProject onClose={() => setAdding(false)} />}
+    {adding && <AddProject home={p.home} reload={p.reload} onClose={() => setAdding(false)} />}
     </>
   )
 }

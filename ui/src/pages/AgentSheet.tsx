@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { api, lookAt, type Agent, type Home } from '../api'
 import { ago } from '../format'
 import { act, Field, Part, Prop, Sheet, Switch, TextButton, toast } from '../kit'
-import { ROOT } from '../path'
+import { INSTALLER, ROOT } from '../path'
 import { tr } from '../lang'
-import { INSTALLER, Snippet } from './AddProject'
+import { Snippet } from './AddProject'
 import { AlertsSheet } from './Alerts'
 import { pending, UpdateSheet } from './UpdateSheet'
 
@@ -53,7 +53,7 @@ function useSoon(on: boolean, reload: () => Promise<void>) {
   }, [on, reload])
 }
 
-export function AddAgent({ home, reload, onClose }: { home: Home; reload: () => Promise<void>; onClose: () => void }) {
+export function AddAgent({ home, reload, onProject, onClose }: { home: Home; reload: () => Promise<void>; /** Ya conectado, a ponerle su primer proyecto */ onProject: (id: string) => void; onClose: () => void }) {
   const [name, setName] = useState('')
   const [made, setMade] = useState<{ id: string; key: string } | null>(null)
   const agent = home.agents.find((a) => a.id === made?.id)
@@ -71,7 +71,11 @@ export function AddAgent({ home, reload, onClose }: { home: Home; reload: () => 
       {made ? (
         <>
           <Install keyText={made.key} agent={agent} />
-          {agent?.online && <p className="pt-3 text-[13.5px] leading-5 text-ink-2">{tr('Cierra esto y agrégale su primer proyecto.', 'Close this and add its first project.')}</p>}
+          {agent?.online && (
+            <div className="-ml-2.5 pt-2">
+              <TextButton tone="accent" onClick={() => onProject(agent.id)}>{tr('Agregar su primer proyecto', 'Add its first project')}</TextButton>
+            </div>
+          )}
         </>
       ) : (
         <form onSubmit={(e) => (e.preventDefault(), void create())} className="space-y-6">

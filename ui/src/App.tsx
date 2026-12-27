@@ -218,7 +218,7 @@ function Panel({ onExit }: { onExit: () => void }) {
           <Logo className="h-[21px] w-[21px]" />
         </button>
         <span aria-hidden className="h-5 w-px rotate-[18deg] bg-fill/20" />
-        <ProjectMenu agents={home.agents} agent={agent} current={project} onPick={(server, app) => other(server, app, at.tab)} />
+        <ProjectMenu home={home} reload={load} agent={agent} current={project} onPick={(server, app) => other(server, app, at.tab)} />
         {!canEdit() && <span className="rounded-[6px] bg-fill/[.09] px-2 text-[12px] font-medium leading-[22px] text-ink-2">{tr('Solo ves', 'View only')}</span>}
         <span className="flex-1" />
         <Busy />

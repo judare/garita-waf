@@ -11,7 +11,7 @@ const ROW = 'flex w-full items-center gap-4 py-4 text-left focus-visible:outline
 
 /** Lo primero al entrar: los servidores, y los proyectos que cuida cada uno. */
 export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agent: string, app: string) => void; onExit: () => void }) {
-  const [adding, setAdding] = useState<'agent' | 'project' | null>(null)
+  const [adding, setAdding] = useState<'agent' | { server: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const { agents } = p.home
   const [updating, setUpdating] = useState<string | null>(null)
@@ -46,7 +46,7 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
             {pending(a, p.home) && <TextButton tone="accent" onClick={() => setUpdating(a.id)}>{tr('Actualizar', 'Update')}</TextButton>}
             {!a.owner && <TextButton onClick={() => setOpen(a.id)}>{tr('Administrar', 'Manage')}</TextButton>}
           </div>
-          <Projects agent={a} onPick={(app) => p.onPick(a.id, app)} onAdd={() => setAdding('project')} />
+          <Projects agent={a} onPick={(app) => p.onPick(a.id, app)} onAdd={() => setAdding({ server: a.id })} />
         </section>
       ))}
       <div className={agents.length ? 'mt-9 border-t border-fill/[.09]' : 'mt-6'}>
@@ -55,8 +55,8 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
           {tr('Agregar servidor', 'Add server')}
         </button>
       </div>
-      {adding === 'project' && <AddProject onClose={() => setAdding(null)} />}
-      {adding === 'agent' && <AddAgent home={p.home} reload={p.reload} onClose={() => setAdding(null)} />}
+      {adding && adding !== 'agent' && <AddProject home={p.home} reload={p.reload} server={adding.server} onClose={() => setAdding(null)} />}
+      {adding === 'agent' && <AddAgent home={p.home} reload={p.reload} onProject={(server) => setAdding({ server })} onClose={() => setAdding(null)} />}
       {outdated && <UpdateSheet agent={outdated} home={p.home} reload={p.reload} onClose={() => setUpdating(null)} />}
       {agent && <AgentSheet key={agent.id} agent={agent} home={p.home} reload={p.reload} onClose={() => setOpen(null)} />}
     </main>
