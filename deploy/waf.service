@@ -43,6 +43,8 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# de @resources, solo esta: la red neuronal aprende con la prioridad más baja (`behavior::polite`)
+SystemCallFilter=setpriority
 
 [Install]
 WantedBy=multi-user.target
