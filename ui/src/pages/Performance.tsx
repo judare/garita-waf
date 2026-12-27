@@ -1,8 +1,8 @@
 import type { Rule, Rules } from '../api'
-import { kindName, number, plural, since } from '../format'
-import { Sheet, Status } from '../kit'
+import { kindName, plural, since } from '../format'
+import { Hint, Sheet, Status } from '../kit'
 import { KindIcon } from '../KindIcon'
-import { tr } from '../lang'
+import { LOCALE, tr } from '../lang'
 
 /** Se miran juntas en una sola pasada: su tiempo es uno solo. */
 const TOGETHER = ['origin', 'bot', 'file', 'errors']
@@ -31,11 +31,18 @@ function rowsOf({ rules, custom, costs, countries, networks, traps, single }: Ru
     ...joined('errors', 'errors', of('errors'), tr('Muchos errores de una IP', 'Many errors from one IP')),
     ...joined('account-places', 'identity', places, names(places)),
     ...own.map((c) => ({ key: `custom:${c.id}`, icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), ns: ns(`custom:${c.id}`) })),
-    ...(own.length ? [{ key: 'custom', icon: 'custom', title: tr('Preparar los datos para las tuyas', 'Preparing the data for yours'), about: tr('Una vez para todas', 'Once for all of them'), ns: ns('custom') }] : []),
+    ...(own.length ? [{ key: 'custom', icon: 'custom', title: tr('Preparar las tuyas', 'Preparing yours'), about: tr('Pasarles los datos de la solicitud, una vez para todas', 'Handing them the request data, once for all'), ns: ns('custom') }] : []),
   ].sort((a, b) => b.ns - a.ns)
 }
 
-const nanos = (ns: number) => (ns > 0 && ns < 1 ? '< 1 ns' : `${number(Math.round(ns))} ns`)
+/** Todo en la misma unidad, para comparar de un vistazo. */
+const millis = (ns: number, digits: number) => {
+  const least = 10 ** -digits
+  const show = (n: number) => n.toLocaleString(LOCALE, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  return ns > 0 && ns / 1e6 < least ? `< ${show(least)} ms` : `${show(ns / 1e6)} ms`
+}
+/** «Comandos de Redis: FLUSHALL, CONFIG SET» → lo de antes de los dos puntos; lo demás va en la "i". */
+const short = (title: string) => /^([^:]{4,}): /.exec(title)?.[1] ?? title
 
 /** Cuánto le suma cada regla activa a una solicitud, de la más lenta a la más rápida. */
 export function Performance({ rules, onClose }: { rules: Rules; onClose: () => void }) {
@@ -45,16 +52,7 @@ export function Performance({ rules, onClose }: { rules: Rules; onClose: () => v
   const sum = rows.reduce((all, r) => all + r.ns, 0)
   const most = rows[0]?.ns || 1
   return (
-    <Sheet
-      wide="mid"
-      title={
-        <>
-          <h2 className="text-[20px] font-bold tracking-[-0.02em]">Performance</h2>
-          <p className="pt-1 text-[13px] leading-5 text-ink-3">{tr('Lo que cada regla activa le suma en promedio a una solicitud', 'What each active rule adds to a request on average')}</p>
-        </>
-      }
-      onClose={onClose}
-    >
+    <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">Performance</h2>} onClose={onClose}>
       {!ready ? (
         <Status
           loading={false}
@@ -63,36 +61,30 @@ export function Performance({ rules, onClose }: { rules: Rules; onClose: () => v
         />
       ) : (
         <>
-          <p className="text-[28px] font-bold tabular-nums leading-tight tracking-[-0.02em]">{nanos(sum)}</p>
-          <p className="pt-1 text-[13px] leading-5 text-ink-3">
-            {tr(
-              `Entre todas. Medido en ${plural(costs.requests, 'solicitud', 'solicitudes')} al azar${costs.since ? `, en ${since(costs.since)}` : ''}.`,
-              `All together. Measured on ${plural(costs.requests, 'random request', 'random requests')}${costs.since ? `, over ${since(costs.since)}` : ''}.`,
-            )}
+          <p className="flex items-center gap-1 text-[28px] font-bold tabular-nums leading-tight tracking-[-0.02em]">
+            {millis(sum, 2)}
+            <Hint label={tr('Cómo se mide', 'How it is measured')}>
+              {tr(
+                `Lo que todas las reglas activas le suman en promedio a una solicitud. Medido en ${plural(costs.requests, 'solicitud', 'solicitudes')} al azar${costs.since ? `, en ${since(costs.since)}` : ''}. Aparte, Garita gasta ${millis(costs.ns.common ?? 0, 2)} en lo que no es de ninguna regla. No cuenta la espera a tu app ni a la red.`,
+                `What all active rules add to a request on average. Measured on ${plural(costs.requests, 'random request', 'random requests')}${costs.since ? `, over ${since(costs.since)}` : ''}. On top of that, Garita spends ${millis(costs.ns.common ?? 0, 2)} on what belongs to no rule. Waiting for your app or the network is not counted.`,
+              )}
+            </Hint>
           </p>
-          <ul className="mt-5 border-t border-fill/[.09]">
+          <ul className="mt-4 border-t border-fill/[.09]">
             {rows.map((r) => (
-              <li key={r.key} className="flex items-center gap-3 border-b border-fill/[.07] py-2.5">
-                <KindIcon kind={r.icon} className="h-[19px] w-[19px] shrink-0 text-ink-3" />
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-[14px] leading-5">{r.title}</p>
-                  <p className="text-[12.5px] leading-5 text-ink-3">{r.about}</p>
+              <li key={r.key} className="flex items-center gap-3 border-b border-fill/[.07] py-2">
+                <KindIcon kind={r.icon} className="h-[18px] w-[18px] shrink-0 text-ink-3" />
+                <div className="flex min-w-0 flex-1 items-center gap-0.5 text-[14px] leading-6">
+                  <span className="truncate">{short(r.title)}</span>
+                  <Hint label={r.title}>{short(r.title) === r.title ? r.about : `${r.about} · ${r.title}`}</Hint>
                 </div>
-                <div className="w-[104px] shrink-0">
-                  <p className="text-right text-[13.5px] font-medium tabular-nums">{nanos(r.ns)}</p>
-                  <div aria-hidden className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-fill/[.08]">
-                    <div className="h-full rounded-full bg-accent" style={{ width: `${(r.ns / most) * 100}%` }} />
-                  </div>
-                </div>
+                <span aria-hidden className="h-[3px] w-12 shrink-0 overflow-hidden rounded-full bg-fill/[.08]">
+                  <span className="block h-full rounded-full bg-accent" style={{ width: `${(r.ns / most) * 100}%` }} />
+                </span>
+                <span className="w-[76px] shrink-0 text-right text-[13px] tabular-nums text-ink-2">{millis(r.ns, 3)}</span>
               </li>
             ))}
           </ul>
-          <p className="pt-4 text-[12.5px] leading-5 text-ink-3">
-            {tr(
-              `Aparte, Garita gasta ${nanos(costs.ns.common ?? 0)} por solicitud en lo que no es de ninguna regla: contadores, permisos y abrir los datos. No cuenta la espera a tu app ni a la red.`,
-              `On top of that, Garita spends ${nanos(costs.ns.common ?? 0)} per request on what belongs to no rule: counters, permissions and decoding the data. Waiting for your app or the network is not counted.`,
-            )}
-          </p>
         </>
       )}
     </Sheet>

@@ -4,6 +4,8 @@ const ring = <circle cx="10" cy="10" r="7.3" />
 
 /** Un dibujo por tipo de ataque (`KINDS`) y por lo que se revisa en Reglas, y los equipos, todos del mismo trazo. */
 const ICONS: Record<string, ReactNode> = {
+  nginx: <path d="M10 2.5 16.5 6.2v7.6L10 17.5l-6.5-3.7V6.2zM7.8 12.8V7.2l4.4 5.6V7.2" />,
+  cloud: <path d="M6 15.5a3.5 3.5 0 0 1-.4-7 4.6 4.6 0 0 1 8.9 1 3 3 0 0 1-.5 6z" />,
   // lupa
   probe: (
     <>
@@ -143,9 +145,11 @@ const ICONS: Record<string, ReactNode> = {
   ),
 }
 
-/** Lo que no tiene uno propio: un escudo. */
+/** Solo los trazos, para dibujarlo dentro de otro SVG. Lo que no tiene uno propio: un escudo. */
+export const KindShape = ({ kind }: { kind: string }) => ICONS[kind] ?? <path d="M10 2.5 16.2 5v4.8c0 3.7-2.5 6.3-6.2 7.7-3.7-1.4-6.2-4-6.2-7.7V5z" />
+
 export const KindIcon = ({ kind, className = 'h-[17px] w-[17px] text-ink-3' }: { kind: string; className?: string }) => (
   <svg viewBox="0 0 20 20" aria-hidden className={`shrink-0 fill-none stroke-current stroke-[1.5] ${className}`} strokeLinecap="round" strokeLinejoin="round">
-    {ICONS[kind] ?? <path d="M10 2.5 16.2 5v4.8c0 3.7-2.5 6.3-6.2 7.7-3.7-1.4-6.2-4-6.2-7.7V5z" />}
+    <KindShape kind={kind} />
   </svg>
 )
