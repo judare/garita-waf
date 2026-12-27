@@ -9,7 +9,7 @@ pub const LANDING_EN: &str = include_str!("../../ui/dist/landing-en.html");
 const CSS_TYPE: &str = "text/css; charset=utf-8";
 const JS_TYPE: &str = "text/javascript; charset=utf-8";
 /// El mapa y el editor de código van aparte: pesan y solo se bajan al abrirlos. `main` es la presentación
-pub const FILES: [(&str, &str, &[u8]); 22] = [
+pub const FILES: [(&str, &str, &[u8]); 20] = [
     (
         "/app.css",
         CSS_TYPE,
@@ -63,16 +63,6 @@ pub const FILES: [(&str, &str, &[u8]); 22] = [
         "/sea-light.webp",
         "image/webp",
         include_bytes!("../../ui/dist/sea-light.webp"),
-    ),
-    (
-        "/panel-es.webp",
-        "image/webp",
-        include_bytes!("../../ui/dist/panel-es.webp"),
-    ),
-    (
-        "/panel-en.webp",
-        "image/webp",
-        include_bytes!("../../ui/dist/panel-en.webp"),
     ),
     (
         "/og-es.jpg",

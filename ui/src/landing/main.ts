@@ -4,6 +4,9 @@ import type { StyleSpecification } from 'maplibre-gl'
 import { countryAt, shapesOf } from '../countries'
 import { LANG, tr } from '../lang'
 import { DAY, paintWith, STYLE } from '../mapStyle'
+import { glass, unglass } from './glass'
+import { flag, GOOD, KINDS, label, PASS, SHOES, SHOP, TOOLS, type Kind } from './kinds'
+import { panel } from './panel'
 import './landing.css'
 
 // Los enlaces de cuando el panel vivía aquí, con `#`
@@ -14,25 +17,17 @@ document.querySelectorAll('.logo').forEach((e) => e.insertAdjacentHTML('afterbeg
 if (localStorage.getItem('garita.token')) $('.in').textContent = tr('Ir al panel', 'Open the panel')
 $('.cmd').textContent = 'curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh \\\n  | sudo bash -s -- --url https://garita.run --key gk_…'
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, touch = matchMedia('(pointer:coarse)').matches
+// el servidor, en el país de quien abre la página; Bogotá si no se sabe
+let home = 'CO'
 const SERVER = { lat: 4.65, lon: -74.1 }, SHIELD = 8.5, STEPS = 60, RAD = Math.PI / 180
 const names = new Intl.DisplayNames(LANG, { type: 'region' })
-const esc = (t: string) => t.replace(/</g, '&lt;')
-type Kind = { name: string; code: string; why?: string; say: string }
-// lo que Garita respondió a cada una en una prueba local
-const SQL = tr('Inyección SQL', 'SQL injection'), SHOP = tr('GET /productos?id=12', 'GET /products?id=12'), SHOES = tr('?q=select de zapatos', '?q=select shoes'), PASS = tr('Pasa', 'Gets in')
-const KINDS: Kind[] = [
-  { name: tr('Buscar tu .env', 'Look for your .env'), code: 'GET /.env', why: tr('Escaneo de rutas', 'Path scanning'), say: tr('Nadie normal pide ese archivo.', 'No real visitor asks for that file.') },
-  { name: SQL, code: tr('?id=1 UNION SELECT clave', '?id=1 UNION SELECT password'), why: SQL, say: tr('Quería leer tu base de datos.', 'It wanted to read your database.') },
-  { name: 'Log4Shell', code: '?q=${jndi:ldap://…}', why: tr('Ejecución remota', 'Remote execution'), say: tr('Quería correr su código en tu servidor.', 'It wanted to run its code on your server.') },
-  { name: 'XSS', code: '?q=<script>alert(1)', why: 'XSS', say: tr('Código para el navegador de otra persona.', "Code meant for someone else's browser.") },
-  { name: 'sqlmap', code: 'sqlmap/1.8', why: tr('Herramienta de ataque', 'Attack tool'), say: tr('Lo dice en su propio nombre.', 'It says so in its own name.') },
-  { name: tr('Una visita normal', 'A normal visit'), code: SHOP, say: tr('Una persona mirando un producto. Ni se entera.', 'Someone looking at a product. They never notice.') },
-]
-const GOOD = [SHOP, 'GET /', SHOES, 'POST /login', tr('GET /carrito', 'GET /cart'), tr('GET /precios', 'GET /pricing')]
-const FROM_BAD: [string, number, number][] = [['de', 50.1, 8.7], ['nl', 52.4, 4.9], ['us', 39, -77.5], ['br', -23.5, -46.6], ['ru', 55.7, 37.6], ['cn', 31.2, 121.5], ['ng', 6.5, 3.4], ['gb', 51.5, -0.1], ['za', -26.2, 28], ['ca', 45.5, -73.6], ['fr', 48.8, 2.3], ['in', 19, 72.8]]
-const FROM_OK: [string, number, number][] = [['es', 40.4, -3.7], ['mx', 19.4, -99.1], ['ar', -34.6, -58.4], ['us', 34, -118.2], ['cl', -33.4, -70.6], ['br', -8, -34.9], ['pt', 38.7, -9.1], ['pe', -12, -77]]
+// las que más se conocen van primero: es lo que se ve al abrir
+const ATTACKS = [TOOLS[0]!, TOOLS[1]!, KINDS[1]!, TOOLS[2]!, TOOLS[4]!, KINDS[0]!, TOOLS[0]!, TOOLS[3]!, KINDS[2]!, TOOLS[5]!, TOOLS[1]!, KINDS[3]!]
+const plain = (code: string): Kind => ({ name: '', code, say: '' })
+let FROM_BAD: [string, number, number][] = [['de', 50.1, 8.7], ['nl', 52.4, 4.9], ['us', 39, -77.5], ['br', -23.5, -46.6], ['ru', 55.7, 37.6], ['cn', 31.2, 121.5], ['ng', 6.5, 3.4], ['gb', 51.5, -0.1], ['za', -26.2, 28], ['ca', 45.5, -73.6], ['fr', 48.8, 2.3], ['in', 19, 72.8]]
+let FROM_OK: [string, number, number][] = [['es', 40.4, -3.7], ['mx', 19.4, -99.1], ['ar', -34.6, -58.4], ['us', 34, -118.2], ['cl', -33.4, -70.6], ['br', -8, -34.9], ['pt', 38.7, -9.1], ['pe', -12, -77]]
 
-type Flight = { start: number; ms: number; stop: number; path: [number, number][]; far: number; bad: boolean; cc: string; code: string; why?: string; tag?: HTMLElement; w: number; h: number; done?: boolean; mine?: Kind; bits: number[][] }
+type Flight = { start: number; ms: number; stop: number; path: [number, number][]; far: number; bad: boolean; cc: string; kind: Kind; tag?: HTMLElement; w: number; h: number; done?: boolean; mine?: boolean; bits: number[][] }
 const flights: Flight[] = [], count: Record<string, [number, number]> = {}
 type Point = [number, number, number]
 function arc(lat: number, lon: number) {
@@ -41,25 +36,26 @@ function arc(lat: number, lon: number) {
   const path = Array.from({ length: STEPS + 1 }, (_, i) => { const t = i / STEPS, a = g < 1e-3 ? 1 - t : Math.sin((1 - t) * g) / Math.sin(g), b = g < 1e-3 ? t : Math.sin(t * g) / Math.sin(g), x = a * p[0] + b * q[0], y = a * p[1] + b * q[1], z = a * p[2] + b * q[2]; return [Math.atan2(y, x) / RAD, Math.atan2(z, Math.hypot(x, y)) / RAD] as [number, number] })
   return { path, far: g / Math.PI, stop: Math.max(0.25, 1 - SHIELD * RAD / g) }
 }
-function launch(cc: string, lat: number, lon: number, code: string, why: string | undefined, label: boolean, mine?: Kind, delay = 0) {
+function launch(cc: string, lat: number, lon: number, kind: Kind, named: boolean, mine = false, delay = 0) {
   const a = arc(lat, lon); let tag: HTMLElement | undefined
-  if (label) { tag = document.createElement('div'); tag.className = 'tag'; tag.innerHTML = `<img class="fl" src="flags/${cc}.svg" alt=""><code>${esc(code)}</code><b>${why ? why + tr(' · bloqueada', ' · blocked') : PASS}</b>`; tag.style.opacity = '0'; $('#tags').append(tag) }
-  flights.push({ ...a, start: performance.now() + delay, ms: 1500 + a.far * 3600, bad: !!why, cc, code, why, tag, mine, w: tag?.offsetWidth ?? 0, h: tag?.offsetHeight ?? 0, bits: Array.from({ length: 12 }, () => [Math.random() * 2 - 1, Math.random(), 1 + Math.random() * 1.6]) })
+  if (named) { tag = document.createElement('div'); tag.className = 'tag'; tag.innerHTML = `${flag(cc)}${label(kind)}<b>${kind.why ? (kind.stars ? kind.name : kind.why) + tr(' · bloqueada', ' · blocked') : PASS}</b>`; tag.style.opacity = '0'; $('#tags').append(tag) }
+  flights.push({ ...a, start: performance.now() + delay, ms: 1500 + a.far * 3600, bad: !!kind.why, cc, kind, tag, mine, w: tag?.offsetWidth ?? 0, h: tag?.offsetHeight ?? 0, bits: Array.from({ length: 12 }, () => [Math.random() * 2 - 1, Math.random(), 1 + Math.random() * 1.6]) })
 }
 const log = $('#log'); const small = () => innerWidth <= 700
-function note(cc: string, code: string, why?: string) {
-  const li = document.createElement('li'); li.className = why ? 'no' : 'ok'; li.innerHTML = `<img class="fl" src="flags/${cc}.svg" alt=""><code>${esc(code)}</code><b>${why ?? PASS}</b>`
-  li.style.cssText = 'transform:translateY(-34px) scale(.96);opacity:0'; log.prepend(li); void li.offsetWidth
-  const max = small() ? 3 : 5, gap = small() ? 62 : 68; [...log.children].forEach((e: any, i) => { e.style.transform = `translateY(${i * gap}px)`; e.style.opacity = i < max ? 1 : 0; if (i > max + 1) e.remove() })
+function note(cc: string, kind: Kind) {
+  const li = document.createElement('li'); li.className = kind.why ? 'no' : 'ok'; li.innerHTML = `${flag(cc)}${label(kind)}<b>${kind.why ?? PASS}</b>`; glass(li)
+  li.style.cssText = 'transform:translateY(-34px) scale(.96)'; li.style.setProperty('--o', '0'); log.prepend(li); void li.offsetWidth
+  const max = small() ? 3 : 5, gap = small() ? 62 : 68; [...log.children].forEach((e: any, i) => { e.style.transform = `translateY(${i * gap}px)`; e.style.setProperty('--o', i < max ? 1 : 0); if (i > max + 1) { unglass(e); e.remove() } })
 }
-note('mx', SHOP)
-note('de', KINDS[0]!.code, KINDS[0]!.why)
-note('es', SHOES)
-note('ru', KINDS[4]!.code, KINDS[4]!.why)
+note('mx', plain(SHOP))
+note('de', KINDS[0]!)
+note('es', plain(SHOES))
+note('nl', TOOLS[1]!)
+note('us', TOOLS[0]!)
 function landed(f: Flight) {
   const c = (count[f.cc] ??= [0, 0]); c[0]++; if (f.bad) c[1]++
-  if (f.tag) { f.tag.classList.add(f.bad ? 'no' : 'ok'); f.w = f.tag.offsetWidth; note(f.cc, f.code, f.why) }
-  if (f.mine) $('.res').innerHTML = `<b class="${f.bad ? 'no' : 'ok'}">${f.bad ? tr('No llegó.', 'It never got there.') : tr('Pasa.', 'It gets in.')}</b>${f.mine.say}`
+  if (f.tag) { f.tag.classList.add(f.bad ? 'no' : 'ok'); f.w = f.tag.offsetWidth; note(f.cc, f.kind) }
+  if (f.mine) $('.res').innerHTML = `<b class="${f.bad ? 'no' : 'ok'}">${f.bad ? tr('No llegó.', 'It never got there.') : tr('Pasa.', 'It gets in.')}</b>${f.kind.say}`
   if (tipOn) showTip()
 }
 
@@ -69,8 +65,10 @@ const ez = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x)), mix = (
 const story = $('.story'), end = $('.end'), hud = $('#hud'), [t1, t2] = document.querySelectorAll('.t h2') as any
 function shots() {
   const m = small()
-  return m ? [{ lon: -52, lat: 10, r: W * 0.98, x: 0.5, y: 0.75 }, { ...SERVER, r: H * 0.75, x: 0.5, y: 0.47 }, { lon: -58, lat: 10, r: W * 0.72, x: 0.5, y: 0.72 }, { lon: -62, lat: -4, r: W * 0.98, x: 0.5, y: 0.86 }]
-    : [{ lon: -44, lat: 15, r: Math.min(H * 0.86, W * 0.54), x: 0.75, y: 0.55 }, { ...SERVER, r: H * 1.25, x: 0.7, y: 0.52 }, { lon: -40, lat: 14, r: Math.min(H * 0.8, W * 0.5), x: 0.7, y: 0.53 }, { lon: -52, lat: 6, r: Math.min(H * 1.1, W * 0.7), x: 0.82, y: 0.6 }]
+  // el servidor queda a la izquierda del globo, y el resto del mundo a la derecha
+  const at = (lon: number, up: number) => ({ lon: SERVER.lon + lon, lat: SERVER.lat * 0.72 + up * (1 - Math.abs(SERVER.lat) / 70) })
+  return m ? [{ ...at(22, 7), r: W * 0.72, x: 0.5, y: 0.75 }, { ...SERVER, r: H * 0.75, x: 0.5, y: 0.47 }, { ...at(16, 7), r: W * 0.72, x: 0.5, y: 0.72 }, { ...at(12, -7), r: W * 0.98, x: 0.5, y: 0.86 }]
+    : [{ ...at(30, 12), r: Math.min(H * 0.62, W * 0.39), x: 0.75, y: 0.55 }, { ...SERVER, r: H * 1.25, x: 0.7, y: 0.52 }, { ...at(34, 11), r: Math.min(H * 0.8, W * 0.5), x: 0.7, y: 0.53 }, { ...at(22, 3), r: Math.min(H * 1.1, W * 0.7), x: 0.82, y: 0.6 }]
 }
 let map: maplibregl.Map
 let moving = false
@@ -81,7 +79,7 @@ function camera() {
   if (page !== s) { if (page >= 0) { const k = Math.exp(-Math.abs(s - page) / 160); off = { lon: off.lon * k, lat: off.lat * k, z: off.z * k } } page = s; dirty = true }
   const h = ez((p - 0.36) / 0.12), k = ez((p - 0.46) / 0.12); t1.style.opacity = (1 - h) * ez((p + 0.35) / 0.3); t1.style.transform = `translateY(${-30 * h}px)`; t2.style.opacity = k; t2.style.transform = `translateY(${30 * (1 - k)}px)`
   $('#veil').style.opacity = ez((p + 0.35) / 0.3) * (1 - ez(q * 1.6)); $('#hint').classList.toggle('hide', s > H * 0.25 || played)
-  log.style.opacity = ez((p - 0.3) / 0.2); log.style.transform = `translateY(${40 * (1 - ez((p - 0.3) / 0.2))}px)`
+  log.style.setProperty('--a', String(ez((p - 0.3) / 0.2))); log.style.transform = `translateY(${40 * (1 - ez((p - 0.3) / 0.2))}px)`
   // junto al panel el globo se va: solo queda el cielo
   const over = $('.over').getBoundingClientRect(), shown = Math.max(1 - ez((H * 0.95 - over.top) / (H * 0.45)), ez((H * 0.75 - over.bottom) / (H * 0.45)))
   $('#globe').style.opacity = shown; hud.classList.toggle('hide', shown < 0.6 || (small() && ((p > -0.4 && q < 0.6) || e > 0.5))); covered = shown === 0
@@ -95,7 +93,7 @@ const kept = () => { const c = map.getCenter(), lat = c.lat; off.lon = ((c.lng -
 
 const seen = (lon: number, lat: number) => !(map.transform as any).isLocationOccluded(new maplibregl.LngLat(lon, lat))
 const fx = $('#fx') as HTMLCanvasElement, g = fx.getContext('2d')!
-function size() { W = innerWidth; H = $('#globe').clientHeight; const d = Math.min(2, devicePixelRatio); fx.width = W * d; fx.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); map?.resize(); dirty = true }
+function size() { W = innerWidth; H = $('#globe').clientHeight; const d = Math.min(2, devicePixelRatio); fx.width = W * d; fx.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); moving = true; map?.resize(); moving = false; dirty = true }
 const NO = '255,59,48', OK = '0,122,255'
 const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill() }
 let pulse: { t: number; bad: boolean }[] = []
@@ -156,27 +154,42 @@ let nextTag = 0, nextDot = 0, nb = 0, no = 0, ng = 0
 function traffic(now: number) {
   if (still || document.hidden || covered) return
   const quiet = performance.now() < hold
-  if (now > nextTag && !quiet) { nextTag = now + (small() ? 2100 : 1250); if (nb++ % 3 !== 2) { const [cc, la, lo] = FROM_BAD[no % FROM_BAD.length]!, k = KINDS[(no * 2 + (no > 4 ? 1 : 0)) % 5]!; no++; launch(cc, la, lo, k.code, k.why, true) } else { const [cc, la, lo] = FROM_OK[ng % FROM_OK.length]!; launch(cc, la, lo, GOOD[ng++ % GOOD.length]!, undefined, true) } }
-  if (now > nextDot) { nextDot = now + 520; const l = Math.random() < 0.35 ? FROM_BAD : FROM_OK, [cc, la, lo] = l[Math.floor(Math.random() * l.length)]!; launch(cc, la + Math.random() * 6 - 3, lo + Math.random() * 6 - 3, '', l === FROM_BAD ? '-' : undefined, false) }
+  if (now > nextTag && !quiet) { nextTag = now + (small() ? 2100 : 1250); if (nb++ % 3 !== 2) { const [cc, la, lo] = FROM_BAD[no % FROM_BAD.length]!, k = ATTACKS[no % ATTACKS.length]!; no++; launch(cc, la, lo, k, true) } else { const [cc, la, lo] = FROM_OK[ng % FROM_OK.length]!; launch(cc, la, lo, plain(GOOD[ng++ % GOOD.length]!), true) } }
+  if (now > nextDot) { nextDot = now + 520; const evil = Math.random() < 0.35, l = evil ? FROM_BAD : FROM_OK, [cc, la, lo] = l[Math.floor(Math.random() * l.length)]!; launch(cc, la + Math.random() * 6 - 3, lo + Math.random() * 6 - 3, evil ? KINDS[0]! : plain(''), false) }
 }
 let hold = 0
 
 // jugar: pasar por un país lo prende; tocarlo ataca desde ahí
-let picked = KINDS[1]!, tipOn = false, tipCc = '', mx = 0, my = 0
-const tip = $('#tip'), tryBox = $('.try')
-KINDS.forEach((k) => { const b = document.createElement('button'); b.textContent = k.name; b.setAttribute('aria-pressed', String(k === picked)); b.onclick = () => { picked = k; [...tryBox.children].forEach((x: any) => x.setAttribute('aria-pressed', String(x === b))); if (tipCc) return; const [cc, la, lo] = FROM_BAD[0]!; attack(cc, la, lo) }; tryBox.append(b) })
+let picked = TOOLS[0]!, tipOn = false, tipCc = '', mx = 0, my = 0
+const tip = $('#tip')
+const options: HTMLElement[] = []
+for (const [box, kinds] of [['#tools', TOOLS], ['#moves', KINDS]] as const) for (const k of kinds) {
+  const b = document.createElement('button'); b.innerHTML = k.stars ? label(k) : k.name; b.setAttribute('aria-pressed', String(k === picked)); glass(b); options.push(b); $(box).append(b)
+  b.onclick = () => { picked = k; for (const x of options) x.setAttribute('aria-pressed', String(x === b)); const [cc, la, lo] = FROM_BAD[Math.floor(Math.random() * 4)]!; attack(cc, la, lo) }
+}
+document.querySelectorAll<HTMLElement>('#hud > span:not(#hint), pre').forEach(glass)
+panel($('.sheet'))
 function showTip() {
   const c = count[tipCc.toLowerCase()]; tip.innerHTML = `<strong><img class="fl" src="flags/${tipCc.toLowerCase()}.svg" alt="">${names.of(tipCc)}</strong><span>${c ? `${c[0]} ${c[0] === 1 ? tr('solicitud', 'request') : tr('solicitudes', 'requests')} · ${c[1]} ${c[1] === 1 ? tr('bloqueada', 'blocked') : tr('bloqueadas', 'blocked')}` : tr('Nada desde aquí todavía', 'Nothing from here yet')}</span><span><em>${picked.why ? tr('Clic para atacar desde aquí', 'Click to attack from here') : tr('Clic para visitar desde aquí', 'Click to visit from here')}</em></span>`
   tip.hidden = false; const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.transform = `translate(${mx + 20 + w > W ? mx - w - 16 : mx + 20}px,${my + 22 + h > H ? my - h - 14 : my + 22}px)`
 }
 function attack(cc: string, la: number, lo: number) {
-  played = true; hold = performance.now() + 2600; cc = cc.toLowerCase(); launch(cc, la, lo, picked.code, picked.why, true, picked)
+  played = true; hold = performance.now() + 2600; cc = cc.toLowerCase(); launch(cc, la, lo, picked, true, true)
   if (still) { const f = flights.at(-1)!; f.start -= f.ms }
-  else if (picked.why) for (let i = 1; i < 5; i++) launch(cc, la + Math.random() * 5 - 2.5, lo + Math.random() * 5 - 2.5, '', '-', false, undefined, i * 130)
+  else if (picked.why) for (let i = 1; i < 5; i++) launch(cc, la + Math.random() * 5 - 2.5, lo + Math.random() * 5 - 2.5, picked, false, false, i * 130)
 }
+type Here = { cc: string; lat: number; lon: number } | null
+const here = Promise.race([fetch('here').then((r) => (r.ok ? (r.json() as Promise<Here>) : null)).catch(() => null), new Promise<null>((r) => setTimeout(r, 1500, null))])
 void (async () => {
   const style = await fetch(STYLE).then((r) => r.json()).then((s) => paintWith(DAY, s as StyleSpecification)).catch(() => ({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': DAY.plain } }], projection: { type: 'globe' } }) as any)
-  map = new maplibregl.Map({ container: 'map', style, center: [-46, 14], zoom: 2, attributionControl: false, dragRotate: false, touchPitch: false, pitchWithRotate: false, maxZoom: 9, doubleClickZoom: false, keyboard: false })
+  const mine = await here
+  if (mine) { home = mine.cc; SERVER.lat = Math.max(-60, Math.min(66, mine.lat)); SERVER.lon = mine.lon }
+  // desde tan cerca no se alcanza a ver el viaje
+  const away = (l: typeof FROM_BAD) => l.filter(([, la, lo]) => arc(la, lo).far * 180 > SHIELD * 2.4); FROM_BAD = away(FROM_BAD); FROM_OK = away(FROM_OK)
+  base = shots()[0]!
+  // el nombre de su país queda justo debajo del servidor
+  for (const l of style.layers) if (/country/.test(l.id) && l.type === 'symbol') l.filter = ['all', ['!=', ['get', 'iso_a2'], home], ...(l.filter ? [l.filter] : [])]
+  map = new maplibregl.Map({ container: 'map', style, center: [base.lon, base.lat], zoom: 2, attributionControl: false, dragRotate: false, touchPitch: false, pitchWithRotate: false, maxZoom: 9, doubleClickZoom: false, keyboard: false })
   map.touchZoomRotate.disableRotation(); map.on('wheel', (e) => { if (!e.originalEvent.ctrlKey) e.preventDefault() })
   map.on('move', () => { if (!moving) kept() })
   // con un dedo: de lado gira el globo; hacia arriba o abajo sigue la página
@@ -184,8 +197,7 @@ void (async () => {
   const under = (e: maplibregl.MapMouseEvent) => { if (map.project(e.lngLat).dist(e.point) > 4) return null; const { lng, lat } = e.lngLat.wrap(); return countryAt(lng, lat) }
   let over: string | null = null
   const lit = (cc: string | null) => { if (cc !== over && map.getSource('world')) { if (over) map.setFeatureState({ source: 'world', id: over }, { over: false }); if (cc) map.setFeatureState({ source: 'world', id: cc }, { over: true }) } over = cc; tipCc = cc ?? ''; tipOn = !!cc; map.getCanvas().style.cursor = cc ? 'pointer' : 'grab'; if (cc) showTip(); else tip.hidden = true }
-  map.on('load', () => { for (const l of map.getStyle().layers) if (/country/.test(l.id) && l.type === 'symbol') map.setFilter(l.id, ['all', ['!=', ['get', 'iso_a2'], 'CO'], ...((l as any).filter ? [(l as any).filter] : [])] as any)
-     const first = map.getStyle().layers.find((l) => /^water/.test(l.id))?.id, on: any = ['boolean', ['feature-state', 'over'], false]
+  map.on('load', () => { const first = map.getStyle().layers.find((l) => /^water/.test(l.id))?.id, on: any = ['boolean', ['feature-state', 'over'], false]
     map.addSource('world', { type: 'geojson', data: shapesOf(() => true) as any, promoteId: 'cc' })
     map.addLayer({ id: 'over', type: 'fill', source: 'world', paint: { 'fill-antialias': false, 'fill-color': '#ffd60a', 'fill-opacity': ['case', on, 0.5, 0] } }, first)
     map.addLayer({ id: 'over-edge', type: 'line', source: 'world', paint: { 'line-color': '#1d1d1f', 'line-width': ['case', on, 1.6, 0] } }, first) })

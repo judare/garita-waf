@@ -261,6 +261,14 @@ impl Server {
                     None => full(StatusCode::NOT_FOUND, "text/plain", "Not found\n"),
                 }
             }
+            // de dónde es quien abre la presentación: sale de la base local, y su IP no se guarda ni va a ninguna parte
+            (&Method::GET, "/here") if landing => {
+                let place = self.cloud.geo.find(self.client(req.headers(), peer));
+                let near = |x: f64| (x * 10.0).round() / 10.0;
+                let place =
+                    place.map(|p| json!({ "cc": p.cc, "lat": near(p.lat), "lon": near(p.lon) }));
+                full(StatusCode::OK, JSON, json!(place).to_string())
+            }
             (&Method::GET, "/health") => full(StatusCode::OK, "text/plain", "ok"),
             (&Method::GET, "/agent/connect") => return self.connect(req),
             (&Method::POST, "/mcp") => {

@@ -11,7 +11,10 @@ pub mod server;
 pub mod team;
 pub mod users;
 
-use crate::store::{HOUR, MINUTE, now};
+use crate::{
+    geo::Geo,
+    store::{HOUR, MINUTE, now},
+};
 use hub::Hub;
 use mail::Mailer;
 use serde::Deserialize;
@@ -42,6 +45,8 @@ pub struct Config {
     /// En `/`, la página de presentación de Garita; sin ella, lleva al panel (`/app`)
     #[serde(default)]
     pub landing: bool,
+    /// Base de ubicación de las IP (`.mmdb` de ciudades): la presentación pone el servidor en el país de quien la abre
+    pub geo_db: Option<PathBuf>,
     /// ¿Cualquiera puede registrarse?
     #[serde(default = "yes")]
     pub signup: bool,
@@ -128,6 +133,7 @@ pub struct Cloud {
     pub hub: Hub,
     pub mailer: Option<Arc<Mailer>>,
     pub reputation: Arc<reputation::Reputation>,
+    pub geo: Geo,
     /// La última versión publicada; `None` mientras no se sepa
     latest: Arc<Mutex<Option<String>>>,
     /// Cuándo se buscó
@@ -159,6 +165,7 @@ impl Cloud {
                 &config.data_dir,
                 &config.reputation,
             )),
+            geo: Geo::new(config.geo_db.clone()),
             latest: Arc::default(),
             looked: AtomicU64::new(0),
             since: now(),
@@ -190,6 +197,7 @@ impl Cloud {
         self.users.sweep();
         self.look();
         self.reputation.tick();
+        self.geo.refresh();
         let (mut here, mut gone, mut back) = (vec![], vec![], vec![]);
         // recién prendido, nadie ha alcanzado a conectarse
         let settled = now().saturating_sub(self.since) > AWAY;

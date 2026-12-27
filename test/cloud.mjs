@@ -83,7 +83,7 @@ try {
   let cloud = startCloud();
   ok("arranca", await until(() => call(`${URL_}/health`).then((r) => r.text === "ok", () => false)), cloud.said);
   ok("la raíz lleva al panel", (await call(`${URL_}/`)).headers.location === "/garita/app");
-  ok("sin /app también llega", (await call(`${URL_}/0123456789ab/tienda/stream?cc=CO`)).headers.location === "/garita/app/0123456789ab/tienda/stream?cc=CO" && (await call(`${URL_}/nada`)).status === 404);
+  ok("sin /app también llega", (await call(`${URL_}/0123456789ab/tienda/stream?cc=CO`)).headers.location === "/garita/app/0123456789ab/tienda/stream?cc=CO" && (await call(`${URL_}/nada`)).status === 404 && (await call(`${URL_}/here`)).status === 404);
   let r = await call(`${URL_}/app/0123456789ab/tienda/ataques?q=x`);
   ok("sus archivos se piden desde la raíz", r.text.includes('src="/garita/app.js"') && !r.text.includes('"./'));
   ok("el panel, con su CSP", r.status === 200 && r.text.includes("<title>Garita") && r.headers["content-security-policy"].includes("default-src 'none'"));
