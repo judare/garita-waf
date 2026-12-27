@@ -12,6 +12,8 @@ type Node = {
   title: string
   about: string
   chips?: Chip[]
+  /** Es una sola regla y ya la dice el título */
+  alone?: boolean
   /** Con qué responde si no la deja seguir */
   code?: string
   /** Lo que hace, si no depende de una regla */
@@ -110,9 +112,10 @@ function stagesOf(p: Project, value: Rules): Stage[] {
           code: '403',
         },
         ...ruled(kind('origin'), { icon: 'vpn', title: tr('Tor y VPN', 'Tor and VPN'), about: tr('Busca la IP en listas que se descargan cada 6 horas: no sale a internet en cada solicitud.', 'Looks the IP up in lists downloaded every 6 hours: it does not go online for each request.'), code: '403' }),
-        ...ruled(value.countries.length ? id('country') : [], { icon: 'country', title: tr('País', 'Country'), about: value.countries_only ? tr(`Solo entran: ${places}.`, `Only allowed: ${places}.`) : tr(`No entran: ${places}.`, `Blocked: ${places}.`), code: '403' }),
-        ...ruled(value.networks.length ? id('network') : [], { icon: 'network', title: tr('Proveedor de internet', 'Internet provider'), about: tr(`${plural(value.networks.length, 'elegido', 'elegidos')} por proveedor, ASN o VPN.`, `${number(value.networks.length)} chosen by provider, ASN or VPN.`), code: '403' }),
+        ...ruled(value.countries.length ? id('country') : [], { alone: true, icon: 'country', title: tr('País', 'Country'), about: value.countries_only ? tr(`Solo entran: ${places}.`, `Only allowed: ${places}.`) : tr(`No entran: ${places}.`, `Blocked: ${places}.`), code: '403' }),
+        ...ruled(value.networks.length ? id('network') : [], { alone: true, icon: 'network', title: tr('Proveedor de internet', 'Internet provider'), about: tr(`${plural(value.networks.length, 'elegido', 'elegidos')} por proveedor, ASN o VPN.`, `${number(value.networks.length)} chosen by provider, ASN or VPN.`), code: '403' }),
         ...ruled(id('reputation'), {
+          alone: true,
           icon: 'reputation',
           title: tr('Puntaje de la IP', "The IP's score"),
           about: fame ? tr(`De 0 a 100. Actúa desde ${fame.deny.value}${id('reputation')[0]?.mode === 'block' ? ` y bloquea desde ${fame.block.value}` : ''}.`, `From 0 to 100. Acts from ${fame.deny.value}${id('reputation')[0]?.mode === 'block' ? ` and blocks from ${fame.block.value}` : ''}.`) : '',
@@ -124,9 +127,9 @@ function stagesOf(p: Project, value: Rules): Stage[] {
     {
       title: tr('¿Se comporta bien?', 'Is it behaving?'),
       nodes: [
-        ...ruled(kind('flood'), { icon: 'flood', title: tr('Cuántas lleva este minuto', 'How many this minute'), about: tr(`Hasta ${number(p.flood_per_minute)} por IP, y el límite de cada ruta que tenga uno.`, `Up to ${number(p.flood_per_minute)} per IP, plus the limit of any route that has one.`), code: '429' }),
+        ...ruled(kind('flood'), { alone: true, icon: 'flood', title: tr('Cuántas lleva este minuto', 'How many this minute'), about: tr(`Hasta ${number(p.flood_per_minute)} por IP, y el límite de cada ruta que tenga uno.`, `Up to ${number(p.flood_per_minute)} per IP, plus the limit of any route that has one.`), code: '429' }),
         ...ruled(pick((r) => r.kind === 'identity' && r.id !== 'account-race'), { icon: 'identity', title: tr('La cuenta', 'The account'), about: tr('Lo que pide tu app para ella, y si se usa desde demasiados lugares.', 'What your app asks for it, and whether it is used from too many places.'), code: '403' }),
-        ...ruled(id('behavior'), { icon: 'behavior', title: tr('Red neuronal', 'Neural network'), about: tr('Compara lo que lleva en esta hora con lo normal de tu app. Corre en tu servidor.', "Compares what it has done this hour with what is normal for your app. It runs on your server."), code: '429' }),
+        ...ruled(id('behavior'), { alone: true, icon: 'behavior', title: tr('Red neuronal', 'Neural network'), about: tr('Compara lo que lleva en esta hora con lo normal de tu app. Corre en tu servidor.', "Compares what it has done this hour with what is normal for your app. It runs on your server."), code: '429' }),
       ],
     },
     {
@@ -151,11 +154,11 @@ function stagesOf(p: Project, value: Rules): Stage[] {
     stages.push({
       title: tr('¿Qué trae adentro?', 'What is inside?'),
       nodes: [
-        ...ruled(id('size'), { icon: 'size', title: tr('Tamaño', 'Size'), about: p.max_mb ? tr(`Hasta ${number(p.max_mb)} MB, o lo que diga la ruta.`, `Up to ${number(p.max_mb)} MB, or what the route says.`) : tr('Lo que pesa lo que envía.', 'How big what it sends is.'), code: '413' }),
+        ...ruled(id('size'), { alone: true, icon: 'size', title: tr('Tamaño', 'Size'), about: p.max_mb ? tr(`Hasta ${number(p.max_mb)} MB, o lo que diga la ruta.`, `Up to ${number(p.max_mb)} MB, or what the route says.`) : tr('Lo que pesa lo que envía.', 'How big what it sends is.'), code: '413' }),
         ...(p.body !== 'off' && inBody.length ? [{ icon: 'body', title: tr('Ataques en los datos', 'Attacks in the data'), about: tr('Formularios, JSON y texto, hasta 1 MB. Solo si trae algo.', 'Forms, JSON and text, up to 1 MB. Only when it brings something.'), chips: byKind(inBody, top), code: '403' }] : []),
         ...ruled(files, { icon: 'file', title: tr('Archivos', 'Files'), about: tr('Mira el nombre y el comienzo de cada uno mientras sube.', 'Looks at the name and the start of each one while it uploads.'), code: '403' }),
         ...mine(true),
-        ...ruled(value.single.length ? id('account-race') : [], { icon: 'identity', title: tr('Una a la vez', 'One at a time'), about: tr(`En ${plural(value.single.length, 'ruta', 'rutas')}: espera a que termine la anterior del mismo usuario.`, `On ${plural(value.single.length, 'route', 'routes')}: waits for the same user's previous one to finish.`), code: '429' }),
+        ...ruled(value.single.length ? id('account-race') : [], { alone: true, icon: 'identity', title: tr('Una a la vez', 'One at a time'), about: tr(`En ${plural(value.single.length, 'ruta', 'rutas')}: espera a que termine la anterior del mismo usuario.`, `On ${plural(value.single.length, 'route', 'routes')}: waits for the same user's previous one to finish.`), code: '429' }),
       ],
     })
   }
@@ -199,7 +202,7 @@ function Chips({ list }: { list: Chip[] }) {
         <ul className="mt-2.5 space-y-1.5 border-t border-fill/[.09] pt-2.5">
           {shown.map((r) => (
             <li key={r.name} className="flex items-baseline gap-2 text-[12.5px] leading-[18px] text-ink-2">
-              <span className="-translate-y-px">{dot(r.mode)}</span>
+              <span className="inline-flex -translate-y-0.5">{dot(r.mode)}</span>
               <span className="min-w-0 break-words">{r.name}</span>
             </li>
           ))}
@@ -233,7 +236,7 @@ function Step({ node: n }: { node: Node }) {
   return (
     <li className="relative sm:grid sm:grid-cols-[minmax(0,1fr)_48px_190px] sm:gap-x-2">
       <Card icon={n.icon} title={n.title} about={n.about}>
-        {n.chips && <Chips list={n.chips} />}
+        {n.chips && !n.alone && <Chips list={n.chips} />}
         {/* en el celular no cabe al lado */}
         <div className="sm:hidden">{side}</div>
       </Card>
