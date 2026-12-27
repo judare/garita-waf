@@ -5,6 +5,7 @@ import { deviceName, ago, country, fullDate, millis, number, percent } from '../
 import { barDate, CARD, Download, Field, Flag, Metrics, type Metric, Mono, PageTitle, Segmented, Status, TextButton, Title, Tops, useLoad } from '../kit'
 import { Accounts } from './Accounts'
 import { tr } from '../lang'
+import { IpScore } from '../reputation'
 
 const PERIODS = [
   [1, '1 h'],
@@ -257,7 +258,7 @@ function Failures({ app, list }: { app: string; list: Failure[] }) {
               <RouteName route={`${f.method} ${f.url}`} />
             </span>
             <span className="text-[12.5px] text-ink-3 max-sm:hidden">
-              <Mono>{f.ip}</Mono>
+              <Mono>{f.ip}</Mono> <IpScore ip={f.ip} className="pl-1" />
             </span>
             <span className="w-14 text-right text-[12.5px] text-ink-3">{millis(f.ms)}</span>
             <span className="w-24 text-right text-[12.5px] text-ink-3 max-sm:w-16" title={fullDate(f.at)}>

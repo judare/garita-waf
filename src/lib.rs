@@ -20,6 +20,7 @@ pub mod ip;
 pub mod link;
 pub mod lists;
 pub mod proxy;
+pub mod reputation;
 pub mod rules;
 pub mod scripts;
 pub mod stats;

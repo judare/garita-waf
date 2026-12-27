@@ -7,6 +7,7 @@ import { AccountSheet, type AccountId } from './AccountSheet'
 import { act, Box, Download, Field, Locked, MainButton, Mono, NameInput, PageTitle, Part, Prop, Segmented, Sheet, Status, Summary, TextButton, useLoad, useSolo } from '../kit'
 import { isGroup, pathOf } from '../routeTree'
 import { tr } from '../lang'
+import { IpScore } from '../reputation'
 import { Where } from './Routes'
 
 type Loose = Trusted['trusted'][number]
@@ -109,7 +110,7 @@ export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app
         <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{open.note || open.ip}</h2>} onClose={() => setOpen(null)}>
           <dl className="border-t border-fill/[.09]">
             <Prop label="IP">
-              <Mono>{open.ip}</Mono>
+              <Mono>{open.ip}</Mono> <IpScore ip={open.ip} className="pl-1" />
             </Prop>
             <Prop label={tr('Entra a', 'Access to')}>{tr('Todo, sin revisión', 'Everything, unchecked')}</Prop>
             {!solo && <Prop label={tr('Sirve en', 'Valid on')}>{open.all ? tr('Todos los proyectos', 'All projects') : tr('Este proyecto', 'This project')}</Prop>}
@@ -220,7 +221,12 @@ const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; /*
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[15px] font-medium leading-6 tracking-[-0.01em]">{p.name}</span>
       <span className="block truncate text-[13px] leading-5 text-ink-3">
-        <Mono>{p.ips.slice(0, 3).join('  ') || tr('Sin IP', 'No IPs')}</Mono>
+        {p.ips.slice(0, 3).map((ip) => (
+          <span key={ip} className="pr-3">
+            <Mono>{ip}</Mono> <IpScore ip={ip} />
+          </span>
+        ))}
+        {!p.ips.length && tr('Sin IP', 'No IPs')}
         {p.ips.length > 3 && tr(` y ${p.ips.length - 3} más`, ` and ${p.ips.length - 3} more`)}
       </span>
       {!p.full && !!p.where?.length && (

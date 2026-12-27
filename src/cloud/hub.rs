@@ -34,6 +34,8 @@ const SILENCE: Duration = Duration::from_secs(30);
 /// Lo que se espera una respuesta: probar una regla es lo que más tarda.
 const ANSWER: Duration = Duration::from_secs(30);
 const WAITING: usize = 64;
+/// Preguntas y reportes de IP que se atienden de una conexión en un minuto: las demás quedan sin respuesta.
+const IPS: u32 = 3000;
 
 type Reply = (u16, String);
 
@@ -126,7 +128,8 @@ impl Hub {
         }
     }
 
-    /// Atiende la conexión de un agente hasta que se corte. `alert` manda un aviso y dice si pudo.
+    /// Atiende la conexión de un agente hasta que se corte. `alert` manda un aviso y dice si pudo; `about_ip` contesta lo
+    /// de la reputación.
     pub async fn serve(
         &self,
         agent: &str,
@@ -134,6 +137,7 @@ impl Hub {
         version: String,
         io: Upgraded,
         alert: impl Fn(Arc<Line>, String, Alert),
+        about_ip: impl Fn(Said) -> Option<Order>,
     ) {
         let limits = WebSocketConfig::default()
             .max_message_size(Some(LARGEST))
@@ -154,6 +158,7 @@ impl Hub {
             before.close();
         }
         let (mut heard, mut beat) = (Instant::now(), interval(BEAT));
+        let (mut minute, mut asked) = (Instant::now(), 0);
         loop {
             tokio::select! {
                 message = inbox.next() => {
@@ -167,6 +172,18 @@ impl Hub {
                             }
                         }
                         Ok(Said::Alert { id, alert: found }) => alert(line.clone(), id, found),
+                        Ok(said @ (Said::Reputation { .. } | Said::Report { .. })) => {
+                            if minute.elapsed() > Duration::from_secs(60) {
+                                (minute, asked) = (Instant::now(), 0);
+                            }
+                            asked += 1;
+                            if asked <= IPS && let Some(order) = about_ip(said) {
+                                let text = serde_json::to_string(&order).unwrap_or_default();
+                                if !matches!(timeout(SILENCE, out.send(Message::text(text))).await, Ok(Ok(()))) {
+                                    break;
+                                }
+                            }
+                        }
                         Err(_) => break,
                     }
                 }

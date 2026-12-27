@@ -10,6 +10,11 @@ agents_per_user = 5
 # de dónde sabe si hay una versión nueva del agente; "" para no buscarla
 # releases = "https://github.com/judare/garita-waf/releases/latest"
 
+# De dónde salen las IP malas, además de lo que reportan los agentes. Se bajan cada 6 horas; "" para no usar una
+# [reputation]
+# abuseipdb = "https://raw.githubusercontent.com/borestad/blocklist-abuseipdb/main/abuseipdb-s100-7d.ipv4"
+# ipsum = "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt"
+
 # Los códigos de las cuentas y los avisos, con Resend. La llave va aparte, en /etc/garita/resend.key (root, modo 600).
 # Sin esto no hay avisos, y las cuentas entran sin confirmar el correo: ponlo antes de abrir el registro.
 [mail]

@@ -19,6 +19,7 @@ import { KindIcon } from './KindIcon'
 import { remember, remembered } from './cache'
 import { COUNTRIES, country, number } from './format'
 import { LANG, LOCALE, setLang, tr } from './lang'
+import { IpScore, ReputationAbout, useReputation } from './reputation'
 
 /** La marca: el arco de una puerta hecho con bloques de muralla, que al aparecer se arma. De un solo color, el del texto. */
 export const Logo = ({ className }: { className?: string }) => (
@@ -327,7 +328,7 @@ export function Segmented<T extends string | number>(p: {
           type="button"
           aria-pressed={value === p.value}
           onClick={() => value !== p.value && p.onChange(value)}
-          className={`relative rounded-full transition-colors ${p.small ? 'h-7 px-3 text-[12.5px]' : 'h-8 px-4 text-[13.5px]'} ${value === p.value ? 'font-semibold text-ink' : 'text-ink-2 hover:text-ink'}`}
+          className={`relative rounded-full transition-colors ${p.small ? `h-7 text-[12.5px] ${p.options.length > 3 ? 'whitespace-nowrap px-1.5' : 'px-3'}` : 'h-8 px-4 text-[13.5px]'} ${value === p.value ? 'font-semibold text-ink' : 'text-ink-2 hover:text-ink'}`}
         >
           {label}
         </button>
@@ -1257,12 +1258,13 @@ export function WhoProps({ who: w, action }: { who?: Who; /** Lo que se puede ha
   )
 }
 
-/** Una IP y, al lado, si es de una VPN o de Tor. */
+/** Una IP y, al lado, su puntaje y si es de una VPN o de Tor. */
 export const Ip = ({ ip, nets, agent }: { ip: string; nets: ('tor' | 'vpn')[]; /** Para marcar lo que no mueve una persona */ agent?: string }) => (
   <span className="inline-flex min-w-0 max-w-full items-center gap-2">
     <span className="truncate">
       <Mono>{ip}</Mono>
     </span>
+    <IpScore ip={ip} />
     {nets.map((n) => (
       <span key={n} className="shrink-0 rounded-[5px] bg-warn/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-warn">
         {n === 'tor' ? 'Tor' : 'VPN'}
@@ -1272,9 +1274,15 @@ export const Ip = ({ ip, nets, agent }: { ip: string; nets: ('tor' | 'vpn')[]; /
   </span>
 )
 
-/** Dónde está una IP y quién le da internet, en el detalle de algo. */
-export const FromProps = ({ o, internet }: { o: Origin; /** Lo que se puede hacer con el proveedor */ internet?: ReactNode }) => (
+const Fame = ({ ip }: { ip?: string | null }) => {
+  const r = useReputation(ip)
+  return r && <Prop label={tr('Reputación', 'Reputation')}><ReputationAbout r={r} /></Prop>
+}
+
+/** Qué fama tiene una IP, dónde está y quién le da internet, en el detalle de algo. */
+export const FromProps = ({ o, internet }: { o: Origin & { ip?: string | null }; /** Lo que se puede hacer con el proveedor */ internet?: ReactNode }) => (
   <>
+    <Fame ip={o.ip} />
     {o.place && (
       <Prop label={tr('Desde', 'From')}>
         <Flag cc={o.place.cc} /> <span className="pl-1">{[o.place.city, country(o.place.cc)].filter(Boolean).join(', ')}</span>

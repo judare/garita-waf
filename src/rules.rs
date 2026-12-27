@@ -903,6 +903,13 @@ pub const SIZE: &str = "size";
 pub const COUNTRY: &str = "country";
 /// Bloqueo por proveedor de internet, ASN o VPN. Sin ninguno elegido no hace nada.
 pub const NETWORK: &str = "network";
+/// Mala fama según el servicio de Garita (`reputation.rs`). Apagada: prenderla manda allá cada IP que llega.
+pub const REPUTATION: &str = "reputation";
+/// Desde qué puntaje y con cuántos reportes se rechaza o se bloquea: hacen falta los dos.
+pub const DENY_SCORE: &str = "reputation-deny";
+pub const DENY_REPORTS: &str = "reputation-deny-reports";
+pub const BLOCK_SCORE: &str = "reputation-block";
+pub const BLOCK_REPORTS: &str = "reputation-block-reports";
 /// Tipo de las reglas propias (`scripts.rs`).
 pub const CUSTOM: &str = "custom";
 /// Lo que la app pide de una cuenta: no dejarla entrar o su límite por minuto (`identity.rs`)
@@ -993,7 +1000,7 @@ const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
 pub const STRIKES: &str = "strikes";
 /// Los que llegan en el cuerpo van aparte: ahí cabe el código que alguien pega en un chat.
 pub const BODY_STRIKES: &str = "strikes-body";
-pub static AMOUNTS: [Amount; 10] = [
+pub static AMOUNTS: [Amount; 14] = [
     amount("errors-401", 20, 3, 500),
     amount("errors-403", 50, 3, 500),
     amount("errors-500", 30, 3, 500),
@@ -1004,6 +1011,10 @@ pub static AMOUNTS: [Amount; 10] = [
     amount(COUNTRIES, 2, 2, 20),
     amount(IPS, 10, 1, 200),
     amount(TOKENS, 20, 3, 500),
+    amount(DENY_SCORE, 75, 1, 100),
+    amount(DENY_REPORTS, 0, 0, 10_000),
+    amount(BLOCK_SCORE, 90, 1, 100),
+    amount(BLOCK_REPORTS, 0, 0, 10_000),
 ];
 
 pub fn amount_of(id: &str) -> Option<&'static Amount> {
@@ -1032,7 +1043,7 @@ pub const ORIGINS: [Origin; 2] = [
 
 /// Cómo está una regla mientras no se cambie en el panel. `None` = no existe.
 pub fn default_mode(id: &str) -> Option<Mode> {
-    if id == COUNTRY {
+    if [COUNTRY, REPUTATION].contains(&id) {
         return Some(Mode::Off);
     }
     if id == SIZE {
@@ -1076,8 +1087,25 @@ pub fn default_mode(id: &str) -> Option<Mode> {
 
 /// Lo que decide cada proyecto sobre quién entra, y no un ataque: bloquea solo ahí, y repetirlo no lo alarga.
 pub fn is_policy(kind: &str) -> bool {
-    [COUNTRY, NETWORK, SIZE, IDENTITY, ERRORS, bots::KIND].contains(&kind)
+    [
+        COUNTRY,
+        NETWORK,
+        REPUTATION,
+        SIZE,
+        IDENTITY,
+        ERRORS,
+        bots::KIND,
+    ]
+    .contains(&kind)
         || ORIGINS.iter().any(|o| o.id == kind)
+}
+
+/// Lo que ataca a cualquiera, y no lo que decidió un proyecto: es lo que se le cuenta al servicio de reputación.
+pub fn is_attack(kind: &str) -> bool {
+    kind == SCAN
+        || RULES
+            .iter()
+            .any(|r| crate::store::kind_name(r.kind) == kind)
 }
 
 /// Las que en "Bloquear" solo rechazaban, antes de que existiera `Mode::Deny`.
@@ -1116,6 +1144,7 @@ pub fn skippable(kind: &str) -> bool {
         SIZE,
         COUNTRY,
         NETWORK,
+        REPUTATION,
         CUSTOM,
         IDENTITY,
         ERRORS,

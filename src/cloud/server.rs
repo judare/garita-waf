@@ -14,7 +14,7 @@ use crate::{
     audit::Author,
     proxy::{Out, full},
     store::{HOUR, MINUTE},
-    wire::{Order, sha256},
+    wire::{OFFERS, Order, REPUTATION, Said, sha256},
 };
 use http_body_util::{BodyExt, Limited};
 use hyper::{
@@ -311,9 +311,20 @@ impl Server {
         tokio::spawn(async move {
             let Ok(io) = upgrade.await else { return };
             let (id, send) = (agent.id.clone(), cloud.clone());
+            let (reputation, user) = (cloud.reputation.clone(), agent.user.clone());
             let alert = move |line, once, alert| send_alert(&send, &agent.id, line, once, alert);
+            let about_ip = move |said| match said {
+                Said::Reputation { ip } => reputation.of(&ip).map(Order::Reputation),
+                Said::Report { ip, kind } => {
+                    reputation.report(&user, &ip, &kind);
+                    None
+                }
+                _ => None,
+            };
             cloud.users.seen(std::slice::from_ref(&id), None);
-            cloud.hub.serve(&id, instance, version, io, alert).await;
+            (cloud.hub)
+                .serve(&id, instance, version, io, alert, about_ip)
+                .await;
             cloud.users.seen(&[id], None);
         });
         let mut res = full(StatusCode::SWITCHING_PROTOCOLS, "text/plain", "");
@@ -329,6 +340,7 @@ impl Server {
                 headers.insert(name, value);
             }
         }
+        headers.insert(OFFERS, HeaderValue::from_static(REPUTATION));
         res
     }
 

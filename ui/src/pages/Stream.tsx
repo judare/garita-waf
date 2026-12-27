@@ -11,6 +11,7 @@ import { Networks } from './Networks'
 import { RouteName } from './TrafficPage'
 import { pathOf, routeOf } from '../routeTree'
 import { LOCALE, tr } from '../lang'
+import { IpScore } from '../reputation'
 
 /** Las que se guardan aquí, y las que se dibujan: con más, el navegador se atrasa. El archivo las trae todas. */
 const KEEP = 1000
@@ -419,6 +420,7 @@ const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; colum
             <span className="w-4 shrink-0" />
           )}
           <span className="truncate" title={r.ip}>{r.ip ? <Mono>{r.ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
+          <IpScore ip={r.ip} />
           <RobotMark agent={r.agent} />
         </button>
       </td>

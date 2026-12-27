@@ -26,14 +26,60 @@ pub enum Order {
     },
     /// El aviso `id` ya se mandó, o no se pudo
     Alerted { id: String, error: Option<String> },
+    /// La respuesta a `Said::Reputation`
+    Reputation(Score),
 }
 
 /// Del agente al cloud.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Said {
-    Reply { id: u64, status: u16, body: String },
-    Alert { id: String, alert: Alert },
+    Reply {
+        id: u64,
+        status: u16,
+        body: String,
+    },
+    Alert {
+        id: String,
+        alert: Alert,
+    },
+    /// ¿Qué se sabe de esta IP? Solo a un cloud que dijo `OFFERS` al conectar: uno viejo cortaría
+    Reputation {
+        ip: String,
+    },
+    /// Esta IP quedó bloqueada por un ataque de este tipo
+    Report {
+        ip: String,
+        kind: String,
+    },
+}
+
+/// El encabezado con lo que sabe hacer el cloud, y lo que trae.
+pub const OFFERS: &str = "x-garita-offers";
+pub const REPUTATION: &str = "reputation";
+
+/// Qué tan mala es una IP (`cloud/reputation.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Score {
+    /// Como se preguntó
+    pub ip: String,
+    /// De 0 (nadie dice nada) a 100
+    pub score: u8,
+    /// Ataques que bloquearon otros servidores con Garita en 30 días, y de cuántas cuentas
+    pub reports: u32,
+    pub reporters: u32,
+    /// El primero y el último
+    pub first: Option<u64>,
+    pub last: Option<u64>,
+    /// Qué hizo: `sqli`, `probe`…
+    pub kinds: Vec<String>,
+    /// Las listas públicas donde está
+    pub lists: Vec<String>,
+    /// Cuántas de su /24 también están
+    pub neighbors: u32,
+    /// Cuántos segundos vale
+    pub ttl: u64,
 }
 
 pub fn sha256(text: impl AsRef<[u8]>) -> String {

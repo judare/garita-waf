@@ -25,7 +25,7 @@ const CALLS: usize = 120;
 /// Mensajes en un lote.
 const BATCH: usize = 20;
 /// Lo único que una llave de solo lectura le puede pedir al agente, diga lo que diga `TOOLS`.
-const READS: [&str; 17] = [
+const READS: [&str; 18] = [
     "account",
     "accounts",
     "activity",
@@ -37,6 +37,7 @@ const READS: [&str; 17] = [
     "map",
     "networks",
     "overview",
+    "reputation",
     "routes",
     "rules",
     "stream",
@@ -223,6 +224,12 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Internet providers and VPNs that reached the project in 24 h, with their ids for set_network. Use it to see who would be left out.",
             json!({ "ip": text("Only those of this IP") }),
             &[],
+        ),
+        see(
+            "get_ip_reputation",
+            "How bad an IP is, from 0 to 100, with its reports from other servers and the public lists it is on. Only answers when the `reputation` rule is not off. Its thresholds are in list_rules, and change with set_rule: reputation-deny, reputation-deny-reports, reputation-block, reputation-block-reports.",
+            json!({ "ips": texts("Up to 200 IPs") }),
+            &["ips"],
         ),
         see(
             "get_country",
@@ -660,6 +667,10 @@ impl Call<'_> {
                     body["ip"] = args.get("ip");
                 }
                 self.ask("networks", body).await
+            }
+            "get_ip_reputation" => {
+                self.ask("reputation", json!({ "ips": args.get("ips") }))
+                    .await
             }
             "get_country" => self.ask("country", json!({ "cc": args.country() })).await,
             "list_accounts" => {

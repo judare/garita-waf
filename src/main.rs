@@ -109,6 +109,9 @@ async fn serve(path: &str) -> Result<(), String> {
             serde_json::json!({ "level": "error", "msg": format!("sin `garita …`: {e}") })
         ),
     }
+    if engine.config.cloud.is_some() {
+        listeners.spawn(engine.reputation.clone().run());
+    }
     println!(
         "{{\"level\":\"info\",\"msg\":\"waf listo\",\"apps\":{}}}",
         engine.config.apps.len()
@@ -151,6 +154,7 @@ async fn serve(path: &str) -> Result<(), String> {
                 store.sweep();
                 engine.geo.refresh();
                 engine.lists.refresh();
+                engine.reputation.sweep();
             }
             store.take_unsaved()
         };
@@ -240,7 +244,7 @@ fn serve_one(stream: tokio::net::TcpStream, peer: IpAddr, door: Door, proxy: Arc
                 async move {
                     Ok::<_, Infallible>(match door {
                         Door::Proxy => proxy.handle(req, peer).await,
-                        Door::Check => proxy.consult(&req, peer),
+                        Door::Check => proxy.consult(req, peer).await,
                     })
                 }
             }

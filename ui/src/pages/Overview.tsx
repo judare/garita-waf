@@ -6,6 +6,7 @@ import { barDate, CARD, Flag, Heading, Ip, Metrics, type Metric, Mono, MODES, Pa
 import { KindIcon } from '../KindIcon'
 import { Score } from './Score'
 import { tr } from '../lang'
+import { IpScore } from '../reputation'
 
 const PERIODS = [
   [24, '24 h'],
@@ -163,7 +164,7 @@ function Breakdown({ d, find }: { d: Data; find: (s: Partial<Search>) => void })
       count: k.count,
       go: { kind: k.name },
     })),
-    ip: d.ips.map((i) => ({ id: i.ip, label: <Mono>{i.ip}</Mono> as ReactNode, count: i.count, go: { q: i.ip } })),
+    ip: d.ips.map((i) => ({ id: i.ip, label: <><Mono>{i.ip}</Mono> <IpScore ip={i.ip} className="pl-1" /></> as ReactNode, count: i.count, go: { q: i.ip } })),
     path: d.paths.map((p) => ({ id: p.name, label: <Mono>{p.name}</Mono> as ReactNode, count: p.count, go: { q: p.name } })),
     cc: d.countries.map((c) => ({
       id: c.name,

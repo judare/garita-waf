@@ -376,7 +376,7 @@ impl Store {
         }
     }
 
-    fn reindex(&mut self) {
+    pub fn reindex(&mut self) {
         self.dirty = true;
         self.single.clear();
         self.ranges = false;

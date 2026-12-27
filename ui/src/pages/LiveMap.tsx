@@ -6,6 +6,7 @@ import { CountrySheet } from './CountrySheet'
 import type { GlobeApi } from './Globe'
 import { RequestSheet } from './Stream'
 import { tr } from '../lang'
+import { IpScore } from '../reputation'
 
 const Globe = lazy(() => import('./Globe'))
 const PANEL = 320
@@ -100,7 +101,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
                   <span className="shrink-0 text-[11.5px] tabular-nums text-ink-4">{since(r.at)}</span>
                 </span>
                 <span className="block truncate text-[12px] leading-[18px] text-ink-3">
-                  {r.place?.city || r.ip}
+                  {r.place?.city || r.ip} <IpScore ip={r.ip} />
                   {times > 1 && tr(` · ${times} veces`, ` · ${times} times`)}
                   {r.nets.length > 0 && r.tag !== 'origin' && <span className="text-warn"> · {r.nets.includes('tor') ? 'Tor' : 'VPN'}</span>}
                   {/* lo normal no se dice: así lo raro se ve */}

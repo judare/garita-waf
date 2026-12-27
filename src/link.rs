@@ -8,8 +8,9 @@ use crate::{
     audit::Author,
     config::{Cloud, Config},
     engine::Engine,
+    reputation,
     store::{now, replace},
-    wire::{LARGEST, Order, Said},
+    wire::{LARGEST, OFFERS, Order, REPUTATION, Said, Score},
 };
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
@@ -24,8 +25,10 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, broadcast, mpsc},
+    task::JoinSet,
     time::{Instant, interval, sleep, timeout},
 };
 use tokio_tungstenite::tungstenite::{
@@ -165,6 +168,76 @@ pub async fn connect(config: &Config) -> Result<(), String> {
     }
 }
 
+/// Por donde el WAF pregunta por una IP (`reputation.rs`): lo que diga va al cloud, y lo que el cloud conteste, a él. Dura
+/// lo que dure la conexión: sin puerta, el WAF sabe que no hay a quién esperar.
+struct Desk {
+    path: PathBuf,
+    tell: broadcast::Sender<Score>,
+    _work: JoinSet<()>,
+}
+
+impl Desk {
+    fn open(data: &Path, say: mpsc::Sender<Said>) -> std::io::Result<Self> {
+        let path = reputation::door(data);
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let (tell, _) = broadcast::channel(1024);
+        let (mut work, news) = (JoinSet::new(), tell.clone());
+        work.spawn(async move {
+            // al soltar la mesa se cortan también las conexiones
+            let mut open = JoinSet::new();
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    sleep(Duration::from_millis(100)).await;
+                    continue;
+                };
+                while open.try_join_next().is_some() {}
+                open.spawn(attend(stream, say.clone(), news.subscribe()));
+            }
+        });
+        Ok(Self {
+            path,
+            tell,
+            _work: work,
+        })
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+async fn attend(stream: UnixStream, say: mpsc::Sender<Said>, mut news: broadcast::Receiver<Score>) {
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    loop {
+        tokio::select! {
+            line = lines.next_line() => {
+                let Ok(Some(line)) = line else { return };
+                if let Ok(said @ (Said::Reputation { .. } | Said::Report { .. })) = serde_json::from_str(&line)
+                    && say.send(said).await.is_err()
+                {
+                    return;
+                }
+            }
+            score = news.recv() => {
+                let score = match score {
+                    Ok(score) => score,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                };
+                let text = serde_json::to_string(&score).unwrap_or_default() + "\n";
+                if write.write_all(text.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// Distingue a este servidor de otro con la misma llave.
 fn instance(data: &Path) -> std::io::Result<String> {
     let path = data.join("instance");
@@ -193,7 +266,7 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
         .max_frame_size(Some(LARGEST));
     let opened = tokio_tungstenite::connect_async_with_config(req, Some(limits), true);
     let late = || Error::Io(std::io::ErrorKind::TimedOut.into());
-    let (socket, _) = timeout(Duration::from_secs(20), opened)
+    let (socket, hello) = timeout(Duration::from_secs(20), opened)
         .await
         .map_err(|_| late())??;
     println!("{{\"level\":\"info\",\"msg\":\"conectado al cloud\"}}");
@@ -201,6 +274,21 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
     let (mut out, mut inbox) = socket.split();
     let (say, mut said) = mpsc::channel::<Said>(TOGETHER);
     let few = Arc::new(Semaphore::new(TOGETHER));
+    let offers = hello.headers().get(OFFERS).and_then(|v| v.to_str().ok());
+    let desk = match offers.is_some_and(|o| o.split(',').any(|o| o.trim() == REPUTATION)) {
+        true => match Desk::open(data, say.clone()) {
+            Ok(desk) => Some(desk),
+            // lo demás del panel sirve igual
+            Err(e) => {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({ "level": "error", "msg": format!("reputación: {e}") })
+                );
+                None
+            }
+        },
+        false => None,
+    };
     // los avisos que ya salieron: se repiten solo si no contestan
     let mut told = None;
     let (mut heard, mut tick) = (Instant::now(), interval(Duration::from_secs(5)));
@@ -231,6 +319,11 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
                         if id.bytes().all(|b| b.is_ascii_digit()) {
                             let _ = alerts::note(data, now(), error.as_deref());
                             let _ = fs::remove_file(data.join("outbox").join(format!("{id}.json")));
+                        }
+                    }
+                    Ok(Order::Reputation(score)) => {
+                        if let Some(desk) = &desk {
+                            let _ = desk.tell.send(score);
                         }
                     }
                     // de un cloud más nuevo

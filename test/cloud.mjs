@@ -18,6 +18,8 @@ const listen = (port, handler) => new Promise((r) => { const s = http.createServ
 const letters = [];
 const resend = await listen(5811, async (req, res) => {
   if (req.url === "/releases/latest") return res.writeHead(302, { location: "https://github.com/x/y/releases/tag/v9.8.7" }).end();
+  if (req.url === "/abuse") return res.end("# nota\n6.6.6.1   # PL AS1\n6.6.6.2\n");
+  if (req.url === "/ipsum") return res.end("# nota\n6.6.6.1\t3\n6.6.6.3\t1\n");
   let text = "";
   for await (const p of req) text += p;
   letters.push({ ...JSON.parse(text), key: req.headers.authorization });
@@ -27,7 +29,7 @@ const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).
 
 const URL_ = "http://127.0.0.1:5810/garita";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreleases="http://127.0.0.1:5811/releases/latest"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
 const running = new Set();
 const run = (bin, args, env) => {
   const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
@@ -72,6 +74,8 @@ const totp = (secret, step = 0) => {
   const hash = createHmac("sha1", key).update(at).digest();
   return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 };
+/** Lo que hay en su carpeta, sin las listas públicas. */
+const inCloud = () => readdirSync(join(dir, "cloud")).filter((f) => f !== "reputation").join();
 let failed = 0;
 const ok = (name, pass, extra = "") => { if (!pass) failed++; console.log(pass ? "ok  " : "FALLA", name, pass ? "" : JSON.stringify(extra)); };
 
@@ -180,7 +184,7 @@ try {
   ok("al cambiarla, la anterior se borra", (await photo(me)).icon !== old && (await call(`${URL_}/${old}`)).status === 404 && readdirSync(join(dir, "cloud")).filter((f) => f.startsWith("icon-")).length === 1);
   ok("no sirve para leer otros archivos", (await Promise.all(["../users.json", "..%2fusers.json", "", "x"].map((p) => call(`${URL_}/icons/${p}`)))).every((x) => x.status === 404));
   await api("set-icon", { ...team, image: null }, me);
-  ok("al quitarla vuelve la de siempre", !(await photo(me)).photo && readdirSync(join(dir, "cloud")).join() === "users.json");
+  ok("al quitarla vuelve la de siempre", !(await photo(me)).photo && inCloud() === "users.json");
   ok("ni se sube el permiso", (await api("team-role", { ...team, id: person.id, role: "admin" }, guest)).status === 403);
   await api("team-role", { ...team, id: person.id, role: "edit" }, me);
   ok("con permiso de cambiar, bloquea aquí y no en todos", (await api(...edits[0], guest)).status === 200 && (await api("block", { app: "tienda", ip: "7.8.8.9", minutes: 5, all: true }, guest)).status === 403 && (await inviteTo("caro@x.co", "view", other)).status === 403);
@@ -209,8 +213,37 @@ try {
   await stop(tls);
 
   // nada de lo que protegen queda en el cloud
-  const kept = () => readdirSync(join(dir, "cloud"), { recursive: true }).map((f) => readFileSync(join(dir, "cloud", f), "utf8")).join();
-  ok("el cloud no guarda nada de los proyectos", !/Tienda|7\.1\.1|7\.2\.2|cerrado|script/.test(kept()) && readdirSync(join(dir, "cloud")).join() === "users.json");
+  const kept = () => readdirSync(join(dir, "cloud"), { recursive: true }).filter((f) => f !== "reputation").map((f) => readFileSync(join(dir, "cloud", f), "utf8")).join();
+  ok("el cloud no guarda nada de los proyectos", !/Tienda|7\.1\.1|7\.2\.2|cerrado|script/.test(kept()) && inCloud() === "users.json");
+
+  // reputación
+  const fame = (ips, who = mine) => api("reputation", { app: "tienda", ips }, who);
+  r = await fame(["6.6.6.1"]);
+  ok("apagada no pregunta ni detiene", r.on === false && !Object.keys(r.ips).length && (await uno.visit("/", "6.6.6.1")).status === 200, r);
+  const setRule = (mode, who = mine) => api("set-rule", { app: "tienda", id: "reputation", mode }, who), setAmount = (id, amount) => api("set-amount", { app: "tienda", id, amount }, mine), hers = { ...other, agent: second.id };
+  await setRule("deny");
+  ok("la primera solicitud ya se decide", (await uno.visit("/", "6.6.6.1")).status === 403 && (await uno.visit("/", "6.6.6.3")).status === 200 && (await uno.visit("/", "7.1.1.20")).status === 200);
+  r = await fame(["6.6.6.1", "6.6.6.3", "7.1.1.20", "10.0.0.1"]);
+  ok("dice puntaje, listas y vecinas", r.online && r.ips["6.6.6.1"].score === 93 && r.ips["6.6.6.1"].lists.length === 2 && r.ips["6.6.6.1"].neighbors === 1 && r.ips["6.6.6.3"].score === 25 && r.ips["7.1.1.20"].score === 0 && !r.ips["10.0.0.1"], r);
+  await setAmount("reputation-deny-reports", 1);
+  ok("hacen falta los dos umbrales", (await uno.visit("/", "6.6.6.1")).status === 200);
+  await setAmount("reputation-deny-reports", null);
+  await setRule("block");
+  await uno.visit("/", "6.6.6.2");
+  await uno.visit("/", "6.6.6.1");
+  r = (await api("blocks", { app: "tienda" }, mine)).blocks.map((b) => b.ip);
+  ok("desde un puntaje rechaza y desde otro bloquea", r.includes("6.6.6.1") && !r.includes("6.6.6.2") && (await uno.visit("/", "6.6.6.2")).status === 403, r);
+  await uno.visit("/.env", "7.4.4.4");
+  await wait(300);
+  await setRule("deny", hers);
+  r = (await fame(["7.4.4.4"], hers)).ips?.["7.4.4.4"];
+  ok("lo que bloquea uno lo sabe otro, sin decir quién", r?.reports === 1 && r.reporters === 1 && r.score === 25 && r.kinds.join() === "probe" && !JSON.stringify(r).includes("ana"), r);
+  await uno.visit("/", "7.4.4.5");
+  await uno.visit("/.env", "7.4.4.5");
+  ok("lo que uno bloquea cambia ya lo que él sabe", await until(async () => (await fame(["7.4.4.5"])).ips["7.4.4.5"]?.reports === 1));
+  ok("los umbrales se revisan", (await setAmount("reputation-deny", 101)).status === 400 && (await setAmount("reputation-deny", 0)).status === 400);
+  await setRule("off");
+  await setRule("off", hers);
 
   // la misma llave en otro servidor, y otra llave
   const copy = dos.connect(key);

@@ -22,6 +22,7 @@ import { SettingsPage } from './pages/SettingsPage'
 import { Stream } from './pages/Stream'
 import { TrafficPage } from './pages/TrafficPage'
 import { TrustedIps } from './pages/TrustedIps'
+import { App as App_ } from './reputation'
 import { tr } from './lang'
 
 const TABS = [
@@ -190,6 +191,7 @@ function Panel({ onExit }: { onExit: () => void }) {
 
   return (
     <Solo value={solo}>
+    <App_ value={id}>
     <div className="mx-auto max-w-page px-5 pb-24">
       <header className="flex h-[68px] items-center gap-3">
         <button type="button" aria-label={tr('Todos los proyectos', 'All projects')} onClick={() => go('', 'resumen')}>
@@ -303,6 +305,7 @@ function Panel({ onExit }: { onExit: () => void }) {
       {account && <AccountSheet app={id} account={account} onStream={toStream} onClose={() => setAccount(null)} />}
       {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}
     </div>
+    </App_>
     </Solo>
   )
 }

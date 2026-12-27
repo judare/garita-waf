@@ -5,6 +5,7 @@ import { ago, country, fullDate, kindName, number, ruleName } from '../format'
 import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
 import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
+import { IpScore } from '../reputation'
 
 type Page = { entries: Audited[]; more: boolean; people: string[] }
 
@@ -375,7 +376,7 @@ function Table({ days, target, onOpen }: { days: [string, Audited[]][]; target: 
                   {ago(e.at)}
                 </td>
                 <td title={via(e)} className={`${cell} max-w-[200px]`}>{via(e) || NONE}</td>
-                <td className={cell}>{e.ip && e.via !== 'cli' ? <Mono>{e.ip}</Mono> : NONE}</td>
+                <td className={cell}>{e.ip && e.via !== 'cli' ? <><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></> : NONE}</td>
               </tr>
             ))}
           </tbody>
@@ -401,7 +402,7 @@ function Detail({ e, target, onClose }: { e: Audited; target: string; onClose: (
         <Prop label={tr('Quién', 'Who')}>{who(e)}</Prop>
         <Prop label={tr('Cuándo', 'When')}>{fullDate(e.at)}</Prop>
         {via(e) && <Prop label={tr('Desde', 'From')}>{via(e)}</Prop>}
-        {e.ip && e.via !== 'cli' && <Prop label="IP"><Mono>{e.ip}</Mono></Prop>}
+        {e.ip && e.via !== 'cli' && <Prop label="IP"><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></Prop>}
         {e.all && <Prop label={tr('Dónde', 'Where')}>{tr('Todos los proyectos', 'Every project')}</Prop>}
       </dl>
       <div className="mt-6 space-y-5">

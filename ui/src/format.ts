@@ -23,6 +23,7 @@ export const KINDS: Record<string, string> = {
   size: tr('Tamaño', 'Size'),
   country: tr('País', 'Country'),
   network: tr('Proveedor', 'Provider'),
+  reputation: tr('Mala reputación', 'Bad reputation'),
   custom: tr('Regla propia', 'Custom rule'),
   identity: tr('Cuenta', 'Account'),
   bot: 'Bot',
@@ -49,6 +50,10 @@ const ACCOUNT_TAGS: Record<string, string> = {
   'account-ips': tr('Muchas IP', 'Many IPs'),
   'account-countries': tr('Varios países', 'Several countries'),
   'account-race': tr('Solicitudes a la vez', 'Simultaneous requests'),
+  'reputation-deny': tr('Reputación: puntaje para rechazar', 'Reputation: score to reject'),
+  'reputation-deny-reports': tr('Reputación: reportes para rechazar', 'Reputation: reports to reject'),
+  'reputation-block': tr('Reputación: puntaje para bloquear', 'Reputation: score to block'),
+  'reputation-block-reports': tr('Reputación: reportes para bloquear', 'Reputation: reports to block'),
   strikes: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'),
   'strikes-body': tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'),
 }

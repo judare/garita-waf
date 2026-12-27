@@ -9,6 +9,7 @@ import { BlockSheet } from './BlockSheet'
 import { Networks } from './Networks'
 import { KindIcon } from '../KindIcon'
 import { LOCALE, tr } from '../lang'
+import { IpScore } from '../reputation'
 
 /** Los filtros que dicen cuántos hay de cada opción. */
 type Facet = 'kind' | 'action' | 'cc' | 'isp' | 'net'
@@ -346,7 +347,7 @@ function Note({ e, onSave, onClose }: { e: Attack; onSave: (note: string) => Pro
       title={
         <>
           <h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Nota', 'Note')}</h2>
-          <p className="pt-0.5 text-[13px] text-ink-3">{attackName(e)}{e.ip && ` · ${e.ip}`}</p>
+          <p className="pt-0.5 text-[13px] text-ink-3">{attackName(e)}{e.ip && ` · ${e.ip}`} <IpScore ip={e.ip} className="pl-1" /></p>
         </>
       }
       onClose={onClose}
@@ -553,6 +554,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
                   <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(i))} title={one(i).ip} aria-label={`${attackName(one(i))}, ${one(i).ip}`} className="flex h-10 w-[142px] items-center gap-2.5 sm:w-[172px]">
                     <KindIcon kind={one(i).kind} className="h-[17px] w-[17px] text-ink-3" />
                     <span className="truncate">{one(i).ip ? <Mono>{one(i).ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
+                    <IpScore ip={one(i).ip} className="max-sm:hidden" />
                   </button>
                 </td>
                 {columns.map((c) => (

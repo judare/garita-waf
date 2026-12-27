@@ -9,6 +9,7 @@ use crate::{
     identity::{Identities, Session, Who},
     ip,
     lists::Lists,
+    reputation::{self, Reputation},
     rules::{self, Hit, Kind, Rule},
     scripts::{Act, Scripts},
     stats::{Done, Seen, Stats, clip, device_of, route_of},
@@ -47,6 +48,7 @@ pub struct Engine {
     pub geo: Geo,
     pub activity: Activity,
     pub lists: Lists,
+    pub reputation: Arc<Reputation>,
     pub scripts: Scripts,
     pub identities: Arc<Identities>,
     builtin: Vec<IpNet>,
@@ -483,6 +485,7 @@ impl Engine {
             geo: Geo::new(config.geo_db.clone()),
             activity: Activity::open(&config.data_dir),
             lists: Lists::new(config.lists.clone()),
+            reputation: Arc::new(Reputation::new(&config.data_dir)),
             config,
             builtin,
             store: Mutex::new(store),
@@ -604,6 +607,64 @@ impl Engine {
         session
     }
 
+    /// ¿Este proyecto pregunta por la reputación?
+    pub fn asks_reputation(&self, app: &str) -> bool {
+        let store = self.store();
+        let own = store.state.apps.get(app);
+        let mode = own.and_then(|o| o.rules.get(rules::REPUTATION)).copied();
+        mode.is_some_and(|m| m != Mode::Off)
+    }
+
+    /// Antes de `check`: averigua la fama de la IP, si el proyecto lo pide y no se sabe. La espera tiene tope.
+    pub async fn weigh(&self, r: &Request<'_>) {
+        if !self.asks_reputation(&r.app.id) {
+            return;
+        }
+        let client = ip::client_net(r.ip);
+        let skip = {
+            let policy = self.policy(r);
+            policy.project == Mode::Off
+                || policy.route.off
+                || policy.rule(rules::REPUTATION, rules::REPUTATION) == Mode::Off
+                || self.is_friend(r, &client)
+                || self.store().block_of(&client, &r.app.id).is_some()
+        };
+        if !skip {
+            self.reputation.learn(client, reputation::WAIT).await;
+        }
+    }
+
+    /// Qué pide la regla de reputación para esta IP: bloquear, rechazar o nada.
+    fn ill_famed(&self, r: &Request, client: &IpNet, policy: &Policy) -> Option<(Mode, String)> {
+        let mode = policy.rule(rules::REPUTATION, rules::REPUTATION);
+        if mode == Mode::Off {
+            return None;
+        }
+        let known = self.reputation.of(client)?;
+        let (score, reports) = (usize::from(known.score), known.reports as usize);
+        let over = |least, times| {
+            score >= self.amount(&r.app.id, least) && reports >= self.amount(&r.app.id, times)
+        };
+        // el de bloquear solo vale en Bloquear
+        let block = mode == Mode::Block && over(rules::BLOCK_SCORE, rules::BLOCK_REPORTS);
+        if !block && !over(rules::DENY_SCORE, rules::DENY_REPORTS) {
+            return None;
+        }
+        // los buscadores de verdad entran, los reporte quien los reporte
+        if ["google", "bing"]
+            .iter()
+            .any(|id| self.lists.has(id, r.ip) == Some(true))
+        {
+            return None;
+        }
+        let act = if mode == Mode::Block && !block {
+            Mode::Deny
+        } else {
+            mode
+        };
+        Some((act, format!("Puntaje {score}, {reports} reportes")))
+    }
+
     /// Antes de leer el cuerpo: acceso, bloqueos, límites, ruta, consulta y `User-Agent`.
     pub fn check(&self, r: &Request) -> (Verdict, Seen) {
         let policy = self.policy(r);
@@ -704,6 +765,21 @@ impl Engine {
                 kind: rules::NETWORK.into(),
                 rule: rules::NETWORK.into(),
                 sample: name,
+                ..Seen::plain("origin", deny)
+            };
+            if deny {
+                self.store().count(app, true, false);
+                return (Verdict::Deny, seen);
+            }
+        }
+        if let Some((act, sample)) = self.ill_famed(r, &client, &policy) {
+            let (id, act) = (rules::REPUTATION, act.when(stop));
+            let deny = act.stops();
+            self.from(r, client, id, id, "ip", &sample, act);
+            seen = Seen {
+                kind: id.into(),
+                rule: id.into(),
+                sample,
                 ..Seen::plain("origin", deny)
             };
             if deny {
@@ -1199,6 +1275,14 @@ impl Engine {
     /// había pasado; por lo que cada proyecto decide, solo en él.
     fn ban(&self, r: &Request, client: IpNet, rule: &str, kind: &str, detail: String, body: bool) {
         let here = rules::is_policy(kind);
+        // una trampa la inventó el proyecto: afuera no dice nada
+        if rules::is_attack(kind)
+            && rule != rules::TRAP
+            && !r.app.private
+            && self.asks_reputation(&r.app.id)
+        {
+            self.reputation.report(client, kind);
+        }
         let at = now();
         let until = rules::ban_days(rule, kind, body).map(|days| {
             // un exceso puede ser una oficina entera: repetirlo no lo alarga
@@ -1749,6 +1833,47 @@ pub mod tests {
             10,
         );
         assert_eq!(other.0, 1);
+    }
+
+    #[test]
+    fn la_mala_fama_se_decide_con_los_umbrales() {
+        let e = engine("");
+        let (bad, worst) = ("8.8.1.1", "8.8.2.2");
+        for (ip, score, reports) in [(bad, 80, 2), (worst, 95, 9)] {
+            e.reputation.pretend(crate::wire::Score {
+                ip: ip.into(),
+                score,
+                reports,
+                ttl: 600,
+                ..Default::default()
+            });
+        }
+        let set = |mode, amounts: &[(&str, u32)]| {
+            let mut store = e.store();
+            store.state.blocks.clear();
+            store.reindex();
+            let own = store.state.apps.entry("a".into()).or_default();
+            own.rules.insert(rules::REPUTATION.into(), mode);
+            own.amounts = amounts.iter().map(|(k, n)| (k.to_string(), *n)).collect();
+        };
+        let both = || (go(&e, bad, "/"), go(&e, worst, "/"));
+        let blocked = || e.store().state.blocks.len();
+        assert_eq!(both(), (Verdict::Pass, Verdict::Pass), "viene apagada");
+        set(Mode::Monitor, &[]);
+        assert_eq!(both(), (Verdict::Pass, Verdict::Pass));
+        assert_eq!(e.store().events.len(), 2);
+        set(Mode::Deny, &[]);
+        assert_eq!((both(), blocked()), ((Verdict::Deny, Verdict::Deny), 0));
+        set(Mode::Deny, &[(rules::DENY_REPORTS, 5)]);
+        assert_eq!(both(), (Verdict::Pass, Verdict::Deny));
+        set(Mode::Deny, &[(rules::DENY_REPORTS, 50)]);
+        assert_eq!(both(), (Verdict::Pass, Verdict::Pass));
+        set(Mode::Block, &[]);
+        assert_eq!((both(), blocked()), ((Verdict::Deny, Verdict::Deny), 1));
+        set(Mode::Block, &[(rules::BLOCK_REPORTS, 50)]);
+        assert_eq!((both(), blocked()), ((Verdict::Deny, Verdict::Deny), 0));
+        // de quien nada se sabe, y de confianza, pasan
+        assert_eq!(go(&e, "8.8.3.3", "/"), Verdict::Pass);
     }
 
     #[test]

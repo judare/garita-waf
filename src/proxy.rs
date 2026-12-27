@@ -86,7 +86,7 @@ impl Proxy {
     }
 
     /// `auth_request` de nginx: 204 pasa, 403 no, 401 está apagada (no acepta un 503: lo pone `error_page`).
-    pub fn consult(&self, req: &Request<Incoming>, peer: IpAddr) -> Out {
+    pub async fn consult(&self, req: Request<Incoming>, peer: IpAddr) -> Out {
         let headers = req.headers();
         if req.uri().path() == "/_waf_health" {
             return full(StatusCode::OK, "text/plain", "ok");
@@ -104,8 +104,8 @@ impl Proxy {
             return res;
         }
         let verdict = match self.who(headers, text(headers, "x-original-uri"), peer) {
-            Some((app, ip)) => self.engine.consult(
-                &Check {
+            Some((app, ip)) => {
+                let check = Check {
                     app,
                     ip,
                     method: text(headers, "x-original-method"),
@@ -113,9 +113,10 @@ impl Proxy {
                     agent: text(headers, "user-agent"),
                     headers: Some(headers),
                     session: Session::None,
-                },
-                text(headers, "x-request-id"),
-            ),
+                };
+                self.engine.weigh(&check).await;
+                self.engine.consult(&check, text(headers, "x-request-id"))
+            }
             None => Verdict::Pass,
         };
         let status = match verdict {
@@ -169,6 +170,7 @@ impl Proxy {
         if !private {
             check.session = self.engine.session(&check).await;
         }
+        self.engine.weigh(&check).await;
         let (verdict, mut seen) = self.engine.check(&check);
         // anota y responde: toda petición de un proyecto termina aquí
         let end = |seen: Seen, res: Out| {

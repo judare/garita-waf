@@ -96,6 +96,7 @@ const EN: Record<string, string> = {
   'Probar tokens': 'Trying tokens',
   'Tantos distintos que no abren sesión en 5 minutos': 'This many different ones that open no session in 5 minutes',
   'Red Tor': 'Tor network',
+  'Reputación de la IP': 'IP reputation',
   'VPN conocidas': 'Known VPNs',
   'Navegadores automáticos': 'Automated browsers',
   'Se hacen pasar por Google o Bing': 'Pretending to be Google or Bing',
@@ -199,6 +200,7 @@ const SHAPES: [RegExp, string][] = [
   [/^(\d+) respuestas (\d+) en 5 minutos$/, '$1 answers with $2 in 5 minutes'],
   [/^(\d+) consultas$/, '$1 queries'],
   [/^(\d+) niveles$/, '$1 levels'],
+  [/Puntaje (\d+), (\d+) reportes$/, 'Score $1, $2 reports'],
   [/(\d+) respuestas de rutas que no existen en 5 minutos/, '$1 responses from routes that do not exist in 5 minutes'],
 ]
 /** En qué campos viene: los demás son datos y no se tocan. */

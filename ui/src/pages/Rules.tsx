@@ -2,7 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { canEdit, api, stops, type Custom, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Networks } from './Networks'
 import { Score } from './Score'
+import { ReputationSheet } from './ReputationSheet'
 import { Single } from './Single'
+import { forgetReputation } from '../reputation'
 import { RuleEditor } from './RuleEditor'
 import { country, kindName, number, plural } from '../format'
 import { act, Countries, Heading, Hint, Locked, MODES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
@@ -59,7 +61,7 @@ const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent'
 const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
 /** Todas, con su nombre, para buscarlas. */
 export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
-  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'origin', 'identity', 'bot'].includes(r.kind))
+  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'bot'].includes(r.kind))
   const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
   return [
     ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
@@ -79,6 +81,7 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
   const [choosing, setChoosing] = useState(false)
   const [networks, setNetworks] = useState(false)
   const [single, setSingle] = useState(false)
+  const [fame, setFame] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const rules = value?.rules ?? []
   const [start] = useState(first)
@@ -92,7 +95,7 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
     row?.scrollIntoView({ block: 'center' })
     row?.animate([{ backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' }, { backgroundColor: 'transparent' }], { duration: 1800, easing: 'ease-out' })
   }, [ready])
-  const general = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'origin'].includes(r.kind))
+  const general = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin'].includes(r.kind))
   const bots = rules.filter((r) => r.kind === 'bot')
   // salen solas cuando la app manda el dato que cada una necesita
   const accounts = rules.filter((r) => r.kind === 'identity')
@@ -142,6 +145,7 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
       for (const r of list) await api('set-rule', { app, id: r.id, mode })
     }
     await saving(save, tr('Guardado', 'Saved'))
+    if (list.some((r) => r.id === 'reputation')) forgetReputation()
     await reload()
   }
   if (!value)
@@ -247,6 +251,18 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
             onOpen={() => setNetworks(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
             end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
+          />
+        ) : r.kind === 'reputation' ? (
+          <Line
+            key={r.id}
+            icon="reputation"
+            title={r.about}
+            detail={also(tr('Le pregunta a Garita qué tan mala es cada IP que llega, y la rechaza o la bloquea desde el puntaje y los reportes que pongas', 'Asks Garita how bad each arriving IP is, and rejects or blocks it from the score and reports you set'), lasts(r.days))}
+            more={r.mode === 'off' || !value.reputation ? tr('Umbrales', 'Thresholds') : r.mode === 'block' ? tr(`Rechaza en ${value.reputation.deny.value}, bloquea en ${value.reputation.block.value}`, `Rejects at ${value.reputation.deny.value}, blocks at ${value.reputation.block.value}`) : tr(`Desde ${value.reputation.deny.value}`, `From ${value.reputation.deny.value}`)}
+            warning={r.mode !== 'off' && value.reputation?.online === false ? tr('El servicio no responde: por ahora todas pasan', 'The service is not answering: for now, everyone gets in') : undefined}
+            onOpen={() => setFame(true)}
+            count={r.count} onCount={() => find({ rule: r.id })}
+            end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (r.mode === 'off' && setFame(true), void setRules([r], m))} />}
           />
         ) : (
           <Line
@@ -399,6 +415,15 @@ export function Rules({ project: p, reload: reloadProject, find, first, onFirst 
           onMode={(m) => void setRules(rules.filter((r) => r.id === 'account-race'), m)}
           onChange={() => void reload()}
           onClose={() => setSingle(false)}
+        />
+      )}
+      {fame && value.reputation && (
+        <ReputationSheet
+          mode={rules.find((r) => r.id === 'reputation')?.mode ?? 'off'}
+          limits={value.reputation}
+          onMode={(m) => void setRules(rules.filter((r) => r.id === 'reputation'), m)}
+          onAmount={(id, n) => void setAmount({ id }, n)}
+          onClose={() => setFame(false)}
         />
       )}
       {networks && <Networks app={app} onChange={() => void reload()} onClose={() => setNetworks(false)} />}

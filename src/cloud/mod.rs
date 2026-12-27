@@ -6,6 +6,7 @@ pub mod hub;
 pub mod mail;
 pub mod mcp;
 pub mod mfa;
+pub mod reputation;
 pub mod server;
 pub mod team;
 pub mod users;
@@ -48,6 +49,27 @@ pub struct Config {
     /// De dónde sale la última versión del agente. Vacío: no se busca
     #[serde(default = "releases")]
     pub releases: String,
+    /// De dónde salen las listas de IP malas
+    #[serde(default)]
+    pub reputation: ReputationConfig,
+}
+
+/// Cada lista con su dirección; vacía = no se usa.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReputationConfig {
+    pub abuseipdb: String,
+    pub ipsum: String,
+}
+
+impl Default for ReputationConfig {
+    fn default() -> Self {
+        let from = |path: &str| format!("https://raw.githubusercontent.com/{path}");
+        Self {
+            abuseipdb: from("borestad/blocklist-abuseipdb/main/abuseipdb-s100-7d.ipv4"),
+            ipsum: from("stamparm/ipsum/master/ipsum.txt"),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,6 +119,7 @@ pub struct Cloud {
     pub users: Users,
     pub hub: Hub,
     pub mailer: Option<Arc<Mailer>>,
+    pub reputation: Arc<reputation::Reputation>,
     /// La última versión publicada; `None` mientras no se sepa
     latest: Arc<Mutex<Option<String>>>,
     /// Cuándo se buscó
@@ -124,6 +147,10 @@ impl Cloud {
             users: Users::open(&config.data_dir)?,
             hub: Hub::default(),
             mailer,
+            reputation: Arc::new(reputation::Reputation::open(
+                &config.data_dir,
+                &config.reputation,
+            )),
             latest: Arc::default(),
             looked: AtomicU64::new(0),
             since: now(),
@@ -154,6 +181,7 @@ impl Cloud {
     pub fn tick(&self) {
         self.users.sweep();
         self.look();
+        self.reputation.tick();
         let (mut here, mut gone, mut back) = (vec![], vec![], vec![]);
         // recién prendido, nadie ha alcanzado a conectarse
         let settled = now().saturating_sub(self.since) > AWAY;

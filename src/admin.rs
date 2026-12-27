@@ -142,6 +142,12 @@ struct Origin {
     vpn: Option<&'static str>,
 }
 /// Quién llega por proveedor, ASN o VPN; con `ip`, solo los de ella.
+/// Lo que se sabe de unas IP en el servicio de reputación
+#[derive(Deserialize)]
+struct Ips {
+    app: String,
+    ips: Vec<String>,
+}
 #[derive(Deserialize)]
 struct Networks {
     app: String,
@@ -674,6 +680,7 @@ impl Admin {
                 tokio::task::block_in_place(|| self.country_ips(input))
             }
             "set-country" => self.set_country(read(body)?),
+            "reputation" => self.reputation(read(body)?).await,
             "networks" => self.networks(read(body)?),
             "set-network" => {
                 let input: SetNetwork = read(body)?;
@@ -1012,6 +1019,27 @@ impl Admin {
             })
             .collect();
         Ok(json!({ "total": total, "ips": list }))
+    }
+
+    /// La fama de estas IP. Solo pregunta por ellas si el proyecto tiene la regla prendida.
+    async fn reputation(&self, input: Ips) -> Reply {
+        self.known(&input.app)?;
+        let service = &self.engine.reputation;
+        if !self.engine.asks_reputation(&input.app) {
+            return Ok(json!({ "on": false, "online": service.online(), "ips": {} }));
+        }
+        let nets = input.ips.iter().take(200).filter_map(|text| {
+            let net = ip::parse_net(text).filter(ip::is_single)?;
+            Some((text, net))
+        });
+        let nets: Vec<_> = nets.collect();
+        let wait = std::time::Duration::from_secs(1);
+        futures_util::future::join_all(nets.iter().map(|(_, net)| service.learn(*net, wait))).await;
+        let found = nets
+            .into_iter()
+            .filter_map(|(text, net)| Some((text.clone(), json!(*service.of(&net)?))));
+        let found: serde_json::Map<_, _> = found.collect();
+        Ok(json!({ "on": true, "online": service.online(), "ips": found }))
     }
 
     /// Deja un país por fuera o adentro, sin cambiar cómo quedan los demás.
@@ -1985,6 +2013,11 @@ impl Admin {
             rules::NETWORK,
             "Proveedores de internet",
         ));
+        list.push(row(
+            rules::REPUTATION,
+            rules::REPUTATION,
+            "Reputación de la IP",
+        ));
         let has = self.known(app).is_ok_and(|a| a.identity.is_some());
         for r in rules::ACCOUNTS.iter().filter(|_| has) {
             // sin el dato que usa no serviría de nada
@@ -2037,7 +2070,7 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "fields": has.then_some(settings.fields) })
     }
 }
 

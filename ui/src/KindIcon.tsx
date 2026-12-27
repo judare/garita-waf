@@ -98,6 +98,8 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M6 6.15v.01M6 13.85v.01" />
     </>
   ),
+  // medidor
+  reputation: <path d="M3.2 14.6a7.4 7.4 0 1 1 13.6 0M10 11.4l3.3-3.9M10 11.4v.01" />,
   // lápiz
   custom: <path d="m12.6 4.2 3.2 3.2-8.7 8.7-4 .8.8-4zM10.6 6.2l3.2 3.2" />,
   // persona
