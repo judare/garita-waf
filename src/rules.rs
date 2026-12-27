@@ -1009,7 +1009,7 @@ pub static ACCOUNTS: [AccountRule; 6] = [
         id: TOKENS,
         needs: &[],
         about: "Probar tokens",
-        detail: "Tantos distintos que no abren sesión en 5 minutos",
+        detail: "Tantos distintos en Authorization que tu app rechaza en 5 minutos",
         mode: Mode::Monitor,
     },
 ];

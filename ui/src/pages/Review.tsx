@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Fault } from '../api'
 import { ago, plural } from '../format'
-import { act, Field, Heading, List, Mono, Part, Row, Sheet, Status, TextButton, toast, useLoad } from '../kit'
+import { act, Field, Heading, Hint, List, Mono, Part, Row, Sheet, Status, TextButton, toast, useLoad } from '../kit'
 import { codeFrom, type Lesson, type Suggestion } from '../honeypot'
 import { tr } from '../lang'
 
@@ -17,7 +17,10 @@ export function Review() {
     <div className="space-y-9">
       <section>
         <div className="flex min-h-8 items-center gap-6 pb-3">
-          <p className="flex-1 text-[13.5px] leading-5 text-ink-3">{tr('Ataques que ninguna regla conocía, contados por los honeypots. Al publicar una regla, les sale como sugerencia a los administradores de cada proyecto.', 'Attacks no rule knew, told by the honeypots. When you publish a rule, the admins of each project see it as a suggestion.')}</p>
+          <span className="flex flex-1 items-center gap-1">
+            <Heading>{tr('Ataques nuevos', 'New attacks')}</Heading>
+            <Hint label={tr('Ataques nuevos', 'New attacks')}>{tr('Los que ninguna regla conocía, contados por los honeypots. La regla que publiques les sale como sugerencia a los administradores de cada proyecto.', 'The ones no rule knew, told by the honeypots. The rule you publish shows as a suggestion to the admins of each project.')}</Hint>
+          </span>
           <TextButton tone="accent" onClick={() => setOpen('new')}>{tr('Escribir una', 'Write one')}</TextButton>
         </div>
         <List>

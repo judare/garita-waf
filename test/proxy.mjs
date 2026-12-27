@@ -61,7 +61,7 @@ app.on("upgrade", (req, socket) => {
 await new Promise((r) => app.listen(5601, "127.0.0.1", r));
 
 const dir = mkdtempSync(join(tmpdir(), "waf-"));
-writeFileSync(join(dir, "waf.toml"), `proxy_listen="127.0.0.1:5600"\ncheck_listen="127.0.0.1:5602"\ndata_dir="${dir}/data"\nlists="${dir}"\n[cloud]\nurl="http://127.0.0.1:1"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5601"\n[[apps]]\nid="down"\nname="Caído"\nhosts=["down.co"]\nupstream="127.0.0.1:5699"\n[[apps]]\nid="who"\nname="Con cuentas"\nhosts=["*.who.co", "who.co"]\nupstream="127.0.0.1:5601"\n[apps.identity]\npath="/interna/quien"\ntoken=["bearer","cookie:sid"]\ntimeout_ms=400\n`);
+writeFileSync(join(dir, "waf.toml"), `proxy_listen="127.0.0.1:5600"\ncheck_listen="127.0.0.1:5602"\ndata_dir="${dir}/data"\nlists="${dir}"\n[cloud]\nurl="http://127.0.0.1:1"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5601"\n[[apps]]\nid="down"\nname="Caído"\nhosts=["down.co"]\nupstream="127.0.0.1:5699"\n[[apps]]\nid="fijo"\nname="Fijo"\nhosts=["fijo.co"]\n[[apps]]\nid="who"\nname="Con cuentas"\nhosts=["*.who.co", "who.co"]\nupstream="127.0.0.1:5601"\n[apps.identity]\npath="/interna/quien"\ntoken=["bearer","cookie:sid"]\ntimeout_ms=400\n`);
 writeFileSync(join(dir, "tor.txt"), "66.6.6.6\n");
 writeFileSync(join(dir, "vpn-nord.txt"), "79.1.1.0/24\n");
 {
@@ -364,9 +364,16 @@ try {
     await api("set-alerts", { on: false, all: false, off: [] });
 
     await set("account-tokens", "block");
-    const guess = [];
-    for (let i = 0; i < 21; i++) guess.push((await as(`x${i}`, { ip: "31.5.1.1" })).status);
-    ok("probar tokens la deja por fuera, y repetir uno vencido no", guess[18] === 200 && guess[19] === 403 && guess[20] === 403 && (await Promise.all(Array.from({ length: 30 }, () => as("nadie", { ip: "31.5.1.2" })))).every((x) => x.status === 200), guess.join());
+    // la app rechaza unos con 401 y otros con 403: así no llega al tope de errores de ninguno
+    const guess = [], tries = (i, ip, headers) => as(`x${i}`, { ip, path: i % 2 ? "/e401" : "/e403", headers }).then((x) => x.status);
+    for (let i = 0; i < 21; i++) guess.push(await tries(i, "31.5.1.1"));
+    ok("probar tokens la deja por fuera", guess.slice(0, 20).every((x, i) => x === (i % 2 ? 401 : 403)) && (await as("nadie", { ip: "31.5.1.1" })).status === 403, guess.join());
+    ok("repetir uno vencido no", (await Promise.all(Array.from({ length: 30 }, () => as("nadie", { ip: "31.5.1.2" })))).every((x) => x.status === 200));
+    const out = async (ip) => (await as("nadie", { ip })).status;
+    for (let i = 0; i < 40; i++) await as("", { ip: "31.5.1.3", path: i % 2 ? "/e401" : "/e403", headers: { cookie: `sid=nueva${i}` } });
+    ok("ni una cookie que cambia en cada respuesta", (await out("31.5.1.3")) === 200);
+    for (let i = 0; i < 40; i++) await as(`webhook${i}`, { ip: "31.5.1.4" });
+    ok("ni un token distinto cada vez que la app acepta", (await out("31.5.1.4")) === 200);
     const events = async (find) => (await api("events", find, token)).json().events;
     const cases = (data) => api("set-case", { app: "who", ...data }, token).then((x) => x.status);
     const mineNow = async () => (await mineOf("events", {})).events;
@@ -507,7 +514,15 @@ try {
     ok("sin prender, todo sigue igual", (await call("/.env", { ip: "81.1.1.1" })).status === 403 && !(await say("apps")).apps.find((x) => x.id === "a").honeypot);
     ok("solo se prende o se apaga", (await api("set-rule", { id: "honeypot", mode: "monitor" })).status === 400 && (await api("set-rule", { id: "honeypot", mode: "block" })).status === 200 && (await say("apps")).apps.find((x) => x.id === "a").honeypot);
     ok("una ruta de la app no se puede poner", (await api("set-honeypot", { routes: ["/stream"] })).status === 409 && (await api("set-honeypot", { routes: ["/panel-viejo/*"] })).status === 200);
+    const hints = (await say("honeypot")).suggested;
+    ok("sugiere muchas, menos las que la app usa", hints.length >= 40 && !hints.includes("/panel-viejo/*") && hints.includes("/backups/*"), hints);
+    await call("/backups/hoy", { ip: "81.1.2.1" });
+    await call("/jenkins/x", { ip: "81.1.2.1", headers: {} });
+    ok("la que contesta bien deja de sugerirse", !(await say("honeypot")).suggested.includes("/backups/*"), "");
+    await api("set-honeypot", { routes: ["/panel-viejo/*", "/.env"] });
     const env = await call("/.env", { ip: "81.1.1.2" });
+    ok("una ruta del honeypot que es un ataque también bloquea", (await say("blocks")).blocks.some((b) => b.ip === "81.1.1.2"));
+    ok("y la contesta el honeypot", env.status === 200, env.status);
     ok("un .env falso, que no se guarda en ninguna caché", env.status === 200 && /AWS_ACCESS_KEY_ID=AKIA/.test(env.text) && env.headers["cache-control"] === "no-store" && !fromApp(env), env.text.slice(0, 200));
     const [again, others] = await Promise.all([call("/.env", { ip: "81.1.1.2" }), call("/.env", { ip: "81.1.1.3" })]);
     ok("el mismo para él, otro para los demás", again.text === env.text && others.status === 200 && others.text !== env.text);
@@ -525,6 +540,8 @@ try {
     ok("una llave señuelo bloquea desde donde sea", (await say("blocks")).blocks.some((b) => b.ip === "81.1.1.8" && b.rule === "honeypot-key"));
     const seen = await say("honeypot"), visit = seen.visits.find((v) => v.ip === "81.1.1.2");
     ok("la visita, y quién usó su llave", seen.on && visit?.count === 2 && visit.goals.secrets && visit.used[0]?.ip === "81.1.1.8" && seen.total.used === 1, visit);
+    const quiet = await say("honeypot", { quiet: true });
+    ok("quien no ataca va aparte, y los días suman lo mismo", (await say("honeypot", { quiet: false })).visits.every((v) => v.hostile) && quiet.visits.every((v) => !v.hostile) && quiet.visits.length === seen.total.quiet && seen.days.length === 30 && seen.days.reduce((n, d) => n + d[0], 0) === seen.total.visits, seen.total);
     r = await say("honeypot-visit", { id: visit.id });
     ok("con lo que mandó y lo que se le dio", r.requests.length === 2 && r.requests[0].url === "/.env" && r.requests[0].reply === "env", r);
     ok("la de otro proyecto no se ve", (await api("honeypot-visit", { app: "who", id: visit.id })).status === 404);
@@ -532,6 +549,21 @@ try {
     ok("de la persona no queda nada más que la ruta", (await say("honeypot-visit", { id: person.id })).requests[0].headers.length === 0);
     ok("Ataques dice que hay más", (await say("events", { q: "81.1.1.2" })).events.some((e) => e.visit === visit.id));
     ok("borrarlo", (await say("clear-honeypot")).gone > 3 && !(await say("honeypot")).visits.length);
+    // un sitio estático: nginx pregunta y, si no pasa, trae la petición entera
+    const fixed = async (uri, ip, id, more = {}) => {
+      const headers = { "x-original-uri": uri, "x-original-method": more.method ?? "GET", "x-request-id": id };
+      const asked = await call("/_waf", { port: 5602, host: "fijo.co", ip, headers });
+      return asked.status === 403 ? call("/_waf_refused?" + uri.split("?")[1], { port: 5602, host: "fijo.co", ip, headers: { ...headers, ...more.headers }, method: more.method, body: more.body }) : asked;
+    };
+    ok("en un estático, apagado, el 403 de siempre", (await fixed("/.env", "82.1.1.1", "h1")).status === 403);
+    ok("se prende en un estático", (await api("set-rule", { app: "fijo", id: "honeypot", mode: "block" })).status === 200 && (await say("rules", { app: "fijo" })).rules.some((x) => x.id === "honeypot"));
+    r = await fixed("/.env", "82.1.1.2", "h2");
+    ok("y contesta el honeypot", r.status === 200 && /AKIA/.test(r.text), r.text.slice(0, 200));
+    r = await fixed("/wp-login.php", "82.1.1.2", "h3", { method: "POST", body: "log=admin&pwd=secreta-1", headers: { "content-type": "application/x-www-form-urlencoded" } });
+    const still = (await say("honeypot", { app: "fijo" })).visits[0];
+    ok("con el cuerpo de lo que manda", still.count === 2 && still.logins.length === 1 && !(await say("honeypot-visit", { app: "fijo", id: still.id })).requests.some((x) => x.headers.some(([k]) => k.startsWith("x-original"))), still);
+    ok("quien no ataca pasa", (await fixed("/", "82.1.1.3", "h4")).status === 204);
+    ok("un 403 de nginx no es del honeypot", (await call("/_waf_refused", { port: 5602, host: "fijo.co", ip: "82.1.1.2", headers: { "x-original-uri": "/.env", "x-original-method": "GET", "x-request-id": "otro" } })).status === 403);
     await api("set-rule", { id: "honeypot", mode: "off" });
     ok("apagado rechaza como antes", (await call("/.env", { ip: "81.1.1.9" })).status === 403);
   }

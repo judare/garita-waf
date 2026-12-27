@@ -131,7 +131,7 @@ En Reglas › Cuentas sale cada una cuando la app ya mandó el dato que usa. Emp
 | Un usuario en varios países | `userId` | Rechaza si en la última hora entró desde 2 países o más. No cuenta VPN ni Tor |
 | Un usuario desde muchas IP | `userId` | Rechaza si pasa de 10 IP en una hora |
 | Solicitudes a la vez | `userId` | Solo en las rutas que elijas: 429 a la segunda mientras la app no responda la primera |
-| Probar tokens | nada más | 20 distintos que no abren sesión en 5 minutos: no pasa ninguno más hasta que terminen |
+| Probar tokens | nada más | 20 distintos en `Authorization` que no abren sesión y a los que tu app responde 401 o 403, en 5 minutos: no pasa ninguno más hasta que terminen. La cookie y la dirección no cuentan |
 
 En "Bloquear", además, la IP queda por fuera 24 horas en ese proyecto, y con ella sus cuentas (ver abajo).
 

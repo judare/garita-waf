@@ -47,7 +47,12 @@ export type Asked = {
 export type Visits = {
   on: boolean
   routes: string[] | null
-  total: { visits: number; requests: number; wasted: number; keys: number; used: number; new: number }
+  /** Las que nadie abre por accidente y la app no usa (`suggestions` en `src/decoy.rs`) */
+  suggested?: string[]
+  total: { visits: number; requests: number; wasted: number; keys: number; used: number; new: number; /** Bloqueadas que no han atacado: los demás totales no las cuentan */ quiet: number; quiet_requests: number }
+  /** Un día por fila, desde `from`: visitas, solicitudes, milisegundos y llaves */
+  from: number
+  days: [number, number, number, number][]
   goals: Record<string, number>
   visits: Visit[]
   more: boolean
@@ -106,18 +111,6 @@ export const replyName = (id: string) => REPLIES[id] ?? id
 export function lasted(ms: number) {
   const s = Math.round(ms / 1000)
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(s < 36_000 ? 1 : 0)} h`
-}
-
-/** Las que se proponen: nadie normal las pide, y a quien ataca le sirven de anzuelo. */
-const LURES = ['/wp-login.php', '/wp-admin/*', '/phpmyadmin/*', '/.env', '/.git/*', '/backup/*', '/admin/login', '/administrator/*', '/server-status', '/old/*']
-const path = (route: string) => route.slice(route.indexOf(' ') + 1).toLowerCase().replace(/\/$/, '')
-/** Sin las que la app contesta, ni las que ya están. */
-export function suggestLures(seen: { route: string }[], have: string[]) {
-  const used = seen.map((r) => path(r.route))
-  return LURES.filter((lure) => {
-    const folder = lure.replace(/\/\*$/, '')
-    return !have.includes(lure) && !used.some((u) => u === folder || (u.startsWith(`${folder}/`) && lure !== folder))
-  })
 }
 
 /** Lo más propio de un texto, para reconocerlo: su pedazo más largo sin espacios. */

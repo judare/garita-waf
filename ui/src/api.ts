@@ -189,7 +189,8 @@ export type Project = {
   max_mb?: number | null
   /** Cómo va la ruta que dice de quién es cada sesión; `null` si no tiene */
   identity: { asked: number; failed: number; failing: boolean; message: string | null } | null
-  day: Traffic & { errors: number }
+  /** `hours`: solicitudes en cada una de las 24; un agente anterior a la 1.11.1 no las manda */
+  day: Traffic & { errors: number; hours?: number[] }
 }
 export type Failure = { at: number; ip: string; method: string; url: string; status: number; ms: number }
 export type TrafficDetail = {

@@ -4,7 +4,7 @@
 //! - Lo que no es un ataque recibe un error común, nunca un éxito: puede ser alguien que comparte la IP.
 //! - Ningún dato es de verdad.
 
-use crate::{honeypot::Bite, wire::sha256};
+use crate::{honeypot::Bite, rules, wire::sha256};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -289,6 +289,95 @@ impl<'a> Ask<'a> {
         }
         UPLOAD.captures(self.body).map(|c| c[1].to_string())
     }
+}
+
+/// Las que se le proponen a un proyecto: lo que prueban los que barren internet y nadie abre por accidente. Las que una
+/// regla ya bloquea no hacen falta aquí (`suggestions`).
+const LURES: [&str; 72] = [
+    "/admin/login",
+    "/admin/console",
+    "/admin/config",
+    "/admin/users",
+    "/admin/backup",
+    "/admin/export",
+    "/admin-old/*",
+    "/admin_area/*",
+    "/adminpanel/*",
+    "/administrator/*",
+    "/administrador/*",
+    "/panel-admin/*",
+    "/cpanel/*",
+    "/webadmin/*",
+    "/siteadmin/*",
+    "/superadmin/*",
+    "/backoffice-old/*",
+    "/manager/html",
+    "/user/login",
+    "/wp-login.php",
+    "/wp-admin/*",
+    "/wordpress/*",
+    "/wp/*",
+    "/joomla/*",
+    "/drupal/*",
+    "/magento/*",
+    "/phpmyadmin/*",
+    "/pma/*",
+    "/dbadmin/*",
+    "/mysql/*",
+    "/adminer",
+    "/pgadmin/*",
+    "/backup/*",
+    "/backups/*",
+    "/respaldo/*",
+    "/bak/*",
+    "/dump/*",
+    "/old/*",
+    "/old-site/*",
+    "/_old/*",
+    "/export/users",
+    "/private/*",
+    "/secret/*",
+    "/secrets",
+    "/credentials",
+    "/keys",
+    "/config",
+    "/config.json",
+    "/settings.json",
+    "/appsettings.json",
+    "/env",
+    "/debug",
+    "/debug/vars",
+    "/console",
+    "/server-info",
+    "/server-status",
+    "/phpinfo",
+    "/telescope/requests",
+    "/_profiler/*",
+    "/jenkins/*",
+    "/gitlab/*",
+    "/grafana/login",
+    "/kibana/*",
+    "/portainer/*",
+    "/solr/*",
+    "/actuator/*",
+    "/api/debug",
+    "/api/internal/*",
+    "/api/admin/export",
+    "/api/admin/users",
+    "/api/v1/admin/keys",
+    "/internal/*",
+];
+
+/// Sin las que la app contesta (`used`, como `/v1/pagos`), las que ya están puestas ni las que otra regla detiene.
+pub fn suggestions(used: &[String], have: &[String]) -> Vec<&'static str> {
+    let used: Vec<_> = used.iter().map(|u| rules::trap_path(u)).collect();
+    let free = |lure: &&str| {
+        let path = lure.trim_end_matches("/*");
+        !used.iter().any(|u| rules::covers(lure, u))
+            && !have.iter().any(|h| h == lure || rules::covers(h, path))
+            && rules::inspect(path, "", &|rule| rule.instant && !rule.strict).is_none()
+    };
+    LURES.into_iter().filter(free).collect()
 }
 
 /// Lo que se le contesta.
@@ -881,6 +970,25 @@ mod tests {
         assert_eq!(nap("/x?id=1;select sleep(3)"), Some(3));
         assert_eq!(nap("/x?id=1;select sleep(500)"), Some(8));
         assert_eq!(nap("/x?id=1'"), None);
+    }
+
+    #[test]
+    fn sugiere_muchas_y_ninguna_de_la_app() {
+        let used = ["/backup/hoy", "/config", "/api/admin/users/:id"].map(String::from);
+        let all = suggestions(&[], &[]);
+        assert!(all.len() >= 40, "{}: {all:?}", all.len());
+        let some = suggestions(&used, &["/internal/*".into()]);
+        for gone in ["/backup/*", "/config", "/internal/*"] {
+            assert!(all.contains(&gone) && !some.contains(&gone), "{gone}");
+        }
+        // todas se pueden guardar
+        for lure in all {
+            let path = lure.trim_end_matches("/*");
+            assert!(
+                path.len() > 2 && !path.contains(['*', '?', '#', '%']),
+                "{lure}"
+            );
+        }
     }
 
     #[test]

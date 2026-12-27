@@ -499,7 +499,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, r
           onClose={() => setFame(false)}
         />
       )}
-      {lure && honey && <HoneypotSheet key={(value.honeypot ?? []).join()} app={app} mode={honey.mode} routes={value.honeypot ?? []} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
+      {lure && honey && <HoneypotSheet key={(value.honeypot ?? []).join()} app={app} proxied={p.proxied} mode={honey.mode} routes={value.honeypot ?? []} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
       {how && <HowItWorks project={p} rules={value} onClose={() => setHow(false)} />}
       {speed && <Performance rules={value} onClose={() => setSpeed(false)} />}
       {odd && <Behavior app={app} onChange={() => void reload()} onStream={onStream} onClose={() => setOdd(false)} />}

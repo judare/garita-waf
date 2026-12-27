@@ -8,6 +8,7 @@ use crate::{
     audit::{Author, Log, Picture},
     bots,
     config::Mode,
+    decoy,
     engine::Engine,
     geo::Place,
     honeypot,
@@ -335,6 +336,8 @@ struct SearchVisits {
     /// Qué buscaban: `secrets`, `wordpress`…
     #[serde(default)]
     goal: String,
+    /// Solo quien no atacó, o solo quien sí; sin decirlo, todos
+    quiet: Option<bool>,
 }
 #[derive(Deserialize)]
 struct OneVisit {
@@ -823,13 +826,7 @@ impl Admin {
                     ));
                 }
                 if input.id == rules::HONEYPOT {
-                    // contesta en el lugar de la app: solo donde Garita contesta
-                    if self.known(&input.app)?.upstream.is_none() {
-                        return Err((
-                            StatusCode::BAD_REQUEST,
-                            "El honeypot necesita que las solicitudes pasen por Garita",
-                        ));
-                    }
+                    self.known(&input.app)?;
                     if ![Mode::Block, Mode::Off].contains(&input.mode) {
                         return Err(BAD);
                     }
@@ -1517,6 +1514,11 @@ impl Admin {
         if self.known(app).is_ok_and(|a| a.upstream.is_none()) {
             return vec![];
         }
+        self.asked(app)
+    }
+
+    /// Lo mismo, pero en un estático trae todo lo que se ha pedido sin que se rechace.
+    fn asked(&self, app: &str) -> Vec<String> {
         let detail = self.engine.stats().detail(app, now() - 30 * DAY);
         let routes = detail.routes.into_iter();
         let good = routes.filter(|(_, r)| r.n > r.bad + r.errors);
@@ -1568,12 +1570,18 @@ impl Admin {
 
     fn honeypot(&self, input: SearchVisits) -> Reply {
         let on = self.engine.lures(self.known(&input.app)?);
-        let mut said = (self.engine.honeypot).list(&input.app, &input.q, &input.goal, VISITS);
+        let mut said =
+            (self.engine.honeypot).list(&input.app, &input.q, &input.goal, input.quiet, VISITS);
         said["visits"] = self.with_origin(said["visits"].take());
         said["on"] = json!(on);
-        let store = self.engine.store();
-        let own = store.state.apps.get(&input.app);
-        said["routes"] = json!(own.map(|o| &o.honeypot));
+        let own = self.engine.store().state.apps.get(&input.app).cloned();
+        let routes = own.unwrap_or_default().honeypot;
+        let asked = self.asked(&input.app);
+        let paths = asked
+            .iter()
+            .filter_map(|r| Some(r.split_once(' ')?.1.to_string()));
+        said["suggested"] = json!(decoy::suggestions(&paths.collect::<Vec<_>>(), &routes));
+        said["routes"] = json!(routes);
         Ok(said)
     }
 
@@ -2328,9 +2336,9 @@ impl Admin {
             .iter()
             .map(|a| {
                 let (mode, body, flood) = self.engine.settings(a);
-                let day = self.engine.stats().day(&a.id);
+                let (day, hours) = self.engine.stats().day(&a.id);
                 let max_mb = self.engine.max_mb(&a.id);
-                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3] } })
+                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3], "hours": hours } })
             })
             .collect();
         json!({ "version": env!("CARGO_PKG_VERSION"), "apps": list })
@@ -2373,8 +2381,8 @@ impl Admin {
             for (id, _, about) in &rules::ANSWERS {
                 list.push(row(id, rules::ERRORS, about));
             }
-            list.push(row(rules::HONEYPOT, rules::HONEYPOT, "Honeypot"));
         }
+        list.push(row(rules::HONEYPOT, rules::HONEYPOT, "Honeypot"));
         list.push(row(rules::COUNTRY, rules::COUNTRY, "Países"));
         list.push(row(
             rules::NETWORK,

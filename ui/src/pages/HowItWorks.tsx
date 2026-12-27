@@ -185,7 +185,7 @@ const ROOM = 26
 const COLOR: Record<Mode, string> = { block: 'var(--good)', deny: 'var(--good)', monitor: 'var(--warn)', off: 'var(--ink-4)' }
 
 type Spot = { x: number; y: number }
-type Box = Spot & { id: string; node: Node; mode: Mode; look?: 'outside' | 'good' }
+type Box = Spot & { id: string; node: Node; mode: Mode; look?: 'outside' | 'good' | 'bad' }
 type Edge = { d: string; tone: string; dashed?: boolean; arrow?: boolean }
 type Frame = Spot & { w: number; h: number; title: string }
 type Note = Spot & { text: string }
@@ -215,7 +215,7 @@ function elbow(...points: [number, number][]) {
 }
 
 /** Dónde va cada nodo si nadie lo ha movido: internet arriba, nginx a la izquierda, Garita en el centro con una columna por pregunta, y la app a la derecha. */
-function place(stages: Stage[], p: Project, late: Rule[]) {
+function place(stages: Stage[], p: Project, late: Rule[], lures: boolean) {
   const boxes: Box[] = []
   const put = (id: string, node: Node, x: number, y: number, look?: Box['look']) => boxes.push({ id, node, mode: modeOf(node), x, y, look })
   const lane = (i: number) => i * (W + PAD * 2 + LANE)
@@ -247,6 +247,8 @@ function place(stages: Stage[], p: Project, late: Rule[]) {
   }
   put('log', { icon: 'body', title: tr('Registro', 'Record'), sub: tr('Stream y Tráfico', 'Stream and Traffic'), about: tr('Toda solicitud queda en Stream y Tráfico; si algo la señaló, también en Ataques.', 'Every request stays in Stream and Traffic; if something flagged it, in Attacks too.') }, lane(stages.length - 1 - back.length), row)
   back.push('log')
+  // debajo de la vuelta: lo que se detiene arriba baja hasta aquí
+  if (lures) put('honeypot', { icon: 'honeypot', title: 'Honeypot', sub: tr('Respuestas inventadas', 'Made-up answers'), about: tr('A las IP bloqueadas y a quien ataca les contesta con respuestas inventadas. A tu app no le llega nada.', 'Blocked IPs and attackers get made-up answers. Nothing reaches your app.') }, lane(0), row + H + 34, 'bad')
   return { boxes, columns, back }
 }
 
@@ -272,7 +274,7 @@ function connect({ columns, back }: ReturnType<typeof place>, at: Map<string, Bo
   const [nginx, app, log] = [get('nginx'), get('app'), get('log')]
   const frames = columns.map((ids, i) => around(ids.map(get), PAD, titles[i]!))
   const main: Leg[] = [{ d: down(get('start'), nginx), to: 'nginx' }]
-  const extra: Record<'fame' | 'session' | 'trust' | 'direct', string> = { fame: '', session: '', trust: '', direct: '' }
+  const extra: Record<'fame' | 'session' | 'trust' | 'direct' | 'lie', string> = { fame: '', session: '', trust: '', direct: '', lie: '' }
   const edges: Edge[] = []
   let last = nginx
   columns.forEach((ids) =>
@@ -281,7 +283,8 @@ function connect({ columns, back }: ReturnType<typeof place>, at: Map<string, Bo
       last = get(id)
     }),
   )
-  const inside = [...frames, ...back.map(get)]
+  const honeypot = at.get('honeypot')
+  const inside = [...frames, ...back.map(get), ...(honeypot ? [honeypot] : [])]
 
   // lo que pregunta por fuera: a la nube, por la izquierda; a la app, por encima
   const asks = (icon: string) => [...at.values()].find((b) => b.node.asks?.icon === icon)
@@ -311,6 +314,23 @@ function connect({ columns, back }: ReturnType<typeof place>, at: Map<string, Bo
     edges.push({ d: extra.trust, tone: 'var(--good)', arrow: true })
   }
   // la vuelta hasta nginx, y lo que nginx hace sin pasar por Garita
+  const fake: Leg[] = []
+  if (honeypot) {
+    const y = honeypot.y + H / 2
+    // cada pregunta que detiene baja por su borde derecho, sin tocar lo de la vuelta
+    columns.forEach((ids, i) => {
+      if (!ids.some((id) => get(id).node.code)) return
+      const f = frames[i]!
+      edges.push({ d: elbow([f.x + f.w - 8, f.y + f.h], [f.x + f.w - 8, y], [honeypot.x + W, y]), tone: 'var(--bad)', dashed: true, arrow: true })
+      for (const id of ids) {
+        const b = get(id)
+        fake.push({ d: elbow([b.x + W, b.y + H / 2], [f.x + f.w - 8, b.y + H / 2], [f.x + f.w - 8, y], [honeypot.x + W, y]), to: id })
+      }
+    })
+    const x = nginx.x + W - 18
+    extra.lie = elbow([honeypot.x, y], [x, y], [x, nginx.y + H])
+    edges.push({ d: extra.lie, tone: 'var(--bad)', dashed: true, arrow: true })
+  }
   const ret: Leg[] = []
   let from = last
   if (p.proxied) {
@@ -334,7 +354,7 @@ function connect({ columns, back }: ReturnType<typeof place>, at: Map<string, Bo
     { x: garita.x + garita.w / 2, y: under - 8, text: p.proxied ? tr('Si Garita no responde, nginx va directo', 'If Garita does not answer, nginx goes straight') : tr('Si Garita dice que sí, nginx entrega el archivo', 'If Garita says yes, nginx delivers the file') },
     { x: (garita.x + ROOM + log.x) / 2, y: log.y + H / 2 - 8, text: p.proxied ? tr('La respuesta vuelve', 'The answer goes back') : tr('Sí o no', 'Yes or no') },
   ]
-  return { main, ret, edges, frames, garita, client, notes, extra }
+  return { main, ret, edges, frames, garita, client, notes, extra, fake }
 }
 
 /** Lo que se puede simular con las reglas que este proyecto tiene activas. */
@@ -371,8 +391,12 @@ function casesOf(p: Project, value: Rules, boxes: Box[]): Case[] {
   ]
 }
 
+/** ¿La contesta el honeypot? Como `Engine::lure`: un ataque claro, la mala fama y toda IP que quede bloqueada. */
+const lured = (c: Case, boxes: Box[]) =>
+  boxes.some((b) => b.id === 'honeypot') && c.at !== 'late' && !!c.mode && stops(c.mode) && (c.mode === 'block' || ['blocked', 'url', 'probe', 'body', 'file', 'fame'].includes(c.id))
+
 /** Por dónde pasa esa solicitud, tramo a tramo. */
-function routeOf(c: Case, { main, ret, extra }: ReturnType<typeof connect>, boxes: Box[], p: Project): Leg[] {
+function routeOf(c: Case, { main, ret, extra, fake }: ReturnType<typeof connect>, boxes: Box[], p: Project): Leg[] {
   const home: Leg = { d: main[0]!.d, to: 'start', rev: true }
   const files: Leg[] = p.proxied ? [] : [{ d: extra.direct, to: 'app' }, { d: extra.direct, to: 'nginx', rev: true }]
   if (c.id === 'down') return [main[0]!, { d: extra.direct, to: 'app' }, { d: extra.direct, to: 'nginx', rev: true }, home]
@@ -387,7 +411,10 @@ function routeOf(c: Case, { main, ret, extra }: ReturnType<typeof connect>, boxe
       break
     }
     // no sigue: se queda en el nodo que la detuvo
-    if (c.at === leg.to && stops(c.mode!)) return legs
+    if (c.at === leg.to && stops(c.mode!)) {
+      const fall = lured(c, boxes) && fake.find((f) => f.to === c.at)
+      return fall ? [...legs, { d: fall.d, to: 'honeypot' }, { d: extra.lie, to: 'nginx' }, home] : legs
+    }
   }
   // en un sitio, la de confianza ya llegó al registro
   return [...legs, ...(c.id === 'trusted' && !p.proxied ? ret.slice(1) : ret), ...files, home]
@@ -415,9 +442,11 @@ const DOING: Record<string, string> = {
 function doing(c: Case, legs: Leg[], i: number, boxes: Box[], p: Project): string {
   const { to, rev } = legs[i]!
   const node = boxes.find((b) => b.id === to)?.node
-  if (to === 'start') return tr('Recibe la respuesta', 'Gets the answer')
+  if (to === 'start') return lured(c, boxes) ? tr('Cree que le funcionó', 'Thinks it worked') : tr('Recibe la respuesta', 'Gets the answer')
+  if (to === 'honeypot') return tr('Le inventa una respuesta', 'Makes up an answer')
   if (to === 'nginx') {
     if (i === 0) return c.id === 'down' ? tr('Garita no responde: sigue directo', 'Garita is down: goes straight on') : p.proxied ? tr('Se la pasa a Garita', 'Hands it to Garita') : tr('Le pregunta a Garita', 'Asks Garita')
+    if (legs[i - 1]?.to === 'honeypot') return tr('Entrega lo inventado', 'Delivers the made-up answer')
     return !p.proxied && !rev ? tr('Garita dijo que sí', 'Garita said yes') : tr('Devuelve la respuesta', 'Returns the answer')
   }
   if (to === 'app') return p.proxied ? tr('La atiende y responde', 'Handles it and answers') : tr('nginx toma el archivo', 'nginx takes the file')
@@ -446,6 +475,7 @@ function endOf(c: Case, boxes: Box[], p: Project): { text: string; tone: string 
     ? { tone: 'var(--bad)', text: tr('Esa respuesta sale, pero su IP queda bloqueada', 'That answer goes out, but its IP is now blocked') }
     : { tone: 'var(--warn)', text: tr('Quedó registrada, pero no la detiene', 'It was logged, but not stopped') }
   if (!stops(c.mode!)) return { tone: 'var(--warn)', text: tr(`Llegó: «${node.title}» solo la registra`, `It got in: “${node.title}” only logs it`) }
+  if (lured(c, boxes)) return { tone: 'var(--bad)', text: tr(`Detenida en «${node.title}»: le contesta el honeypot`, `Stopped at “${node.title}”: the honeypot answers`) + (c.mode === 'block' ? tr('. Su IP queda bloqueada', '. Its IP is now blocked') : '') }
   return { tone: 'var(--bad)', text: tr(`Rechazada en «${node.title}» · ${node.code}`, `Rejected at “${node.title}” · ${node.code}`) + (c.mode === 'block' ? tr('. Su IP queda bloqueada', '. Its IP is now blocked') : '') }
 }
 
@@ -453,14 +483,14 @@ const FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI
 
 function NodeShape({ box: b, picked, mark }: { box: Box; picked: boolean; /** El color de la solicitud simulada que ya pasó por aquí */ mark?: string }) {
   const n = b.node
-  const line = picked ? 'var(--accent)' : mark ? mark : b.look === 'good' ? 'var(--good)' : 'var(--fill)'
-  const ink = b.look === 'good' ? 'var(--good)' : b.look === 'outside' ? 'var(--accent)' : 'var(--ink-2)'
+  const line = picked ? 'var(--accent)' : mark ? mark : b.look === 'good' ? 'var(--good)' : b.look === 'bad' ? 'var(--bad)' : 'var(--fill)'
+  const ink = b.look === 'good' ? 'var(--good)' : b.look === 'bad' ? 'var(--bad)' : b.look === 'outside' ? 'var(--accent)' : 'var(--ink-2)'
   const rules = count(n)
   const sub = n.sub ?? (rules ? tr(plural(rules, 'regla', 'reglas'), plural(rules, 'rule', 'rules')) : '')
   return (
     <>
       <rect width={W} height={H} rx={9} fill="var(--panel)" />
-      <rect width={W} height={H} rx={9} fill={mark ?? (b.look === 'good' ? 'var(--good)' : 'var(--fill)')} fillOpacity={mark || b.look === 'good' ? 0.13 : 0.035} stroke={line} strokeOpacity={picked || mark ? 1 : b.look && b.look !== 'outside' ? 0.65 : 0.17} strokeWidth={picked || mark ? 1.5 : 1} strokeDasharray={b.look === 'outside' && !picked && !mark ? '3 3' : undefined} />
+      <rect width={W} height={H} rx={9} fill={mark ?? (b.look === 'good' ? 'var(--good)' : b.look === 'bad' ? 'var(--bad)' : 'var(--fill)')} fillOpacity={mark || b.look === 'good' || b.look === 'bad' ? 0.13 : 0.035} stroke={line} strokeOpacity={picked || mark ? 1 : b.look && b.look !== 'outside' ? 0.65 : 0.17} strokeWidth={picked || mark ? 1.5 : 1} strokeDasharray={b.look === 'outside' && !picked && !mark ? '3 3' : undefined} />
       <g transform="translate(11 13) scale(.8)" fill="none" stroke={ink} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round"><KindShape kind={n.icon} /></g>
       <text x={36} y={18} fontSize={11.5} fontWeight={600} fill="var(--ink)">{clip(n.title, 20)}</text>
       <text x={36} y={32} fontSize={10} fill="var(--ink-3)">{clip(sub, 22)}</text>
@@ -555,7 +585,8 @@ export function HowItWorks({ project: p, rules, onClose }: { project: Project; r
   const plan = useMemo(() => {
     const stages = p.mode === 'off' ? [{ title: tr('Apagado', 'Off'), nodes: [{ icon: 'trusted', title: tr('Sin revisar', 'Unchecked'), sub: tr('Todo pasa', 'Everything passes'), about: tr('La protección de este proyecto está apagada.', "This project's protection is off.") }] }] : stagesOf(p, rules)
     const late = p.mode === 'off' || !p.proxied ? [] : rules.rules.filter((r) => r.mode !== 'off' && (r.kind === 'scan' || r.kind === 'errors'))
-    return { ...place(stages, p, late), titles: stages.map((s) => s.title) }
+    const lures = stops(p.mode) && rules.rules.some((r) => r.id === 'honeypot' && r.mode !== 'off')
+    return { ...place(stages, p, late, lures), titles: stages.map((s) => s.title) }
   }, [p, rules])
   const boxes = plan.boxes.map((b) => ({ ...b, x: b.x + (moved[b.id]?.x ?? 0), y: b.y + (moved[b.id]?.y ?? 0) }))
   const lines = connect(plan, new Map(boxes.map((b) => [b.id, b])), plan.titles, p)
@@ -791,7 +822,7 @@ export function HowItWorks({ project: p, rules, onClose }: { project: Project; r
         <rect width="100%" height="100%" fill="url(#how-dots)" />
         <g ref={drawing} transform={`translate(${view.x} ${view.y}) scale(${view.k})`} fontFamily={FONT}>
           <defs>
-            {['good', 'ink-3'].map((tone) => (
+            {['good', 'bad', 'ink-3'].map((tone) => (
               <marker key={tone} id={`how-${tone}`} viewBox="0 0 8 8" refX={7} refY={4} markerWidth={6} markerHeight={6} orient="auto"><path d="M1 1 7 4 1 7" fill="none" stroke={`var(--${tone})`} strokeWidth={1.4} /></marker>
             ))}
           </defs>

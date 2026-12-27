@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Mode } from '../api'
 import type { Suggestion } from '../honeypot'
-import { act, Heading, Part, Segmented, Sheet, TextButton } from '../kit'
+import { act, Heading, Hint, Part, Segmented, Sheet, TextButton } from '../kit'
 import { LANG, tr } from '../lang'
 import { KindIcon } from '../KindIcon'
 import { ago } from '../format'
@@ -13,8 +13,10 @@ export function Suggestions({ agent, app, list, onDone }: { agent: string; app: 
   const about = (s: Suggestion) => (LANG === 'es' ? s.about : s.about_en)
   return (
     <section className="mt-7 rounded-[16px] bg-accent/[.08] px-5 pb-2 pt-4">
-      <Heading>{tr('Garita te sugiere', 'Garita suggests')}</Heading>
-      <p className="pt-0.5 text-[13px] leading-5 text-ink-3">{tr('Salieron de ataques nuevos que vieron otros servidores.', 'They come from new attacks other servers saw.')}</p>
+      <span className="flex items-center gap-1">
+        <Heading>{tr('Garita te sugiere', 'Garita suggests')}</Heading>
+        <Hint label={tr('Garita te sugiere', 'Garita suggests')}>{tr('Reglas hechas con ataques nuevos que vieron otros servidores. No cambia nada hasta que las aceptes.', 'Rules made from new attacks other servers saw. Nothing changes until you accept them.')}</Hint>
+      </span>
       <div className="mt-1 divide-y divide-fill/[.08]">
         {list.map((s) => (
           <div key={s.id} className="flex items-center gap-3 py-3">

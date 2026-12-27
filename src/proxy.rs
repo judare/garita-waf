@@ -105,6 +105,9 @@ impl Proxy {
             *res.status_mut() = StatusCode::OK;
             return res;
         }
+        if req.uri().path() == "/_waf_refused" {
+            return self.refused(req, peer).await;
+        }
         let verdict = match self.who(headers, text(headers, "x-original-uri"), peer) {
             Some((app, ip)) => {
                 let check = Check {
@@ -127,6 +130,38 @@ impl Proxy {
             _ => StatusCode::FORBIDDEN,
         };
         full(status, "text/plain", "")
+    }
+
+    /// Un 403 de un sitio estático, con la petición entera (`@waf_refused`, en `deploy/nginx`). El honeypot solo contesta el
+    /// que puso el WAF: uno de nginx es de alguien normal.
+    async fn refused(&self, req: Request<Incoming>, peer: IpAddr) -> Out {
+        let mut headers = req.headers().clone();
+        let html = wants_html(&headers);
+        let uri = text(&headers, "x-original-uri").to_string();
+        let method = text(&headers, "x-original-method").to_string();
+        let agent = text(&headers, "user-agent").to_string();
+        let found = self.who(&headers, &uri, peer);
+        let seen = self.engine.refused(text(&headers, "x-request-id"));
+        let (Some((app, ip)), Some(seen)) = (found, seen) else {
+            drain(req.into_body());
+            return answer(StatusCode::FORBIDDEN, html);
+        };
+        // los puso nginx, no quien visita
+        for name in ["x-original-uri", "x-original-method", "x-request-id"] {
+            headers.remove(name);
+        }
+        let check = Check {
+            app,
+            ip,
+            method: &method,
+            uri: &uri,
+            agent: &agent,
+            headers: Some(&headers),
+            session: Session::None,
+        };
+        let sent = taste(req.into_body()).await;
+        self.turn_away(&check, &seen, Verdict::Deny, Some(&sent))
+            .await
     }
 
     pub async fn handle(&self, mut req: Request<Incoming>, peer: IpAddr) -> Out {

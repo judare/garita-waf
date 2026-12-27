@@ -131,7 +131,7 @@ Each one shows up in Rules › Accounts once the app has sent the value it uses.
 | One user in several countries | `userId` | Rejects if in the last hour they came from 2 countries or more. VPN and Tor do not count |
 | One user from many IPs | `userId` | Rejects over 10 IPs in an hour |
 | Simultaneous requests | `userId` | Only on the routes you choose: 429 to the second one until the app answers the first |
-| Trying tokens | nothing else | 20 different ones that open no session in 5 minutes: no more get in until those end |
+| Trying tokens | nothing else | 20 different ones in `Authorization` that open no session and that your app answers with 401 or 403, in 5 minutes: no more get in until those end. The cookie and the URL do not count |
 
 On "Block", the IP is also kept out for 24 hours on that project, and its accounts with it (see below).
 

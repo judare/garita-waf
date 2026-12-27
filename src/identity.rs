@@ -121,8 +121,8 @@ pub enum Session {
     #[default]
     None,
     Valid(Arc<Account>),
-    /// El token no abre ninguna sesión. El número lo distingue de otros, sin decir cuál es
-    Invalid(u64),
+    /// El token no abre ninguna sesión
+    Invalid,
     /// No se pudo preguntar
     Unknown,
 }
@@ -140,7 +140,7 @@ impl Session {
         match self {
             Self::None => None,
             Self::Valid(_) => Some("valid"),
-            Self::Invalid(_) => Some("invalid"),
+            Self::Invalid => Some("invalid"),
             Self::Unknown => Some("unknown"),
         }
     }
@@ -267,7 +267,7 @@ fn parse(answer: &[u8]) -> Result<(Session, u64), String> {
         Some(true) => {}
         Some(false) => {
             let ttl = ttl.unwrap_or(INVALID_TTL).min(INVALID_TTL);
-            return Ok((Session::Invalid(0), ttl));
+            return Ok((Session::Invalid, ttl));
         }
         None => return Err("La respuesta no dice `found`".into()),
     }
@@ -487,11 +487,7 @@ impl Identities {
             Ok((session, ttl)) => {
                 health.streak = 0;
                 health.failing = false;
-                let id = u64::from_le_bytes(std::array::from_fn(|i| key[i]));
-                match session {
-                    Session::Invalid(_) => (Session::Invalid(id), ttl),
-                    session => (session, ttl),
-                }
+                (session, ttl)
             }
             Err(message) => {
                 health.failed += 1;
@@ -608,7 +604,7 @@ mod tests {
         assert_eq!(session.account().unwrap().block, None);
         assert_eq!(
             parse(br#"{"found":false}"#),
-            Ok((Session::Invalid(0), INVALID_TTL))
+            Ok((Session::Invalid, INVALID_TTL))
         );
         for wrong in [&b"<html>"[..], b"{}", br#"{"found":true}"#] {
             assert!(parse(wrong).is_err());

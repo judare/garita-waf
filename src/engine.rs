@@ -81,7 +81,7 @@ struct Memory {
     errors: HashMap<(u16, String, IpNet), (u64, HashSet<u64>)>,
     /// Proyecto → a quién le contesta y a quién le falla
     health: HashMap<String, Health>,
-    /// Tokens distintos que no abren sesión, por proyecto e IP
+    /// Tokens distintos de `Authorization` que no abren sesión y la app rechazó, por proyecto e IP
     tokens: HashMap<(String, IpNet), (u64, HashSet<u64>)>,
     /// (proyecto, usuario) → de dónde ha llegado en la última hora
     places: HashMap<(String, String), Vec<Seat>>,
@@ -89,6 +89,8 @@ struct Memory {
     turns: HashMap<(String, String, String), u64>,
     /// Consultas de nginx de este minuto: al pasar a `index.html` repite la misma
     asked: HashMap<String, Verdict>,
+    /// Las que rechazó `consult` y nginx todavía no trae de vuelta (`refused`)
+    refused: HashMap<String, Seen>,
 }
 
 /// Una IP desde donde se usó una cuenta.
@@ -498,6 +500,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Lo que trae `Authorization`.
+fn credential<'a>(r: &'a Request) -> Option<&'a [u8]> {
+    let value = r.headers?.get("authorization")?.as_bytes();
+    (!value.is_empty()).then_some(value)
+}
+
 impl Engine {
     pub fn new(config: Config, store: Store, stats: Stats) -> Self {
         let mut builtin = config.trusted_nets();
@@ -716,9 +724,9 @@ impl Engine {
         session
     }
 
-    /// ¿Tiene prendido el honeypot? Contesta en el lugar de la app: solo se puede donde el WAF contesta.
+    /// ¿Tiene prendido el honeypot?
     pub fn lures(&self, app: &App) -> bool {
-        app.upstream.is_some() && self.store().state.apps.get(&app.id).is_some_and(lures)
+        self.store().state.apps.get(&app.id).is_some_and(lures)
     }
 
     /// Una petición que ya se rechazó: ¿la contesta el honeypot? Sí la de toda IP bloqueada, sea cual sea la regla que la
@@ -1123,8 +1131,21 @@ impl Engine {
             }
             seen = found;
         }
+        let look = || {
+            timed(rules::TRAP, || rules::trapped(r.uri, &policy.traps))
+                .filter(|hit| policy.applies(hit.rule))
+                .or_else(|| {
+                    policy.strongest(policy.mode, &|rules| {
+                        rules::inspect(r.uri, r.agent, rules)
+                            .or_else(|| rules::inspect_headers(r.headers?, rules))
+                    })
+                })
+        };
+        let hit = (policy.mode != Mode::Off).then(look).flatten();
+        // si además es un ataque manda su regla: una ruta del honeypot no evita que la IP quede bloqueada
+        let stopped = (hit.as_ref()).is_some_and(|h| policy.act(policy.mode, h.rule).stops());
         if policy.mode != Mode::Off
-            && r.app.upstream.is_some()
+            && !stopped
             && let Some(bait) = rules::within(r.uri, &policy.baits)
         {
             let act = Mode::Deny.when(policy.mode.stops());
@@ -1141,16 +1162,7 @@ impl Engine {
                 return (Verdict::Deny, seen);
             }
         }
-        if policy.mode != Mode::Off
-            && let Some(hit) = timed(rules::TRAP, || rules::trapped(r.uri, &policy.traps))
-                .filter(|hit| policy.applies(hit.rule))
-                .or_else(|| {
-                    policy.strongest(policy.mode, &|rules| {
-                        rules::inspect(r.uri, r.agent, rules)
-                            .or_else(|| rules::inspect_headers(r.headers?, rules))
-                    })
-                })
-        {
+        if let Some(hit) = hit {
             return self.caught(r, client, policy.mode, &policy, hit);
         }
         self.store().count(app, false, seen.tag == "attack");
@@ -1270,13 +1282,11 @@ impl Engine {
         };
         let account = match &r.session {
             Session::Valid(account) => account,
-            Session::Invalid(token) => {
+            Session::Invalid => {
                 let id = rules::TOKENS;
                 let act = on(id)?;
                 let most = self.amount(&r.app.id, id);
-                if !timed(id, || {
-                    self.many_tokens(r, client, *token, most, act == Mode::Deny)
-                }) {
+                if !timed(id, || self.many_tokens(r, client, most, act == Mode::Deny)) {
                     return None;
                 }
                 let detail = format!("{most} tokens que no abren sesión en 5 minutos");
@@ -1423,22 +1433,41 @@ impl Engine {
         ))
     }
 
-    /// ¿Esta IP ya probó demasiados tokens que no sirven? Con `keep` lo sigue siendo hasta que pasen los 5 minutos.
-    fn many_tokens(&self, r: &Request, client: IpNet, token: u64, most: usize, keep: bool) -> bool {
+    /// ¿Ya juntó demasiados tokens rechazados (`count_tokens`)? Sin `keep` empieza de nuevo: solo se dice una vez.
+    fn many_tokens(&self, r: &Request, client: IpNet, most: usize, keep: bool) -> bool {
+        // quien llega con su cookie desde esa misma IP no está probando nada
+        if credential(r).is_none() {
+            return false;
+        }
         let mut memory = lock(&self.memory);
         let key = (r.app.id.clone(), client);
-        let (since, tokens) = memory.tokens.entry(key.clone()).or_default();
-        if now() - *since > WANDER_WINDOW {
-            (*since, *tokens) = (now(), HashSet::new());
-        }
-        if tokens.len() < most {
-            tokens.insert(token);
-        }
-        let many = tokens.len() >= most;
+        let many = (memory.tokens.get(&key))
+            .is_some_and(|(since, t)| now() - since <= WANDER_WINDOW && t.len() >= most);
         if many && !keep {
             memory.tokens.remove(&key);
         }
         many
+    }
+
+    /// Un token de `Authorization` que no abre sesión y que la app también rechazó. No cuentan la cookie, que muchas apps
+    /// cambian en cada respuesta, ni la dirección; tampoco el que la app aceptó: el de un webhook es de otro y es válido.
+    fn count_tokens(&self, r: &Request, status: u16) {
+        if !matches!(r.session, Session::Invalid) || ![401, 403].contains(&status) {
+            return;
+        }
+        let Some(token) = credential(r) else { return };
+        let most = self.amount(&r.app.id, rules::TOKENS);
+        let mut hash = std::hash::DefaultHasher::new();
+        token.hash(&mut hash);
+        let mut memory = lock(&self.memory);
+        let key = (r.app.id.clone(), ip::client_net(r.ip));
+        let (since, tokens) = memory.tokens.entry(key).or_default();
+        if now() - *since > WANDER_WINDOW {
+            (*since, *tokens) = (now(), HashSet::new());
+        }
+        if tokens.len() < most {
+            tokens.insert(hash.finish());
+        }
     }
 
     /// Desde cuántas IP se usó esta cuenta en la última hora y en qué países, con el de ahora al final. Sin saber el de
@@ -1909,6 +1938,7 @@ impl Engine {
     /// veces. `body` = el comienzo de lo que se mandó.
     pub fn answered(&self, r: &Request, status: u16, body: Option<&[u8]>) {
         let _meter = self.costs.start(&r.app.id, false);
+        timed(rules::IDENTITY, || self.count_tokens(r, status));
         timed(rules::ERRORS, || self.count_errors(r, status, body));
     }
 
@@ -1976,11 +2006,21 @@ impl Engine {
             Verdict::Pass => None,
             _ => Some(403),
         };
+        let kept = (verdict != Verdict::Pass && self.lures(r.app)).then(|| seen.clone());
         self.done(r, seen, status, None);
         if !id.is_empty() {
-            lock(&self.memory).asked.insert(id.into(), verdict);
+            let mut memory = lock(&self.memory);
+            memory.asked.insert(id.into(), verdict);
+            if let Some(seen) = kept {
+                memory.refused.insert(id.into(), seen);
+            }
         }
         verdict
+    }
+
+    /// Lo que se vio en una petición que `consult` rechazó, una sola vez. `None` = ese 403 no es del WAF: lo puso nginx.
+    pub fn refused(&self, id: &str) -> Option<Seen> {
+        lock(&self.memory).refused.remove(id)
     }
 
     /// Suma una petición de esta IP y dice cuántas lleva en el minuto.
@@ -1992,6 +2032,7 @@ impl Engine {
             memory.requests.clear();
             memory.events.clear();
             memory.asked.clear();
+            memory.refused.clear();
             memory.turns.retain(|_, until| *until > now());
             memory
                 .wander
@@ -3247,7 +3288,7 @@ pub mod tests {
         assert_eq!(go(&e, "8.8.5.2", "/"), Verdict::Deny);
         let events = &e.store().events;
         assert_eq!(events.back().unwrap().rule, rules::DECOY);
-        let list = e.honeypot.list("a", "", "", 9);
+        let list = e.honeypot.list("a", "", "", None, 9);
         assert_eq!(list["visits"][0]["used"][0]["ip"], "8.8.5.2");
     }
 

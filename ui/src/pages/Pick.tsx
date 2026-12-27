@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Agent, Home, Project } from '../api'
+import { stops, type Agent, type Home, type Project } from '../api'
 import { number, plural } from '../format'
 import { Account, Busy, Icon, Logo, TextButton } from '../kit'
 import { tr } from '../lang'
@@ -26,7 +26,8 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
         <Busy />
         <Account email={p.home.email} onExit={p.onExit} />
       </header>
-      <h1 className="mt-[8vh] text-[32px] font-bold leading-tight tracking-[-0.025em]">{agents.length ? tr('Escoge un proyecto', 'Choose a project') : tr('Conecta tu primer servidor', 'Connect your first server')}</h1>
+      <h1 className="mt-[6vh] text-[32px] font-bold leading-tight tracking-[-0.025em]">{agents.length ? tr('Escoge un proyecto', 'Choose a project') : tr('Conecta tu primer servidor', 'Connect your first server')}</h1>
+      {agents.length > 0 && <p className="pt-1.5 text-[13px] text-ink-3">{tr('Últimas 24 horas', 'Last 24 hours')}</p>}
       {!agents.length && (
         <p className="pt-3 text-[15px] leading-6 text-ink-2">
           {tr('Garita se instala en tu servidor, delante de tus apps. Desde aquí ves quién entra y la ajustas; los datos se quedan allá.', 'Garita is installed on your server, in front of your apps. From here you see who gets in and tune it; the data stays there.')}
@@ -39,7 +40,6 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
             <h2 className="min-w-0 truncate text-[14px] font-semibold">{a.name}</h2>
             <span className={`shrink-0 text-[12.5px] ${!a.online && a.seen ? 'text-bad' : 'text-ink-3'}`}>
               {stateOf(a)}
-              {a.version && !a.owner && ` · ${a.version}`}
             </span>
             {a.owner && <span className="min-w-0 truncate text-[12.5px] text-ink-3">· {tr(`de ${a.owner}`, `owned by ${a.owner}`)}</span>}
             <span className="flex-1" />
@@ -63,6 +63,20 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
   )
 }
 
+/** Cómo le fue en el día, sin la hora de ahora: va a medias y siempre parecería una caída. */
+function Pulse({ hours }: { hours?: number[] }) {
+  const all = hours?.slice(0, -1) ?? []
+  const top = Math.max(...all)
+  if (!(top > 0)) return null
+  const line = all.map((n, i) => `${i ? 'L' : 'M'}${((i * 88) / (all.length - 1)).toFixed(1)} ${(25 - (n / top) * 22).toFixed(1)}`).join('')
+  return (
+    <svg viewBox="0 0 88 28" aria-hidden className="h-7 w-[88px] shrink-0 max-sm:hidden">
+      <path d={`${line}V28H0Z`} className="fill-accent/10" />
+      <path d={line} className="fill-none stroke-accent" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function Projects({ agent, onPick, onAdd }: { agent: Agent; onPick: (app: string) => void; onAdd: () => void }) {
   return (
     <ul className={agent.online ? '' : 'opacity-60'}>
@@ -72,11 +86,15 @@ function Projects({ agent, onPick, onAdd }: { agent: Agent; onPick: (app: string
             <Icon project={project} className="h-11 w-11 rounded-[12px] text-[18px]" />
             <span className="min-w-0 flex-1">
               <span className="block text-[17px] font-semibold tracking-[-0.02em]">{project.name}</span>
-              <span className="block truncate text-[13px] text-ink-3">{project.hosts.join(', ')}</span>
+              <span className="block truncate text-[13px] text-ink-3">
+                {!stops(project.mode) && <span className="text-warn">{project.mode === 'off' ? tr('Sin protección', 'Unprotected') : tr('Solo registra', 'Only logs')} · </span>}
+                {project.hosts.join(', ')}
+              </span>
             </span>
-            <span className="text-right text-[12.5px] leading-5 text-ink-3">
-              <span className="block text-ink-2">{number(project.day.requests)}{tr(' en 24 h', ' in 24 h')}</span>
-              {project.day.attacks > 0 ? <span className="text-bad">{plural(project.day.attacks, tr('ataque', 'attack'), tr('ataques', 'attacks'))}</span> : tr('Sin ataques', 'No attacks')}
+            <Pulse hours={project.day.hours} />
+            <span className="min-w-[74px] text-right text-[12.5px] leading-5 tabular-nums">
+              <span className="block text-[15px] font-medium">{number(project.day.requests)}</span>
+              {project.day.attacks > 0 && <span className="text-bad">{plural(project.day.attacks, tr('ataque', 'attack'), tr('ataques', 'attacks'))}</span>}
             </span>
             <svg viewBox="0 0 8 13" aria-hidden className="h-3 w-2 fill-none stroke-ink-4 stroke-2 transition-transform group-hover:translate-x-0.5">
               <path d="m1.5 1.5 5 5-5 5" strokeLinecap="round" strokeLinejoin="round" />

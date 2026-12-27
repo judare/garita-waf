@@ -548,12 +548,14 @@ impl Stats {
         list.rev().take_while(|f| f.at >= since).collect()
     }
 
-    pub fn day(&self, app: &str) -> Perf {
+    /// Las últimas 24 horas: la suma, y cuántas peticiones hubo en cada una.
+    pub fn day(&self, app: &str) -> (Perf, Vec<u64>) {
+        let hours = self.series(app, false, 1, 24).1;
         let mut sum = Perf::default();
-        for p in self.series(app, false, 1, 24).1 {
-            sum.add(&p);
+        for p in &hours {
+            sum.add(p);
         }
-        sum
+        (sum, hours.iter().map(|p| p.requests).collect())
     }
 
     /// Quita lo viejo y entrega la copia para el disco.
@@ -750,7 +752,8 @@ mod tests {
         }
         go("/no-existe", 404, 1, "clean", false);
         go("/.env", 403, 0, "attack", true);
-        let day = s.day("a");
+        let (day, hours) = s.day("a");
+        assert_eq!((hours.len(), hours.iter().sum()), (24, day.requests));
         assert_eq!((day.requests, day.stopped, day.attacks), (102, 1, 1));
         assert_eq!(day.status, [95, 0, 1, 5]);
         assert!(day.quantile(0.5).unwrap() <= 25 && day.quantile(0.99).unwrap() > 500);

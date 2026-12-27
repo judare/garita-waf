@@ -25,7 +25,8 @@ use std::{
     time::Duration,
 };
 
-const KEEP: u64 = 30 * DAY;
+const DAYS: u64 = 30;
+const KEEP: u64 = DAYS * DAY;
 /// Sin volver en este rato, lo que siga es otra visita.
 const PAUSE: u64 = HOUR;
 /// Lo que se guarda de un cuerpo.
@@ -603,19 +604,33 @@ impl Honeypot {
     }
 
     /// Las visitas de un proyecto, de la última a la primera, y los totales.
-    pub fn list(&self, app: &str, q: &str, goal: &str, most: usize) -> Value {
+    pub fn list(&self, app: &str, q: &str, goal: &str, only: Option<bool>, most: usize) -> Value {
         let inner = lock(&self.inner);
         let mut mine: Vec<&Visit> = inner.visits.values().filter(|v| v.app == app).collect();
         mine.sort_by_key(|v| std::cmp::Reverse(v.last));
-        let sum = |f: fn(&Visit) -> u64| mine.iter().map(|v| f(v)).sum::<u64>();
+        // quien ya estaba bloqueado y no ha atacado va aparte: puede ser gente normal
+        let (bad, quiet): (Vec<&Visit>, Vec<&Visit>) = mine.iter().partition(|v| v.hostile);
+        let sum = |f: fn(&Visit) -> u64| bad.iter().map(|v| f(v)).sum::<u64>();
         let total = json!({
-            "visits": mine.len(),
+            "visits": bad.len(),
             "requests": sum(|v| v.count.into()),
             "wasted": sum(|v| v.wasted),
             "keys": sum(|v| v.keys.len() as u64),
             "used": sum(|v| v.used.len() as u64),
             "new": sum(|v| v.new.into()),
+            "quiet": quiet.len(),
+            "quiet_requests": quiet.iter().map(|v| u64::from(v.count)).sum::<u64>(),
         });
+        // una barra por día: visitas, solicitudes, milisegundos y llaves
+        let from = (now() / DAY).saturating_sub(DAYS - 1) * DAY;
+        let mut days = vec![[0_u64; 4]; DAYS as usize];
+        for v in &bad {
+            let day = v.last.checked_sub(from).map(|t| (t / DAY) as usize);
+            if let Some(day) = day.and_then(|d| days.get_mut(d)) {
+                let more = [1, v.count.into(), v.wasted, v.keys.len() as u64];
+                day.iter_mut().zip(more).for_each(|(sum, n)| *sum += n);
+            }
+        }
         let mut goals: BTreeMap<&str, u32> = BTreeMap::new();
         for g in mine.iter().flat_map(|v| v.goals.keys()) {
             *goals.entry(g).or_default() += 1;
@@ -623,7 +638,8 @@ impl Honeypot {
         let q = q.trim().to_lowercase();
         let has = |v: &&Visit| {
             let text = |t: &String| t.to_lowercase().contains(&q);
-            (goal.is_empty() || v.goals.contains_key(goal))
+            only.is_none_or(|quiet| quiet != v.hostile)
+                && (goal.is_empty() || v.goals.contains_key(goal))
                 && (q.is_empty()
                     || text(&v.ip)
                     || text(&v.agent)
@@ -634,7 +650,7 @@ impl Honeypot {
         let found: Vec<_> = mine.iter().copied().filter(has).collect();
         let more = found.len() > most;
         let visits: Vec<_> = found.into_iter().take(most).map(public).collect();
-        json!({ "total": total, "goals": goals, "visits": visits, "more": more })
+        json!({ "total": total, "goals": goals, "visits": visits, "more": more, "from": from, "days": days })
     }
 
     /// Una visita con todo lo que mandó.
@@ -887,7 +903,7 @@ mod tests {
             .answer(&ask("9.9.1.1", "POST", "/login", &body), &probe(), true)
             .unwrap();
         assert!(said.key);
-        let list = pot.list("a", "8.8.1.1", "", 10);
+        let list = pot.list("a", "8.8.1.1", "", None, 10);
         assert_eq!(list["visits"][0]["used"][0]["ip"], "9.9.1.1");
         // también después de reiniciar
         pot.save(true).unwrap();
@@ -906,7 +922,7 @@ mod tests {
         )
         .unwrap();
         pot.save(false).unwrap();
-        let id = pot.list("a", "", "", 10)["visits"][0]["id"]
+        let id = pot.list("a", "", "", None, 10)["visits"][0]["id"]
             .as_str()
             .unwrap()
             .to_string();
