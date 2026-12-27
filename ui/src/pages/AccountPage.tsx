@@ -7,6 +7,7 @@ import { LOCALE, tr } from '../lang'
 import { to } from '../path'
 import { Snippet } from './AddProject'
 import { McpKeys } from './McpKeys'
+import { Review } from './Review'
 import { Teams } from './Team'
 
 type Open = 'password' | 'mfa-on' | 'mfa-off' | 'remove' | null
@@ -16,6 +17,8 @@ const TABS = [
   ['sesiones', tr('Sesiones', 'Sessions')],
   ['equipo', tr('Equipo', 'Team')],
   ['asistentes', tr('Asistentes de IA', 'AI assistants')],
+  // solo quien publica reglas para todos
+  ['revision', tr('Reglas para todos', 'Rules for everyone')],
 ] as const
 
 /** La cuenta, por pestañas: seguridad, dónde está abierta, con quién se comparte y qué asistentes entran. */
@@ -47,7 +50,7 @@ export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: {
             {me.email} · {tr('desde el', 'since')} {new Date(me.at).toLocaleDateString(LOCALE, { dateStyle: 'long' })}
           </p>
           <nav aria-label={tr('Tu cuenta', 'Your account')} className="mt-7 flex gap-6 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-fill/[.1] text-[14px] max-sm:-mx-5 max-sm:px-5">
-            {TABS.map(([id, label]) => (
+            {TABS.filter(([id]) => id !== 'revision' || me.reviewer).map(([id, label]) => (
               <a key={id} href={to(`cuenta/${id}`)} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
                 {label}
               </a>
@@ -108,6 +111,7 @@ export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: {
             )}
             {tab === 'equipo' && (home ? <Teams home={home} reload={reloadHome} /> : <Status loading error={null} empty={null} />)}
             {tab === 'asistentes' && <McpKeys />}
+            {tab === 'revision' && me.reviewer && <Review />}
           </div>
         </>
       )}

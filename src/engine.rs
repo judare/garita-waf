@@ -9,6 +9,7 @@ use crate::{
     crowds::Hand,
     files::{self, Piece},
     geo::Geo,
+    honeypot::{self, Bite, Honeypot},
     identity::{Identities, Session, Who},
     ip,
     lists::Lists,
@@ -53,6 +54,7 @@ pub struct Engine {
     pub activity: Activity,
     pub lists: Lists,
     pub reputation: Arc<Reputation>,
+    pub honeypot: Honeypot,
     pub scripts: Scripts,
     pub identities: Arc<Identities>,
     pub costs: Arc<Costs>,
@@ -154,6 +156,8 @@ struct Policy {
     countries_only: bool,
     networks: Vec<String>,
     traps: Vec<String>,
+    /// Las del honeypot; ninguna si está apagado
+    baits: Vec<String>,
     /// Lo que puede medir un cuerpo, en MB, donde la ruta no diga otra cosa
     max_mb: u32,
 }
@@ -207,6 +211,11 @@ impl Policy {
     fn applies(&self, rule: &'static Rule) -> bool {
         self.rule(rule.id, &store::kind_name(rule.kind)) != Mode::Off
     }
+}
+
+fn lures(own: &AppSettings) -> bool {
+    let mode = own.rules.get(rules::HONEYPOT);
+    mode.is_some_and(|m| *m != Mode::Off)
 }
 
 /// Algo que se revisa con las reglas que se le digan.
@@ -510,6 +519,7 @@ impl Engine {
             activity: Activity::open(&config.data_dir),
             lists: Lists::new(config.lists.clone()),
             reputation: Arc::new(Reputation::new(&config.data_dir)),
+            honeypot: Honeypot::open(&config.data_dir),
             config,
             builtin,
             store: Mutex::new(store),
@@ -660,6 +670,10 @@ impl Engine {
             countries_only: own.is_some_and(|o| o.countries_only),
             networks: own.map(|o| o.networks.clone()).unwrap_or_default(),
             traps: own.map(|o| o.traps.clone()).unwrap_or_default(),
+            baits: own
+                .filter(|o| lures(o))
+                .map(|o| o.honeypot.clone())
+                .unwrap_or_default(),
             max_mb: own
                 .and_then(|o| o.amounts.get(rules::SIZE).copied())
                 .or(rules::amount_of(rules::SIZE).map(|a| a.normal))
@@ -700,6 +714,133 @@ impl Engine {
             self.store().learn(&r.app.id, &account.fields);
         }
         session
+    }
+
+    /// ¿Tiene prendido el honeypot? Contesta en el lugar de la app: solo se puede donde el WAF contesta.
+    pub fn lures(&self, app: &App) -> bool {
+        app.upstream.is_some() && self.store().state.apps.get(&app.id).is_some_and(lures)
+    }
+
+    /// Una petición que ya se rechazó: ¿la contesta el honeypot? Sí la de toda IP bloqueada, sea cual sea la regla que la
+    /// bloqueó, y la de un ataque claro aunque su IP siga libre.
+    pub fn lure(&self, r: &Request, seen: &Seen, body: Option<&str>) -> Option<Bite> {
+        if !self.lures(r.app) || seen.tag == "off" {
+            return None;
+        }
+        let client = ip::client_net(r.ip);
+        let block = {
+            let mut store = self.store();
+            store.block_of(&client, &r.app.id).map(|b| b.kind.clone())
+        };
+        let clear = |kind: &str| {
+            kind == rules::HONEYPOT
+                || rules::is_attack(kind) && !["encoded", "graphql"].contains(&kind)
+        };
+        // por su fama ya se sabe a qué viene, aunque no haya atacado aquí
+        let bad = |kind: &str| clear(kind) || kind == rules::REPUTATION;
+        if block.is_none()
+            && !(seen.tag == "attack" && clear(&seen.kind))
+            && !(seen.stopped && seen.kind == rules::REPUTATION)
+        {
+            return None;
+        }
+        let bait = {
+            let store = self.store();
+            let own = store.state.apps.get(&r.app.id);
+            own.is_some_and(|o| rules::within(r.uri, &o.honeypot).is_some())
+        };
+        let mut bite = Bite {
+            why: block.unwrap_or_else(|| seen.kind.clone()),
+            bait,
+            ..Bite::default()
+        };
+        // una ruta conocida o el nombre de una herramienta dicen quién es; el SQL o el comando, a qué viene: eso manda
+        let general = [rules::Kind::Probe, rules::Kind::Tool];
+        let vague = |kind: &str| general.iter().any(|k| store::kind_name(*k) == kind);
+        let known = clear(&seen.kind).then_some(seen);
+        if let Some(seen) = known {
+            (bite.kind, bite.rule) = (seen.kind.clone(), seen.rule.clone());
+            bite.sample = seen.sample.clone();
+        }
+        if known.is_none_or(|s| vague(&s.kind)) {
+            // a una IP bloqueada nadie la ha revisado: qué ataque es, sin que cuente para nada más
+            let find = |allowed: &dyn Fn(&'static Rule) -> bool| {
+                rules::inspect(r.uri, r.agent, allowed)
+                    .or_else(|| rules::inspect_headers(r.headers?, allowed))
+                    .or_else(|| rules::inspect_body(body?, false, allowed))
+            };
+            let usable = |rule: &Rule| !rule.strict && clear(&store::kind_name(rule.kind));
+            let mut hit = find(&|rule| usable(rule) && !general.contains(&rule.kind));
+            if hit.is_none() && known.is_none() {
+                hit = find(&|rule| usable(rule));
+            }
+            if let Some(hit) = hit {
+                (bite.kind, bite.rule) = (store::kind_name(hit.rule.kind), hit.rule.id.into());
+                bite.sample = hit.sample;
+            }
+        }
+        // detrás de una IP hay más gente: quien no ataca recibe un error común, y de lo suyo no se guarda nada
+        let browser = r.headers.is_some_and(|h| h.contains_key("sec-fetch-mode"));
+        bite.person = bite.kind.is_empty() && !bait && (browser || !bad(&bite.why));
+        Some(bite)
+    }
+
+    /// Lo que se supo al contestarle, si vale la pena contarlo en Ataques.
+    pub fn sprung(&self, r: &Request, seen: &Seen, key: bool, new: bool) {
+        let client = ip::client_net(r.ip);
+        let rule = if key && seen.rule != rules::DECOY {
+            rules::DECOY
+        } else if new {
+            rules::NOVEL
+        } else {
+            return;
+        };
+        let kind = rules::HONEYPOT;
+        self.record(r, client, rule, kind, "path", "", Action::Denied);
+    }
+
+    /// Usó una llave que solo tiene quien se la llevó del honeypot: se bloquea, venga de donde venga.
+    fn decoyed(&self, r: &Request, stop: bool, text: &str, part: &str) -> Option<Seen> {
+        let visit = self.honeypot.key_in(text)?;
+        let client = ip::client_net(r.ip);
+        let shown = if r.app.private {
+            String::new()
+        } else {
+            ip::show(&client)
+        };
+        self.honeypot.used(&visit, &r.app.id, &shown);
+        let (rule, kind) = (rules::DECOY, rules::HONEYPOT);
+        let action = action_of(Mode::Block.when(stop));
+        self.record(r, client, rule, kind, part, "", action);
+        if stop {
+            self.ban(r, client, rule, kind, detail(r.uri, ""), false);
+        }
+        Some(Seen {
+            kind: kind.into(),
+            rule: rule.into(),
+            ..Seen::plain("attack", stop)
+        })
+    }
+
+    /// Le cuenta a Garita lo nuevo del honeypot, sin nada que diga de qué proyecto salió.
+    pub fn teach(&self) {
+        if !self.reputation.online() {
+            return;
+        }
+        for (app, mut lesson) in self.honeypot.lessons(10) {
+            let app = self.config.apps.iter().find(|a| a.id == app);
+            if let Some(app) = app.filter(|a| self.lures(a)) {
+                // una ruta que la app contesta es de la app: ni es nueva ni tiene por qué salir de aquí
+                let route = route_of(&lesson.method, &lesson.path);
+                let detail = self.stats().detail(&app.id, now() - 30 * DAY);
+                let own = detail.routes.get(&route);
+                if lesson.code.is_empty() && own.is_some_and(|r| r.n > r.bad + r.errors) {
+                    continue;
+                }
+                honeypot::anonymous(&mut lesson, &app.hosts);
+                self.reputation.teach(lesson);
+            }
+        }
     }
 
     /// ¿Este proyecto pregunta por la reputación?
@@ -968,6 +1109,37 @@ impl Engine {
                 return (Verdict::Deny, found);
             }
             seen = found;
+        }
+        let sent = r.headers.into_iter().flatten();
+        let sent = sent.filter_map(|(_, v)| v.to_str().ok().map(|v| (v, "headers")));
+        let decoyed = [(r.uri, "path")]
+            .into_iter()
+            .chain(sent)
+            .find_map(|(text, part)| self.decoyed(r, stop, text, part));
+        if let Some(found) = decoyed {
+            self.store().count(app, stop, true);
+            if stop {
+                return (Verdict::Deny, found);
+            }
+            seen = found;
+        }
+        if policy.mode != Mode::Off
+            && r.app.upstream.is_some()
+            && let Some(bait) = rules::within(r.uri, &policy.baits)
+        {
+            let act = Mode::Deny.when(policy.mode.stops());
+            let (id, kind) = (rules::BAIT, rules::HONEYPOT);
+            self.record(r, client, id, kind, "path", bait, action_of(act));
+            seen = Seen {
+                kind: kind.into(),
+                rule: id.into(),
+                sample: bait.clone(),
+                ..Seen::plain("attack", act.stops())
+            };
+            if act.stops() {
+                self.store().count(app, true, true);
+                return (Verdict::Deny, seen);
+            }
         }
         if policy.mode != Mode::Off
             && let Some(hit) = timed(rules::TRAP, || rules::trapped(r.uri, &policy.traps))
@@ -1552,6 +1724,15 @@ impl Engine {
             || self.is_friend(r, &client)
         {
             return None;
+        }
+        if let Some(found) = self.decoyed(r, policy.project.stops(), body, "body") {
+            self.found_late(&r.app.id, found.stopped);
+            let verdict = if found.stopped {
+                Verdict::Deny
+            } else {
+                Verdict::Pass
+            };
+            return Some((verdict, found));
         }
         let mode = policy.in_body();
         let hit = policy.strongest(mode, &|rules| rules::inspect_body(body, form, rules))?;
@@ -2939,5 +3120,146 @@ pub mod tests {
         assert!(e.config.app_of("A.co:443", "/").is_some());
         assert!(e.config.app_of("x.b.co", "/").is_some());
         assert!(e.config.app_of("b.co", "/").is_none());
+    }
+
+    const LURED: &str = "upstream='127.0.0.1:1'\n[[apps]]\nid='b'\nname='B'\nhosts=['b.com']\nupstream='127.0.0.1:1'";
+    fn pot(e: &Engine, app: &str, baits: &[&str]) {
+        let mut store = e.store();
+        let own = store.state.apps.entry(app.into()).or_default();
+        own.rules.insert(rules::HONEYPOT.into(), Mode::Block);
+        own.honeypot = baits.iter().map(|b| b.to_string()).collect();
+    }
+    fn ask<'a>(e: &'a Engine, app: usize, ip: &str, uri: &'a str) -> Request<'a> {
+        Request {
+            app: &e.config.apps[app],
+            ip: ip.parse().unwrap(),
+            method: "GET",
+            uri,
+            agent: "Mozilla",
+            headers: None,
+            session: Session::None,
+        }
+    }
+
+    #[test]
+    fn toda_ip_bloqueada_cae_en_el_honeypot() {
+        let e = engine(LURED);
+        for (n, kind) in [
+            "flood",
+            "country",
+            "manual",
+            "sqli",
+            "identity",
+            "reputation",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let ip = format!("8.8.3.{n}");
+            e.store().block(Block {
+                net: ip::parse_net(&ip).unwrap(),
+                rule: (*kind).into(),
+                kind: (*kind).into(),
+                app: "a".into(),
+                scope: None,
+                detail: String::new(),
+                at: now(),
+                until: None,
+                hits: 0,
+                account: None,
+            });
+            let lure = |uri: &str| {
+                let r = ask(&e, 0, &ip, uri);
+                let (verdict, seen) = e.check(&r);
+                assert_ne!(verdict, Verdict::Pass, "{kind}");
+                e.lure(&r, &seen, None)
+            };
+            pot(&e, "a", &[]);
+            // quien no ataca es alguien detrás de esa IP, salvo que la bloquearan por atacar o por su fama
+            let bad = ["sqli", "reputation"].contains(kind);
+            assert_eq!(lure("/carrito").unwrap().person, !bad, "{kind}");
+            let bite = lure("/.env").unwrap();
+            assert!(!bite.person && bite.kind == "probe" && bite.why == *kind);
+            // apagado, el rechazo de siempre
+            e.store().state.apps.clear();
+            assert!(lure("/.env").is_none());
+        }
+    }
+
+    #[test]
+    fn un_ataque_claro_cae_y_lo_demas_no() {
+        let e = engine(LURED);
+        pot(&e, "a", &["/viejo/*"]);
+        let go = |ip: &str, uri: &str| {
+            let r = ask(&e, 0, ip, uri);
+            let (verdict, seen) = e.check(&r);
+            (verdict, e.lure(&r, &seen, None))
+        };
+        assert!(go("8.8.4.1", "/x?id=1%27%20or%201=1--").1.is_some());
+        // el ataque manda sobre la ruta conocida que lo trae
+        let bite = go("8.8.4.3", "/index.php?cmd=;cat%20/etc/passwd")
+            .1
+            .unwrap();
+        assert!(
+            bite.kind == "rce" || bite.kind == "traversal",
+            "{}",
+            bite.kind
+        );
+        assert_eq!(go("8.8.4.4", "/index.php").1.unwrap().kind, "probe");
+        assert_eq!(go("8.8.4.2", "/carrito").0, Verdict::Pass);
+        assert!(go("8.8.4.2", "/viejo/panel").1.unwrap().bait);
+        // su ruta no bloquea la IP: pudo ser un enlace viejo
+        assert_eq!(go("8.8.4.2", "/carrito").0, Verdict::Pass);
+        // sin tráfico que contestar no hay honeypot
+        assert!(!engine("").lures(&engine("").config.apps[0]));
+    }
+
+    #[test]
+    fn la_llave_señuelo_bloquea_en_cualquier_proyecto() {
+        let e = engine(LURED);
+        let caller = crate::honeypot::Caller {
+            app: "a",
+            private: false,
+            net: ip::parse_net("8.8.5.1").unwrap(),
+            method: "GET",
+            uri: "/.env",
+            agent: "curl",
+            host: "a.co",
+            headers: vec![],
+            body: None,
+        };
+        let bite = Bite {
+            kind: "probe".into(),
+            ..Bite::default()
+        };
+        let said = e.honeypot.answer(&caller, &bite, false).unwrap();
+        let env = String::from_utf8(said.fake.body).unwrap();
+        let key = env
+            .lines()
+            .find_map(|l| l.strip_prefix("API_KEY="))
+            .unwrap();
+        // en otro proyecto, sin honeypot, y desde otra IP
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", key.parse().unwrap());
+        let mut r = ask(&e, 1, "8.8.5.2", "/v1/datos");
+        r.headers = Some(&headers);
+        assert_eq!(e.check(&r).0, Verdict::Deny);
+        assert_eq!(go(&e, "8.8.5.2", "/"), Verdict::Deny);
+        let events = &e.store().events;
+        assert_eq!(events.back().unwrap().rule, rules::DECOY);
+        let list = e.honeypot.list("a", "", "", 9);
+        assert_eq!(list["visits"][0]["used"][0]["ip"], "8.8.5.2");
+    }
+
+    #[test]
+    fn lo_que_se_enseña_no_dice_de_quien_es() {
+        let mut lesson = crate::honeypot::lesson(
+            "GET",
+            "/x?next=https://app.mitienda.com.co/a&n=3001234567",
+            "",
+            "bot",
+        );
+        crate::honeypot::anonymous(&mut lesson, &["*.mitienda.com.co".into()]);
+        assert_eq!(lesson.query, "next=https://app.example/a&n=0");
     }
 }

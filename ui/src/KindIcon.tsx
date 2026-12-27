@@ -6,6 +6,8 @@ const ring = <circle cx="10" cy="10" r="7.3" />
 const ICONS: Record<string, ReactNode> = {
   nginx: <path d="M10 2.5 16.5 6.2v7.6L10 17.5l-6.5-3.7V6.2zM7.8 12.8V7.2l4.4 5.6V7.2" />,
   cloud: <path d="M6 15.5a3.5 3.5 0 0 1-.4-7 4.6 4.6 0 0 1 8.9 1 3 3 0 0 1-.5 6z" />,
+  // un tarro de miel
+  honeypot: <path d="M5 6.6h10M6 3.6h8v3H6zM5.6 6.6C4 8 3.4 9.600 3.400 11.300c0 3 2 5.200 4.600 5.200h4c2.600 0 4.600-2.200 4.600-5.200 0-1.700-.6-3.300-2.200-4.700M10 6.600v3.600a1.300 1.300 0 0 0 2.600 0" />,
   // lupa
   probe: (
     <>

@@ -4,7 +4,7 @@
 
 use crate::{
     store::{HOUR, now},
-    wire::{Said, Score},
+    wire::{Lesson, Said, Score},
 };
 use ipnet::IpNet;
 use std::{
@@ -188,6 +188,13 @@ impl Reputation {
         }
         let (ip, kind) = (crate::ip::show(&net), kind.into());
         let _ = self.say.try_send(Said::Report { ip, kind });
+    }
+
+    /// Le cuenta a Garita algo nuevo del honeypot.
+    pub fn teach(&self, lesson: Lesson) {
+        if self.online() {
+            let _ = self.say.try_send(Said::Lesson(lesson));
+        }
     }
 
     pub fn sweep(&self) {

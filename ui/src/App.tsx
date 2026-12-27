@@ -11,6 +11,7 @@ import { older, pending, UpdateSheet } from './pages/UpdateSheet'
 import { Attacks } from './pages/Attacks'
 import { AuditPage } from './pages/AuditPage'
 import { Finder } from './pages/Finder'
+import { Honeypot } from './pages/Honeypot'
 import { InvitePage } from './pages/InvitePage'
 import { Login } from './pages/Login'
 import { LiveMap } from './pages/LiveMap'
@@ -23,6 +24,7 @@ import { Stream } from './pages/Stream'
 import { TrafficPage } from './pages/TrafficPage'
 import { TrustedIps } from './pages/TrustedIps'
 import { App as App_ } from './reputation'
+import type { Suggestion } from './honeypot'
 import { tr } from './lang'
 import { go as goTo, here, onMove, to } from './path'
 
@@ -32,6 +34,8 @@ const TABS = [
   ['stream', 'Stream'],
   ['rutas', tr('Rutas', 'Routes')],
   ['ataques', tr('Ataques', 'Attacks')],
+  // solo con su regla prendida
+  ['honeypot', 'Honeypot'],
   ['confianza', tr('Confianza', 'Trust')],
   ['reglas', tr('Reglas', 'Rules')],
 ] as const
@@ -92,6 +96,9 @@ function Panel({ onExit }: { onExit: () => void }) {
   const [rule, setRule] = useState<RulePlace | null>(null)
   /** La que se abre al llegar a Rutas */
   const [route, setRoute] = useState<string | null>(null)
+  /** La visita que se abre al llegar a Honeypot */
+  const [visitor, setVisitor] = useState<string | null>(null)
+  const [suggested, setSuggested] = useState<{ of: string; list: Suggestion[] }>({ of: '', list: [] })
   const [home, setHome] = useState<Home | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [updating, setUpdating] = useState(false)
@@ -161,6 +168,16 @@ function Panel({ onExit }: { onExit: () => void }) {
     document.title = project ? `${project.name} · Garita` : 'Garita'
   }, [at.tab, project])
 
+  const place = agent && project ? `${agent.id}/${project.id}` : ''
+  const askSuggestions = useCallback(async () => {
+    const [agent, app] = place.split('/')
+    if (!app) return
+    // un cloud sin esto, o quien no administra, no tiene ninguna
+    const said = await api<{ suggestions?: Suggestion[] }>('suggestions', { agent, app }).catch(() => null)
+    setSuggested({ of: place, list: said?.suggestions ?? [] })
+  }, [place])
+  useEffect(() => void askSuggestions(), [askSuggestions])
+
   const open = (agent: string, app: string, tab: Tab, all = filters) => {
     const path = app ? `${agent}/${app}/${tab}${hasFilters(tab) ? toQuery(tab, all[tab]) : ''}` : ''
     // ya se está ahí: igual se vuelve a empezar, por si se va a abrir algo
@@ -181,6 +198,9 @@ function Panel({ onExit }: { onExit: () => void }) {
   const toStream = (f: Find) => open(agent.id, id, 'stream', { ...filters, stream: f })
   const toRoute = (route: string) => (setRoute(route), go(id, 'rutas'))
   const toRule = (at: RulePlace) => (setRule(at), go(id, 'reglas'))
+  const toHoneypot = (visit: string | null) => (setVisitor(visit), go(id, 'honeypot'))
+  const tabs = TABS.filter(([tab]) => tab !== 'honeypot' || project.honeypot)
+  const pendingRules = suggested.of === place ? suggested.list : []
   // los filtros son de un proyecto
   const other = (server: string, app: string, tab: Tab) => (setFilters(START), open(server, app, tab, START))
   // un agente anterior no entiende un filtro con varias opciones
@@ -242,7 +262,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         aria-label={tr('Secciones', 'Sections')}
         className="flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none]"
       >
-        {TABS.map(([tab, label]) => (
+        {tabs.map(([tab, label]) => (
           <button
             key={tab}
             type="button"
@@ -251,6 +271,7 @@ function Panel({ onExit }: { onExit: () => void }) {
             className={`h-11 shrink-0 border-b-2 text-[14px] transition-colors focus-visible:text-accent focus-visible:outline-none ${tab === at.tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}
           >
             {label}
+            {tab === 'reglas' && pendingRules.length > 0 && <span title={tr('Garita te sugiere reglas', 'Garita suggests rules')} className="ml-1.5 inline-block rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[17px] text-white">{pendingRules.length}</span>}
           </button>
         ))}
       </nav>
@@ -280,18 +301,19 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'trafico' && <TrafficPage project={project} onFind={(f) => toStream(f)} />}
         {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={filters.stream} onWanted={setWanted} several={several} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'rutas' && <Routes project={project} first={route} onFirst={() => setRoute(null)} find={find} onStream={(f) => toStream(f)} />}
-        {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} several={several} />}
+        {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} several={several} onHoneypot={toHoneypot} />}
+        {at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} reload={load} />}
         {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} several={several} find={filters.auditoria} setFind={setAudit} />}
         {at.tab === 'configuracion' && <SettingsPage part={at.part} agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
-        {at.tab === 'reglas' && <Rules project={project} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}
+        {at.tab === 'reglas' && <Rules project={project} agent={agent.id} suggested={pendingRules} onSuggested={() => void askSuggestions()} onHoneypot={() => toHoneypot(null)} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}
       </main>
       {finding && (
         <Finder
           home={home}
           agent={agent.id}
           project={project}
-          tabs={[...TABS, ...MORE]}
+          tabs={[...tabs, ...MORE]}
           onTab={(tab) => go(id, tab)}
           onAttacks={find}
           onStream={toStream}

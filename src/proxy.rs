@@ -5,7 +5,9 @@ use crate::{
     config::App,
     engine::{Engine, Request as Check, Screen, Verdict},
     files::Scanner,
+    honeypot::{self, Caller},
     identity::{self, Session},
+    ip,
     rules::{Hit, MAX_BODY},
     stats::Seen,
 };
@@ -180,7 +182,12 @@ impl Proxy {
             res
         };
         if verdict != Verdict::Pass {
-            return end(seen, refuse(verdict, html));
+            if !self.engine.lures(app) {
+                return end(seen, refuse(verdict, html));
+            }
+            let sent = taste(req.into_body()).await;
+            let res = self.turn_away(&check, &seen, verdict, Some(&sent)).await;
+            return end(seen, res);
         }
         if private {
             return end(seen, answer(StatusCode::NOT_FOUND, html));
@@ -224,7 +231,9 @@ impl Proxy {
                     if let Some((verdict, found)) = self.engine.check_body(&check, &text, form) {
                         if verdict != Verdict::Pass {
                             drain(body);
-                            return end(found, refuse(verdict, html));
+                            let res = self.turn_away(&check, &found, verdict, Some(&start));
+                            let res = res.await;
+                            return end(found, res);
                         }
                         seen = found;
                     }
@@ -242,7 +251,9 @@ impl Proxy {
                         let (verdict, found) = self.engine.found(&check, screen, hit);
                         if verdict != Verdict::Pass {
                             drain(body);
-                            return end(found, refuse(verdict, html));
+                            let res = self.turn_away(&check, &found, verdict, Some(&start));
+                            let res = res.await;
+                            return end(found, res);
                         }
                         seen = found;
                     }
@@ -285,7 +296,9 @@ impl Proxy {
             read.as_deref().map(|b| &b[..b.len().min(CUSTOM_BODY)]),
         ) {
             if verdict != Verdict::Pass {
-                return end(found, refuse(verdict, html));
+                let res = self.turn_away(&check, &found, verdict, read.as_deref());
+                let res = res.await;
+                return end(found, res);
             }
             seen = found;
         }
@@ -334,7 +347,9 @@ impl Proxy {
             };
             if verdict != Verdict::Pass {
                 answered();
-                return end(found, refuse(verdict, html));
+                let res = self.turn_away(&check, &found, verdict, read.as_deref());
+                let res = res.await;
+                return end(found, res);
             }
             seen = found;
         }
@@ -373,6 +388,84 @@ impl Proxy {
             .answered(&check, res.status().as_u16(), read.as_deref());
         end(seen, res.map(|b| b.boxed()))
     }
+
+    /// Rechaza: con la página de siempre o, si al proyecto le sirve y a la petición le toca, con el honeypot. A la app no
+    /// le llega ninguna de las dos.
+    async fn turn_away(
+        &self,
+        check: &Check<'_>,
+        seen: &Seen,
+        verdict: Verdict,
+        sent: Option<&[u8]>,
+    ) -> Out {
+        let no_headers = HeaderMap::new();
+        let headers = check.headers.unwrap_or(&no_headers);
+        let honest = || refuse(verdict, wants_html(headers));
+        let body = sent.map(|b| &b[..b.len().min(honeypot::BODY)]);
+        let read = body.and_then(|b| Some(body::reader(headers)?.text(b)));
+        let Some(bite) = self.engine.lure(check, seen, read.as_deref()) else {
+            return honest();
+        };
+        let net = ip::client_net(check.ip);
+        let slot = self.engine.honeypot.slot(net);
+        let shown = headers.iter().map(|(name, value)| {
+            let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            (name.as_str().to_string(), value)
+        });
+        let caller = Caller {
+            app: &check.app.id,
+            private: check.app.private,
+            net,
+            method: check.method,
+            uri: check.uri,
+            agent: check.agent,
+            host: text(headers, "host"),
+            headers: shown.collect(),
+            body,
+        };
+        let said = self.engine.honeypot.answer(&caller, &bite, slot.is_some());
+        let Some(said) = said else {
+            return honest();
+        };
+        self.engine.sprung(check, seen, said.key, said.new);
+        if slot.is_some() && !said.wait.is_zero() {
+            // al apagar no se espera a nadie
+            let mut closed = crate::drain::watch();
+            tokio::select! {
+                () = tokio::time::sleep(said.wait) => {}
+                _ = closed.wait_for(|closed| *closed) => {}
+            }
+        }
+        let status = StatusCode::from_u16(said.fake.status).unwrap_or(StatusCode::NOT_FOUND);
+        let mut res = full(status, said.fake.kind, said.fake.body);
+        let headers = res.headers_mut();
+        // que ninguna caché le muestre esto a otra persona, ni un buscador lo guarde
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));
+        res
+    }
+}
+
+/// El comienzo de lo que manda alguien a quien ya se rechazó, sin esperarlo mucho; lo demás se bota.
+async fn taste(mut body: Incoming) -> Bytes {
+    let mut start = BytesMut::new();
+    let read = async {
+        while start.len() < honeypot::BODY {
+            match body.frame().await {
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        start.extend_from_slice(&data);
+                    }
+                }
+                _ => break,
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), read).await;
+    if !body.is_end_stream() {
+        drain(body);
+    }
+    start.freeze()
 }
 
 /// Lo que ve una regla propia: con 1 MB no le alcanzaría el tiempo.

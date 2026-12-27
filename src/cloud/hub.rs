@@ -129,7 +129,7 @@ impl Hub {
     }
 
     /// Atiende la conexión de un agente hasta que se corte. `alert` manda un aviso y dice si pudo; `about_ip` contesta lo
-    /// de la reputación.
+    /// de la reputación, y recibe lo del honeypot.
     pub async fn serve(
         &self,
         agent: &str,
@@ -172,7 +172,7 @@ impl Hub {
                             }
                         }
                         Ok(Said::Alert { id, alert: found }) => alert(line.clone(), id, found),
-                        Ok(said @ (Said::Reputation { .. } | Said::Report { .. })) => {
+                        Ok(said @ (Said::Reputation { .. } | Said::Report { .. } | Said::Lesson(_))) => {
                             if minute.elapsed() > Duration::from_secs(60) {
                                 (minute, asked) = (Instant::now(), 0);
                             }

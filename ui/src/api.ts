@@ -88,6 +88,8 @@ export type Attack = Origin & {
   sample: string
   action: 'blocked' | 'denied' | 'monitored'
   case?: Case
+  /** Lo que hizo después en el honeypot (`Visit`) */
+  visit?: string
 }
 /** Lo que el equipo dice de un ataque: no cambia lo que se bloquea. */
 export type Case = { closed: boolean; note: string; by: string; at: number }
@@ -157,6 +159,8 @@ export type Home = {
 }
 export type Me = {
   email: string
+  /** Publica reglas sugeridas para todos */
+  reviewer?: boolean
   at: number
   /** Códigos de respaldo que quedan; `null` = sin verificación en dos pasos */
   mfa: number | null
@@ -174,6 +178,8 @@ export type Project = {
   photo?: boolean
   hosts: string[]
   proxied: boolean
+  /** Tiene prendido el honeypot; un agente anterior a la 1.11.0 no lo dice */
+  honeypot?: boolean
   /** No guarda la IP ni la ubicación de quien visita */
   private: boolean
   mode: Mode
@@ -316,7 +322,7 @@ export type Trial = {
   faults: number
   last: Fault | null
 }
-export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Nanosegundos que suma cada regla a una solicitud; un agente viejo no lo dice */ costs?: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
+export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez por usuario */ single: string[]; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Las que contesta el honeypot; un agente viejo no lo dice */ honeypot?: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Nanosegundos que suma cada regla a una solicitud; un agente viejo no lo dice */ costs?: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
 export type Amount = { value: number; normal: number; min: number; max: number }
 export type Rule = {
   id: string

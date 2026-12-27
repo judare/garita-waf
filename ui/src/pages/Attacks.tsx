@@ -77,6 +77,7 @@ export function Attacks(p: {
   nameOf: (app: string) => string
   /** El agente entiende un filtro con varias opciones */
   several: boolean
+  onHoneypot: (visit: string) => void
 }) {
   const { app, search, setSearch, nameOf } = p
   const [adding, setAdding] = useState(false)
@@ -276,6 +277,7 @@ export function Attacks(p: {
           onSameIp={(ip) => setSearch({ ...ANYTHING, logged: '1', q: ip })}
           onChange={() => void reload()}
           cases={caseActions}
+          onHoneypot={p.onHoneypot}
           onClose={() => setOpen(null)}
         />
       )}
@@ -566,7 +568,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
   )
 }
 
-function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: CaseActions | null; i: Item; app: string; nameOf: (app: string) => string; onSameIp: (ip: string) => void; onChange: () => void; onClose: () => void }) {
+function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: CaseActions | null; i: Item; app: string; nameOf: (app: string) => string; onHoneypot: (visit: string) => void; onSameIp: (ip: string) => void; onChange: () => void; onClose: () => void }) {
   const { i, app, onClose } = p
   const solo = useSolo()
   const [network, setNetwork] = useState(false)
@@ -629,6 +631,16 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
         )}
         {e?.case && <Prop label={tr('Caso', 'Case')}>{`${e.case.closed ? tr('Resuelto', 'Resolved') : tr('Abierto', 'Open')} · ${[e.case.by, ago(e.case.at)].filter(Boolean).join(', ')}`}</Prop>}
       </dl>
+      {e?.visit && (
+        <button type="button" onClick={() => p.onHoneypot(e.visit!)} className="mt-4 flex w-full items-center gap-3 rounded-[12px] bg-accent/[.1] px-4 py-3 text-left transition-colors hover:bg-accent/[.15]">
+          <KindIcon kind="honeypot" className="h-[20px] w-[20px] shrink-0 text-accent" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-semibold leading-5">{tr('Siguió en el honeypot', 'It went on in the honeypot')}</span>
+            <span className="block text-[12.5px] leading-5 text-ink-3">{tr('Mira qué buscaba y todo lo que mandó', 'See what it was after and everything it sent')}</span>
+          </span>
+          <span aria-hidden className="text-[15px] text-accent">→</span>
+        </button>
+      )}
       {e && p.cases && (
         <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">
           <TextButton

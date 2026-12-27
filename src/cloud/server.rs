@@ -5,6 +5,7 @@ use super::{
     Cloud,
     files::{FILES, FLAGS, HTML, LANDING, LANDING_EN},
     hub::{Failed, Line},
+    lessons::Input,
     mail, mfa,
     team::{self, Role},
     users,
@@ -14,7 +15,7 @@ use crate::{
     audit::Author,
     proxy::{Out, full},
     store::{HOUR, MINUTE},
-    wire::{OFFERS, Order, REPUTATION, Said, sha256},
+    wire::{OFFERS, Order, Said, sha256},
 };
 use http_body_util::{BodyExt, Limited};
 use hyper::{
@@ -28,6 +29,10 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 const JSON: &str = "application/json; charset=utf-8";
+/// Lo que sabe hacer este cloud (`wire::REPUTATION`, `wire::LESSONS`).
+const CAN: &str = "reputation,lessons";
+/// Lo que un agente cuenta de su honeypot en una hora.
+const LESSONS: usize = 60;
 /// Lo que un panel pide en un minuto. Stream pregunta cada segundo o dos.
 pub(super) const ASKS: usize = 1200;
 pub const BAD: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Datos inválidos");
@@ -352,11 +357,18 @@ impl Server {
             let Ok(io) = upgrade.await else { return };
             let (id, send) = (agent.id.clone(), cloud.clone());
             let (reputation, user) = (cloud.reputation.clone(), agent.user.clone());
+            let heard = cloud.clone();
             let alert = move |line, once, alert| send_alert(&send, &agent.id, line, once, alert);
             let about_ip = move |said| match said {
                 Said::Reputation { ip } => reputation.of(&ip).map(Order::Reputation),
                 Said::Report { ip, kind } => {
                     reputation.report(&user, &ip, &kind);
+                    None
+                }
+                Said::Lesson(lesson) => {
+                    if (heard.users.gate("lección", &user, LESSONS, HOUR)).is_ok() {
+                        heard.lessons.hear(&user, lesson);
+                    }
                     None
                 }
                 _ => None,
@@ -380,7 +392,7 @@ impl Server {
                 headers.insert(name, value);
             }
         }
-        headers.insert(OFFERS, HeaderValue::from_static(REPUTATION));
+        headers.insert(OFFERS, HeaderValue::from_static(CAN));
         res
     }
 
@@ -422,6 +434,20 @@ impl Server {
         }
         let user = users.who(&token);
         let user = user.ok_or((StatusCode::UNAUTHORIZED, "Inicia sesión"))?;
+        if matches!(
+            action,
+            "lessons"
+                | "publish-suggestion"
+                | "drop-lesson"
+                | "withdraw-suggestion"
+                | "suggestions"
+                | "accept-suggestion"
+                | "dismiss-suggestion"
+        ) {
+            users.gate("panel", &user.id, ASKS, MINUTE)?;
+            let said = self.lessons(action, read(&body)?, &user, client.to_string());
+            return Ok(answer(said.await));
+        }
         if let Some(reply) = self.own(action, &body, &user, token).await {
             return Ok(answer(reply));
         }
@@ -610,6 +636,87 @@ impl Server {
         let cloud = self.cloud.clone();
         aside(move || cloud.users.set_icon(&agent, &app, image.as_deref())).await??;
         Ok(json!({}))
+    }
+
+    /// ¿Publica reglas para todos?
+    fn reviews(&self, user: &users::User) -> bool {
+        let mut all = self.cloud.config.reviewers.iter();
+        all.any(|r| r.trim().eq_ignore_ascii_case(&user.email))
+    }
+
+    /// Lo que se aprende de los honeypots: quien revisa lo publica, y quien administra un proyecto lo acepta.
+    async fn lessons(&self, action: &str, input: Input, user: &users::User, ip: String) -> Reply {
+        let lessons = &self.cloud.lessons;
+        let done = |()| json!({});
+        if matches!(
+            action,
+            "lessons" | "publish-suggestion" | "drop-lesson" | "withdraw-suggestion"
+        ) {
+            if !self.reviews(user) {
+                return Err((StatusCode::FORBIDDEN, "Solo lo ve quien revisa las reglas"));
+            }
+            return match action {
+                "lessons" => Ok(lessons.review()),
+                "drop-lesson" => lessons.drop_lesson(&input.id).map(done),
+                "withdraw-suggestion" => lessons.withdraw(&input.id).map(done),
+                _ => {
+                    let code = input.code.clone();
+                    if code.len() > 20_000 {
+                        return Err(BAD);
+                    }
+                    if let Err(fault) = aside(move || crate::scripts::check(&code)).await? {
+                        return Ok(json!({ "fault": fault }));
+                    }
+                    let id = lessons.publish(input)?;
+                    println!(
+                        "{}",
+                        json!({ "level": "info", "msg": "regla sugerida", "user": user.id, "id": id })
+                    );
+                    Ok(json!({ "id": id }))
+                }
+            };
+        }
+        let role = self.cloud.users.role(&user.id, &input.agent, &input.app)?;
+        let manages = role.is_none_or(|r| r == Role::Admin);
+        if action == "suggestions" {
+            let list = match manages {
+                true => lessons.waiting(&input.agent, &input.app),
+                false => vec![],
+            };
+            return Ok(json!({ "suggestions": list }));
+        }
+        if !manages {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Solo lo decide quien administra el proyecto",
+            ));
+        }
+        let found = lessons
+            .get(&input.id)
+            .ok_or((StatusCode::NOT_FOUND, "Esa sugerencia ya no está"))?;
+        if action == "dismiss-suggestion" {
+            return lessons.choose(&input, false).map(done);
+        }
+        let author = Author {
+            by: user.email.clone(),
+            via: "panel".into(),
+            ip,
+        };
+        // empieza sin detener nada: lo que en otra parte es un ataque, aquí puede ser de la app
+        let mode = input.mode.unwrap_or(crate::config::Mode::Monitor);
+        let body = json!({ "app": input.app, "name": found.name, "code": found.code, "conditions": null, "mode": mode });
+        let (status, said) = self
+            .pass(&input.agent, "set-custom", body.to_string(), author)
+            .await?;
+        let said: Value = serde_json::from_str(&said).unwrap_or_default();
+        if status != 200 || !said["id"].is_string() {
+            return Err((
+                StatusCode::CONFLICT,
+                "El servidor no la recibió: puede que ya haya una regla con ese nombre, o demasiadas",
+            ));
+        }
+        lessons.choose(&input, true)?;
+        Ok(json!({ "id": said["id"] }))
     }
 
     async fn send_invite(&self, input: &Team, user: &users::User) -> Reply {
@@ -911,6 +1018,7 @@ impl Server {
             return Ok(json!({
                 "email": user.email,
                 "at": user.at,
+                "reviewer": self.reviews(&user),
                 "mfa": user.mfa.as_ref().map(|m| m.backup.len()),
                 "sessions": sessions,
             }));

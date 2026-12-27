@@ -10,7 +10,7 @@ use crate::{
     engine::Engine,
     reputation,
     store::{now, replace},
-    wire::{LARGEST, OFFERS, Order, REPUTATION, Said, Score},
+    wire::{LARGEST, LESSONS, OFFERS, Order, REPUTATION, Said, Score},
 };
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
@@ -177,7 +177,8 @@ struct Desk {
 }
 
 impl Desk {
-    fn open(data: &Path, say: mpsc::Sender<Said>) -> std::io::Result<Self> {
+    /// `learns` = el cloud también recibe lo del honeypot
+    fn open(data: &Path, say: mpsc::Sender<Said>, learns: bool) -> std::io::Result<Self> {
         let path = reputation::door(data);
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path)?;
@@ -193,7 +194,7 @@ impl Desk {
                     continue;
                 };
                 while open.try_join_next().is_some() {}
-                open.spawn(attend(stream, say.clone(), news.subscribe()));
+                open.spawn(attend(stream, say.clone(), news.subscribe(), learns));
             }
         });
         Ok(Self {
@@ -210,14 +211,25 @@ impl Drop for Desk {
     }
 }
 
-async fn attend(stream: UnixStream, say: mpsc::Sender<Said>, mut news: broadcast::Receiver<Score>) {
+async fn attend(
+    stream: UnixStream,
+    say: mpsc::Sender<Said>,
+    mut news: broadcast::Receiver<Score>,
+    learns: bool,
+) {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     loop {
         tokio::select! {
             line = lines.next_line() => {
                 let Ok(Some(line)) = line else { return };
-                if let Ok(said @ (Said::Reputation { .. } | Said::Report { .. })) = serde_json::from_str(&line)
+                let fits = match serde_json::from_str(&line) {
+                    Ok(said @ (Said::Reputation { .. } | Said::Report { .. })) => Some(said),
+                    // uno viejo cortaría
+                    Ok(said @ Said::Lesson(_)) if learns => Some(said),
+                    _ => None,
+                };
+                if let Some(said) = fits
                     && say.send(said).await.is_err()
                 {
                     return;
@@ -275,8 +287,9 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
     let (say, mut said) = mpsc::channel::<Said>(TOGETHER);
     let few = Arc::new(Semaphore::new(TOGETHER));
     let offers = hello.headers().get(OFFERS).and_then(|v| v.to_str().ok());
-    let desk = match offers.is_some_and(|o| o.split(',').any(|o| o.trim() == REPUTATION)) {
-        true => match Desk::open(data, say.clone()) {
+    let offers = |what| offers.is_some_and(|o| o.split(',').any(|o| o.trim() == what));
+    let desk = match offers(REPUTATION) {
+        true => match Desk::open(data, say.clone(), offers(LESSONS)) {
             Ok(desk) => Some(desk),
             // lo demás del panel sirve igual
             Err(e) => {

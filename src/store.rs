@@ -197,6 +197,8 @@ pub struct AppSettings {
     pub amounts: HashMap<String, u32>,
     /// Rutas falsas: quien pida una queda bloqueado (`rules::trapped`)
     pub traps: Vec<String>,
+    /// Las que contesta el honeypot en vez de la app, si está prendido (`rules::HONEYPOT`)
+    pub honeypot: Vec<String>,
     /// `POST /v1/auth/*` → lo especial de esa ruta
     pub routes: BTreeMap<String, RouteSettings>,
     pub custom: Vec<Custom>,

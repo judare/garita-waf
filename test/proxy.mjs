@@ -500,6 +500,42 @@ try {
     ok("página de error propia", r.status === 200 && r.text.includes("Esta página no existe"));
   }
 
+  {
+    // el honeypot: a quien queda bloqueado se le sigue la corriente, y a nadie más
+    const say = async (action, data = {}) => (await api(action, data)).json();
+    const fromApp = (x) => x.text.includes('"sha"');
+    ok("sin prender, todo sigue igual", (await call("/.env", { ip: "81.1.1.1" })).status === 403 && !(await say("apps")).apps.find((x) => x.id === "a").honeypot);
+    ok("solo se prende o se apaga", (await api("set-rule", { id: "honeypot", mode: "monitor" })).status === 400 && (await api("set-rule", { id: "honeypot", mode: "block" })).status === 200 && (await say("apps")).apps.find((x) => x.id === "a").honeypot);
+    ok("una ruta de la app no se puede poner", (await api("set-honeypot", { routes: ["/stream"] })).status === 409 && (await api("set-honeypot", { routes: ["/panel-viejo/*"] })).status === 200);
+    const env = await call("/.env", { ip: "81.1.1.2" });
+    ok("un .env falso, que no se guarda en ninguna caché", env.status === 200 && /AWS_ACCESS_KEY_ID=AKIA/.test(env.text) && env.headers["cache-control"] === "no-store" && !fromApp(env), env.text.slice(0, 200));
+    const [again, others] = await Promise.all([call("/.env", { ip: "81.1.1.2" }), call("/.env", { ip: "81.1.1.3" })]);
+    ok("el mismo para él, otro para los demás", again.text === env.text && others.status === 200 && others.text !== env.text);
+    await api("block", { ip: "81.1.1.4", minutes: 60, note: "" });
+    r = await call("/x", { ip: "81.1.1.4", headers: { "sec-fetch-mode": "navigate" } });
+    ok("una persona en una IP bloqueada ve que no responde", r.status === 503 && !fromApp(r), r.text.slice(0, 200));
+    r = await call("/?id=1%20union%20select%20user,pass%20from%20users", { ip: "81.1.1.4" });
+    ok("bloqueada por lo que sea, si ataca le contesta el honeypot", r.status !== 403 && !fromApp(r), r.status);
+    ok("los demás pasan igual", fromApp(await call("/x", { ip: "81.1.1.5" })) && fromApp(await call("/login", { ip: "81.1.1.5", method: "POST", body: '{"user":"ana","password":"mi-clave"}', headers: { "content-type": "application/json" } })));
+    r = await call("/panel-viejo/entrar", { ip: "81.1.1.6" });
+    ok("una ruta del honeypot no llega a la app, ni bloquea", !fromApp(r) && r.status !== 403 && fromApp(await call("/x", { ip: "81.1.1.6" })), r.text.slice(0, 200));
+    ok("otro proyecto sin honeypot rechaza", (await call("/.env", { ip: "81.1.1.7", host: "who.co" })).status === 403);
+    const key = env.text.match(/AKIA\w+/)[0];
+    await call("/x", { ip: "81.1.1.8", headers: { "x-api-key": key } });
+    ok("una llave señuelo bloquea desde donde sea", (await say("blocks")).blocks.some((b) => b.ip === "81.1.1.8" && b.rule === "honeypot-key"));
+    const seen = await say("honeypot"), visit = seen.visits.find((v) => v.ip === "81.1.1.2");
+    ok("la visita, y quién usó su llave", seen.on && visit?.count === 2 && visit.goals.secrets && visit.used[0]?.ip === "81.1.1.8" && seen.total.used === 1, visit);
+    r = await say("honeypot-visit", { id: visit.id });
+    ok("con lo que mandó y lo que se le dio", r.requests.length === 2 && r.requests[0].url === "/.env" && r.requests[0].reply === "env", r);
+    ok("la de otro proyecto no se ve", (await api("honeypot-visit", { app: "who", id: visit.id })).status === 404);
+    const person = seen.visits.find((v) => v.ip === "81.1.1.4");
+    ok("de la persona no queda nada más que la ruta", (await say("honeypot-visit", { id: person.id })).requests[0].headers.length === 0);
+    ok("Ataques dice que hay más", (await say("events", { q: "81.1.1.2" })).events.some((e) => e.visit === visit.id));
+    ok("borrarlo", (await say("clear-honeypot")).gone > 3 && !(await say("honeypot")).visits.length);
+    await api("set-rule", { id: "honeypot", mode: "off" });
+    ok("apagado rechaza como antes", (await call("/.env", { ip: "81.1.1.9" })).status === 403);
+  }
+
   const keep = new http.Agent({ keepAlive: true, maxSockets: 50 });
   const t = Date.now(), n = 5000;
   const out = await Promise.all(Array.from({ length: 50 }, async (_, k) => { let bad = 0; for (let i = 0; i < n / 50; i++) bad += (await call("/x", { agent: keep, ip: `10.0.${k}.1` })).status !== 200; return bad; }));

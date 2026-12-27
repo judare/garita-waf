@@ -49,7 +49,7 @@ function stagesOf(p: Project, value: Rules): Stage[] {
   const id = (...ids: string[]) => pick((r) => ids.includes(r.id))
   const kind = (...kinds: string[]) => pick((r) => kinds.includes(r.kind))
 
-  const known = ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'errors', 'file']
+  const known = ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'errors', 'file', 'honeypot']
   const patterns = pick((r) => !known.includes(r.kind) && (r.id !== 'trap' || value.traps.length > 0))
   /** Un botón por tipo, con sus reglas adentro. */
   const byKind = (list: Rule[], top: Mode): Chip[] =>

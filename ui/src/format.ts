@@ -25,6 +25,7 @@ export const KINDS: Record<string, string> = {
   country: tr('País', 'Country'),
   network: tr('Proveedor', 'Provider'),
   reputation: tr('Mala reputación', 'Bad reputation'),
+  honeypot: 'Honeypot',
   custom: tr('Regla propia', 'Custom rule'),
   identity: tr('Cuenta', 'Account'),
   bot: 'Bot',
@@ -66,6 +67,9 @@ const ACCOUNT_TAGS: Record<string, string> = {
   'reputation-deny-reports': tr('Reputación: reportes para rechazar', 'Reputation: reports to reject'),
   'reputation-block': tr('Reputación: puntaje para bloquear', 'Reputation: score to block'),
   'reputation-block-reports': tr('Reputación: reportes para bloquear', 'Reputation: reports to block'),
+  'honeypot-route': tr('Ruta del honeypot', 'Honeypot route'),
+  'honeypot-key': tr('Usó una llave señuelo', 'Used a decoy key'),
+  'honeypot-new': tr('Algo nuevo en el honeypot', 'Something new in the honeypot'),
   behavior: tr('Red neuronal', 'Neural network'),
   'behavior-deny': tr('Red neuronal: rechazar desde', 'Neural network: reject from'),
   'behavior-cpu': tr('Red neuronal: CPU máxima', 'Neural network: most CPU'),
@@ -76,7 +80,7 @@ const ACCOUNT_TAGS: Record<string, string> = {
 /** Una regla sin su descripción a la mano: la de una cuenta, un tipo, o el nombre que se le puso. */
 export const ruleName = (id: string) => ACCOUNT_TAGS[id] ?? kindName(id)
 /** Qué fue un ataque: el tipo y, si es de una cuenta, por qué. */
-export const attackName = (o: { kind: string; rule: string }) => (o.kind === 'identity' && ACCOUNT_TAGS[o.rule]) || kindName(o.kind)
+export const attackName = (o: { kind: string; rule: string }) => (['identity', 'honeypot'].includes(o.kind) && ACCOUNT_TAGS[o.rule]) || kindName(o.kind)
 export const tagName = (r: Pick<Live, 'tag' | 'kind' | 'rule'>) =>
   r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : r.kind === 'behavior' ? KINDS.behavior! : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? kindName(r.kind) : TAGS[r.tag]
 

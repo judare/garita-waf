@@ -890,13 +890,18 @@ pub fn covers(trap: &str, path: &str) -> bool {
     }
 }
 
-pub fn trapped(uri: &str, traps: &[String]) -> Option<Hit> {
-    if traps.is_empty() {
+/// La de estas rutas en la que cae la petición.
+pub fn within<'a>(uri: &str, list: &'a [String]) -> Option<&'a String> {
+    if list.is_empty() {
         return None;
     }
     let path = decode(uri.split('?').next().unwrap_or(""), false).replace('\\', "/");
     let path = trap_path(&path);
-    traps.iter().find(|t| covers(t, &path)).map(|t| Hit {
+    list.iter().find(|t| covers(t, &path))
+}
+
+pub fn trapped(uri: &str, traps: &[String]) -> Option<Hit> {
+    within(uri, traps).map(|t| Hit {
         rule: find(TRAP).expect("está en la lista"),
         part: Part::Path,
         sample: t.clone(),
@@ -928,6 +933,12 @@ pub const COUNTRY: &str = "country";
 pub const NETWORK: &str = "network";
 /// Mala fama según el servicio de Garita (`reputation.rs`). Apagada: prenderla manda allá cada IP que llega.
 pub const REPUTATION: &str = "reputation";
+/// Seguirle la corriente a quien quedó bloqueado (`honeypot.rs`). Apagada: prenderla le cuenta a Garita lo nuevo que llegue.
+pub const HONEYPOT: &str = "honeypot";
+/// Las tres cosas del honeypot que quedan en Ataques: pidió una de sus rutas, usó una llave señuelo, mandó algo nuevo.
+pub const BAIT: &str = "honeypot-route";
+pub const DECOY: &str = "honeypot-key";
+pub const NOVEL: &str = "honeypot-new";
 /// Desde qué puntaje y con cuántos reportes se rechaza o se bloquea: hacen falta los dos.
 pub const DENY_SCORE: &str = "reputation-deny";
 pub const DENY_REPORTS: &str = "reputation-deny-reports";
@@ -1078,7 +1089,7 @@ pub const ORIGINS: [Origin; 2] = [
 
 /// Cómo está una regla mientras no se cambie en el panel. `None` = no existe.
 pub fn default_mode(id: &str) -> Option<Mode> {
-    if [COUNTRY, REPUTATION].contains(&id) {
+    if [COUNTRY, REPUTATION, HONEYPOT].contains(&id) {
         return Some(Mode::Off);
     }
     if id == SIZE {
@@ -1168,6 +1179,8 @@ pub fn ban_days(rule: &str, kind: &str, body: bool) -> Option<u64> {
     match kind {
         "rce" | "tool" => None,
         "sqli" | "traversal" | "operator" | "mongo" | "redis" | "elastic" => Some(30),
+        // nadie tiene una sin habérsela llevado
+        _ if rule == DECOY => Some(30),
         "probe" | "xss" | "file" | "tor" => Some(7),
         _ if rule == "bot-fake" => Some(7),
         _ => Some(1),

@@ -3,6 +3,7 @@
 
 pub mod files;
 pub mod hub;
+pub mod lessons;
 pub mod mail;
 pub mod mcp;
 pub mod mfa;
@@ -60,6 +61,10 @@ pub struct Config {
     /// De dónde salen las listas de IP malas
     #[serde(default)]
     pub reputation: ReputationConfig,
+    /// Los correos de quienes revisan lo que llega de los honeypots y publican reglas para todos (`lessons.rs`). Sin
+    /// `mail` nadie confirma su correo: crea esa cuenta antes de abrir el registro
+    #[serde(default)]
+    pub reviewers: Vec<String>,
 }
 
 /// Cada lista con su dirección; vacía = no se usa.
@@ -133,6 +138,7 @@ pub struct Cloud {
     pub hub: Hub,
     pub mailer: Option<Arc<Mailer>>,
     pub reputation: Arc<reputation::Reputation>,
+    pub lessons: lessons::Lessons,
     pub geo: Geo,
     /// La última versión publicada; `None` mientras no se sepa
     latest: Arc<Mutex<Option<String>>>,
@@ -165,6 +171,7 @@ impl Cloud {
                 &config.data_dir,
                 &config.reputation,
             )),
+            lessons: lessons::Lessons::open(&config.data_dir)?,
             geo: Geo::new(config.geo_db.clone()),
             latest: Arc::default(),
             looked: AtomicU64::new(0),
@@ -197,6 +204,7 @@ impl Cloud {
         self.users.sweep();
         self.look();
         self.reputation.tick();
+        self.lessons.tick();
         self.geo.refresh();
         let (mut here, mut gone, mut back) = (vec![], vec![], vec![]);
         // recién prendido, nadie ha alcanzado a conectarse

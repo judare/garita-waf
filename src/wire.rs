@@ -52,11 +52,27 @@ pub enum Said {
         ip: String,
         kind: String,
     },
+    /// Algo que el honeypot vio y ninguna regla conocía, o la regla que alguien sacó de ahí
+    Lesson(Lesson),
+}
+
+/// Lo que se aprende de un ataque: qué mandaron. Nunca de quién es el proyecto, ni la IP, ni claves.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lesson {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub body: String,
+    pub agent: String,
+    /// La regla que se le hizo, si ya hay una (`scripts.rs`)
+    pub code: String,
 }
 
 /// El encabezado con lo que sabe hacer el cloud, y lo que trae.
 pub const OFFERS: &str = "x-garita-offers";
 pub const REPUTATION: &str = "reputation";
+pub const LESSONS: &str = "lessons";
 
 /// Qué tan mala es una IP (`cloud/reputation.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

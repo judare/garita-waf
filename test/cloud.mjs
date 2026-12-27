@@ -29,7 +29,7 @@ const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).
 
 const URL_ = "http://127.0.0.1:5810/garita";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreviewers=["Beto@x.co"]\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
 const running = new Set();
 const run = (bin, args, env) => {
   const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
@@ -249,6 +249,43 @@ try {
   ok("los umbrales se revisan", (await setAmount("reputation-deny", 101)).status === 400 && (await setAmount("reputation-deny", 0)).status === 400);
   await setRule("off");
   await setRule("off", hers);
+
+  // de un honeypot a una regla para todos, si cada quien la acepta
+  {
+    const T = { agent: id, app: "tienda" };
+    const honeypot = (mode) => api("set-rule", { app: "tienda", id: "honeypot", mode }, mine);
+    ok("solo revisa quien está en la lista", (await api("lessons", {}, me)).status === 403 && (await api("publish-suggestion", { name: "X", about: "x", about_en: "x", code: "return false" }, me)).status === 403 && (await api("me", {}, me)).reviewer === false && (await api("me", {}, other)).reviewer === true);
+    await honeypot("block");
+    await uno.visit("/.env", "7.8.8.8");
+    await uno.visit("/raro/aparato.cgi?cmd=reiniciar-todo", "7.8.8.8");
+    const visit = (await api("honeypot", { app: "tienda" }, mine)).visits[0];
+    const odd = (await api("honeypot-visit", { app: "tienda", id: visit.id }, mine)).requests.at(-1);
+    const code = "return request.path === '/raro/aparato.cgi' && request.query.cmd ? ban('aparato') : null";
+    ok("de una visita sale una regla", !!(await api("set-custom", { app: "tienda", name: "Mía", code, conditions: null, mode: "monitor", from: { visit: visit.id, at: odd.at } }, mine)).id);
+    r = await until(async () => { const l = await api("lessons", {}, other); return l.lessons?.some((h) => h.codes.length) && l; });
+    const heard = r?.lessons?.find((h) => h.codes.length);
+    ok("el cloud la aprende sin saber de quién", heard?.lesson.path === "/raro/aparato.cgi" && heard.codes[0] === code && heard.accounts === 1 && !/7\.8\.8|a\.co|ana@|tienda/i.test(JSON.stringify(r)), r);
+    ok("un código dañado no se publica", !!(await api("publish-suggestion", { name: "X", about: "x", about_en: "x", code: "return (" }, other)).fault);
+    ok("se publica", !!(await api("publish-suggestion", { id: heard.id, name: "Aparatos raros", about: "Detiene aparatos", about_en: "Stops devices", code }, other)).id);
+    ok("sale de lo que falta por revisar", !(await api("lessons", {}, other)).lessons.some((h) => h.id === heard.id));
+    const waiting = async () => (await api("suggestions", T, me)).suggestions;
+    const [one] = await waiting(), custom = async () => (await api("rules", { app: "tienda" }, mine)).custom;
+    ok("le sale al dueño, y nada cambia en su servidor", one?.name === "Aparatos raros" && !(await custom()).some((c) => c.name === one.name));
+    ok("a otro no", (await api("suggestions", T, other)).status === 400 && (await api("accept-suggestion", { ...T, id: one.id }, other)).status === 400);
+    ok("al aceptarla llega, en prueba", !!(await api("accept-suggestion", { ...T, id: one.id }, me)).id && (await custom()).find((c) => c.name === one.name)?.mode === "monitor" && !(await waiting()).length);
+    const hers = { agent: second.id, app: "tienda" };
+    ok("en el otro servidor se descarta, y no vuelve", (await api("suggestions", hers, other)).suggestions.length === 1 && (await api("dismiss-suggestion", { ...hers, id: one.id }, other)).status === 200 && !(await api("suggestions", hers, other)).suggestions.length);
+    r = (await api("lessons", {}, other)).suggestions[0];
+    ok("quien revisa ve cuántos", r.accepted === 1 && r.dismissed === 1, r);
+    ok("el cloud no guarda de quién era", !/7\.8\.8|ana@|a\.co/.test(readFileSync(join(dir, "cloud/lessons.json"), "utf8")));
+    await setRule("deny");
+    const ill = await until(async () => { const v = await uno.visit("/", "6.6.6.1"); return v.status === 200 && v; });
+    ok("a quien se rechaza por su fama también le contesta el honeypot", ill?.text.includes("/admin/login") && /Disallow: \/backup/.test((await uno.visit("/robots.txt", "6.6.6.1")).text) && (await api("honeypot", { app: "tienda" }, mine)).visits.some((v) => v.ip === "6.6.6.1" && v.why === "reputation" && v.hostile), ill);
+    ok("y a una persona en esa IP, que no responde", (await call("http://127.0.0.1:5820/", { ip: "6.6.6.1", headers: { host: "a.co", "sec-fetch-mode": "navigate" } })).status === 503);
+    ok("con buena fama se entra igual", (await uno.visit("/", "7.1.1.20")).status === 200 && !(await uno.visit("/", "7.1.1.20")).text.includes("/admin/login"));
+    await setRule("off");
+    await honeypot("off");
+  }
 
   // la misma llave en otro servidor, y otra llave
   const copy = dos.connect(key);

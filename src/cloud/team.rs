@@ -67,7 +67,7 @@ const EVERYWHERE: (StatusCode, &str) = (
 );
 pub const VIEWER: (StatusCode, &str) = (StatusCode::FORBIDDEN, "Solo puedes ver este proyecto");
 
-const READS: [&str; 19] = [
+const READS: [&str; 21] = [
     "account",
     "accounts",
     "activity",
@@ -78,6 +78,8 @@ const READS: [&str; 19] = [
     "country-ips",
     "crowds",
     "events",
+    "honeypot",
+    "honeypot-visit",
     "map",
     "networks",
     "overview",
@@ -88,9 +90,10 @@ const READS: [&str; 19] = [
     "traffic",
     "trusted",
 ];
-const EDITS: [&str; 24] = [
+const EDITS: [&str; 26] = [
     "block",
     "block-account",
+    "clear-honeypot",
     "distrust",
     "distrust-account",
     "move-crowd",
@@ -103,6 +106,7 @@ const EDITS: [&str; 24] = [
     "set-crowd",
     "set-custom",
     "set-group",
+    "set-honeypot",
     "set-network",
     "set-normal",
     "set-route",

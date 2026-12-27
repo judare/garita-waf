@@ -54,14 +54,17 @@ const starts = (fields: string[] | null, onPick: (label: string, start: Conditio
   <Examples list={[...STARTS, ...ACCOUNT_STARTS.filter(([field]) => fields?.includes(field)).map(([, label, start]) => [label, start] as const)]} onPick={onPick} />
 )
 
+/** Una nueva que no empieza vacía: sale de una solicitud del honeypot. */
+export type Start = { name: string; conditions: Conditions; from: { visit: string; at: number } }
+
 /** Crear o cambiar una regla propia: con condiciones, o escribiendo el código. */
-export function RuleEditor(p: { app: string; fields: string[] | null; rule: Custom | null; onDone: () => void; onClose: () => void }) {
+export function RuleEditor(p: { app: string; fields: string[] | null; rule: Custom | null; start?: Start; onDone: () => void; onClose: () => void }) {
   const { rule } = p
-  const [name, setName] = useState(rule?.name ?? '')
+  const [name, setName] = useState(rule?.name ?? p.start?.name ?? '')
   const [way, setWay] = useState<'conditions' | 'code'>(rule && !rule.conditions ? 'code' : 'conditions')
-  const [conditions, setConditions] = useState<Conditions>(rule?.conditions ?? EMPTY)
+  const [conditions, setConditions] = useState<Conditions>(rule?.conditions ?? p.start?.conditions ?? EMPTY)
   const [code, setCode] = useState(rule?.code ?? '')
-  const [mode, setMode] = useState<Mode>(rule?.mode ?? 'block')
+  const [mode, setMode] = useState<Mode>(rule?.mode ?? (p.start ? 'monitor' : 'block'))
   const [fault, setFault] = useState<Fault | null>(null)
   const [trial, setTrial] = useState<Trial | null>(null)
   const [busy, setBusy] = useState(false)
@@ -97,7 +100,7 @@ export function RuleEditor(p: { app: string; fields: string[] | null; rule: Cust
     setBusy(false)
   }
   const save = () =>
-    send('set-custom', { id: rule?.id, name, conditions: way === 'code' ? null : conditions, mode }, () => {
+    send('set-custom', { id: rule?.id, name, conditions: way === 'code' ? null : conditions, mode, from: p.start?.from }, () => {
       toast(tr('Regla guardada', 'Rule saved'))
       p.onDone()
       p.onClose()

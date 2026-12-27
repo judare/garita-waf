@@ -10,6 +10,7 @@ use crate::{
     config::Mode,
     engine::Engine,
     geo::Place,
+    honeypot,
     identity::Who,
     ip,
     lists::VPNS,
@@ -34,6 +35,8 @@ use std::{
 };
 
 const PAGE: usize = 50;
+/// Visitas al honeypot en la lista; las demás se buscan.
+const VISITS: usize = 200;
 /// Los ataques que caben en una descarga.
 const EXPORT: usize = 10_000;
 /// Opciones de cada filtro, las más comunes.
@@ -61,9 +64,10 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 24] = [
+const EDITS: [&str; 26] = [
     "block",
     "block-account",
+    "clear-honeypot",
     "distrust",
     "distrust-account",
     "move-crowd",
@@ -77,6 +81,7 @@ const EDITS: [&str; 24] = [
     "set-crowd",
     "set-custom",
     "set-group",
+    "set-honeypot",
     "set-network",
     "set-normal",
     "set-route",
@@ -217,6 +222,15 @@ struct SetCustom {
     #[serde(default)]
     conditions: Value,
     mode: Mode,
+    /// De qué solicitud del honeypot salió: así Garita aprende la regla
+    #[serde(default)]
+    from: Option<FromHoneypot>,
+}
+#[derive(Deserialize)]
+struct FromHoneypot {
+    visit: String,
+    /// Cuál de las de esa visita
+    at: u64,
 }
 #[derive(Deserialize)]
 struct TryCustom {
@@ -307,6 +321,25 @@ struct Remove {
 struct SetTraps {
     app: String,
     traps: Vec<String>,
+}
+#[derive(Deserialize)]
+struct SetHoneypot {
+    app: String,
+    routes: Vec<String>,
+}
+#[derive(Deserialize)]
+struct SearchVisits {
+    app: String,
+    #[serde(default)]
+    q: String,
+    /// Qué buscaban: `secrets`, `wordpress`…
+    #[serde(default)]
+    goal: String,
+}
+#[derive(Deserialize)]
+struct OneVisit {
+    app: String,
+    id: String,
 }
 #[derive(Deserialize)]
 struct SetCase {
@@ -599,6 +632,8 @@ impl Admin {
             }
             "set-normal" => json!({ "normal": own.normal.contains(id) }),
             "set-traps" => json!({ "traps": own.traps }),
+            "set-honeypot" => json!({ "routes": own.honeypot }),
+            "clear-honeypot" => json!({ "visits": self.engine.honeypot.count(app) }),
             "set-route" => {
                 target = route_named(text("route")).unwrap_or_default();
                 let set = own.routes.get(&target).cloned().unwrap_or_default();
@@ -787,6 +822,18 @@ impl Admin {
                         "Esta regla puede rechazar, pero no bloquear la IP",
                     ));
                 }
+                if input.id == rules::HONEYPOT {
+                    // contesta en el lugar de la app: solo donde Garita contesta
+                    if self.known(&input.app)?.upstream.is_none() {
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "El honeypot necesita que las solicitudes pasen por Garita",
+                        ));
+                    }
+                    if ![Mode::Block, Mode::Off].contains(&input.mode) {
+                        return Err(BAD);
+                    }
+                }
                 let mut store = self.engine.store();
                 let own = store.state.apps.entry(input.app).or_default();
                 if input.mode == normal {
@@ -845,6 +892,29 @@ impl Admin {
                 Ok(json!({}))
             }
             "set-traps" => self.set_traps(read(body)?),
+            "honeypot" => self.honeypot(read(body)?),
+            "honeypot-visit" => {
+                let input: OneVisit = read(body)?;
+                let one = || self.engine.honeypot.one(&input.app, &input.id);
+                let found = tokio::task::block_in_place(one);
+                Ok(self.with_place(
+                    found.ok_or((StatusCode::NOT_FOUND, "Esa visita ya no está guardada"))?,
+                ))
+            }
+            "set-honeypot" => {
+                let input: SetHoneypot = read(body)?;
+                let routes = self.fake_routes(&input.app, &input.routes)?;
+                let mut store = self.engine.store();
+                store.state.apps.entry(input.app).or_default().honeypot = routes;
+                store.touch();
+                Ok(json!({}))
+            }
+            "clear-honeypot" => {
+                let app = read::<One>(body)?.app;
+                self.known(&app)?;
+                let clear = || self.engine.honeypot.clear(&app);
+                Ok(json!({ "gone": tokio::task::block_in_place(clear) }))
+            }
             "routes" => Ok(self.routes(&read::<One>(body)?.app)),
             "set-route" => self.set_route(read(body)?),
             _ => Err((StatusCode::NOT_FOUND, "No existe")),
@@ -1324,6 +1394,14 @@ impl Admin {
             }
         }
         drop(store);
+        // lo que hizo después, si el honeypot lo atendió
+        let asked: Vec<_> = found.iter().map(|e| (e.ip.as_str(), e.at)).collect();
+        let visits = self.engine.honeypot.find(&s.app, &asked);
+        for (e, visit) in events.as_array_mut().into_iter().flatten().zip(visits) {
+            if let Some(visit) = visit {
+                e["visit"] = json!(visit);
+            }
+        }
         json!({
             "events": events,
             // esta versión guarda notas y casos
@@ -1488,16 +1566,60 @@ impl Admin {
         Ok(json!({ "changed": changed }))
     }
 
+    fn honeypot(&self, input: SearchVisits) -> Reply {
+        let on = self.engine.lures(self.known(&input.app)?);
+        let mut said = (self.engine.honeypot).list(&input.app, &input.q, &input.goal, VISITS);
+        said["visits"] = self.with_origin(said["visits"].take());
+        said["on"] = json!(on);
+        let store = self.engine.store();
+        let own = store.state.apps.get(&input.app);
+        said["routes"] = json!(own.map(|o| &o.honeypot));
+        Ok(said)
+    }
+
+    /// De dónde es una sola.
+    fn with_place(&self, one: Value) -> Value {
+        self.with_origin(json!([one]))[0].take()
+    }
+
+    /// Una regla que salió del honeypot: lo que la causó, con su código, se le cuenta a Garita.
+    fn learned(&self, app: &str, from: &FromHoneypot, code: &str) {
+        let Some(app) = self.known(app).ok().filter(|a| self.engine.lures(a)) else {
+            return;
+        };
+        let one = || self.engine.honeypot.one(&app.id, &from.visit);
+        let Some(visit) = tokio::task::block_in_place(one) else {
+            return;
+        };
+        let mut requests = visit["requests"].as_array().into_iter().flatten();
+        let Some(r) = requests.find(|r| r["at"] == from.at) else {
+            return;
+        };
+        let text = |name: &str| r[name].as_str().unwrap_or_default();
+        let agent = visit["agent"].as_str().unwrap_or_default();
+        let mut lesson = honeypot::lesson(text("method"), text("url"), text("body"), agent);
+        lesson.code = code.into();
+        self.engine.honeypot.taught(&app.id, lesson);
+    }
+
     /// Las rutas trampa. Bloquean a la primera y en todos los proyectos: una que la app use no se puede poner.
     fn set_traps(&self, input: SetTraps) -> Reply {
-        self.known(&input.app)?;
+        let traps = self.fake_routes(&input.app, &input.traps)?;
+        let mut store = self.engine.store();
+        store.state.apps.entry(input.app).or_default().traps = traps;
+        store.touch();
+        Ok(json!({}))
+    }
+
+    /// Unas rutas que la app no tiene, escritas en el panel.
+    fn fake_routes(
+        &self,
+        app: &str,
+        list: &[String],
+    ) -> Result<Vec<String>, (StatusCode, &'static str)> {
+        self.known(app)?;
         let mut traps = vec![];
-        for path in input
-            .traps
-            .iter()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-        {
+        for path in list.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
             let trap = rules::trap_path(path);
             let folder = trap.strip_suffix("/*").unwrap_or(&trap);
             if !folder.starts_with('/')
@@ -1516,21 +1638,18 @@ impl Admin {
             }
         }
         if traps.len() > 100 {
-            return Err((StatusCode::BAD_REQUEST, "Son máximo 100 rutas trampa"));
+            return Err((StatusCode::BAD_REQUEST, "Son máximo 100 rutas"));
         }
-        let used = self.used(&input.app);
+        let used = self.used(app);
         let paths = used.iter().filter_map(|r| r.split_once(' '));
         let mut paths = paths.map(|(_, path)| rules::trap_path(path));
         if paths.any(|p| traps.iter().any(|t| rules::covers(t, &p))) {
             return Err((
                 StatusCode::CONFLICT,
-                "Una de esas rutas la usa tu app: bloquearía a tu gente",
+                "Una de esas rutas la usa tu app: dejaría por fuera a tu gente",
             ));
         }
-        let mut store = self.engine.store();
-        store.state.apps.entry(input.app).or_default().traps = traps;
-        store.touch();
-        Ok(json!({}))
+        Ok(traps)
     }
 
     fn set_route(&self, input: SetRoute) -> Reply {
@@ -1643,11 +1762,11 @@ impl Admin {
         if input.id.is_none() && own.custom.len() >= CUSTOM {
             return Err((StatusCode::BAD_REQUEST, "Ya hay demasiadas reglas"));
         }
-        let id = input.id.unwrap_or_else(crate::random::<4>);
+        let (id, code) = (input.id.unwrap_or_else(crate::random::<4>), input.code);
         let rule = Custom {
             id: id.clone(),
             name,
-            code: input.code,
+            code: code.clone(),
             conditions: input.conditions,
             mode: input.mode,
             at: now(),
@@ -1659,6 +1778,10 @@ impl Admin {
         self.engine.scripts.set(&input.app, &own.custom);
         self.engine.scripts.forgive(&id);
         store.touch();
+        drop(store);
+        if let Some(from) = &input.from {
+            self.learned(&input.app, from, &code);
+        }
         Ok(json!({ "id": id }))
     }
 
@@ -2207,7 +2330,7 @@ impl Admin {
                 let (mode, body, flood) = self.engine.settings(a);
                 let day = self.engine.stats().day(&a.id);
                 let max_mb = self.engine.max_mb(&a.id);
-                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "mode": mode, "body": body, "flood_per_minute": flood, "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3] } })
+                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3] } })
             })
             .collect();
         json!({ "version": env!("CARGO_PKG_VERSION"), "apps": list })
@@ -2250,6 +2373,7 @@ impl Admin {
             for (id, _, about) in &rules::ANSWERS {
                 list.push(row(id, rules::ERRORS, about));
             }
+            list.push(row(rules::HONEYPOT, rules::HONEYPOT, "Honeypot"));
         }
         list.push(row(rules::COUNTRY, rules::COUNTRY, "Países"));
         list.push(row(
@@ -2320,7 +2444,7 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
     }
 }
 

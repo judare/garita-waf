@@ -11,7 +11,7 @@ type Page = { entries: Audited[]; more: boolean; people: string[] }
 
 /** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
 const GROUPS: [string, string, string[]][] = [
-  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-country', 'set-network']],
+  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
   ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
   ['cases', tr('Casos', 'Cases'), ['set-case']],
@@ -40,6 +40,8 @@ const FIELDS: Record<string, string> = {
   normal: tr('Siempre es así', 'Always like that'),
   crowd: tr('Grupo', 'Group'),
   traps: tr('Rutas trampa', 'Trap paths'),
+  routes: tr('Rutas', 'Routes'),
+  visits: tr('Visitas guardadas', 'Visits kept'),
   limit: tr('Límite por minuto', 'Limit per minute'),
   max_mb: tr('Tamaño máximo, en MB', 'Largest body, in MB'),
   access: tr('Quién entra', 'Who gets in'),
@@ -105,6 +107,10 @@ function done(e: Audited): string {
       return now('closed') === true || Number(now('cases')) > 0 ? tr('Cerró el caso', 'Closed the case') : now('closed') === false || now('cases') === 0 ? tr('Abrió otra vez el caso', 'Reopened the case') : tr('Dejó una nota en', 'Left a note on')
     case 'set-traps':
       return tr('Cambió las rutas trampa', 'Changed the trap paths')
+    case 'set-honeypot':
+      return tr('Cambió las rutas del honeypot', 'Changed the honeypot routes')
+    case 'clear-honeypot':
+      return tr('Borró lo guardado del honeypot', 'Deleted what the honeypot kept')
     case 'set-country':
       return tr('Cambió el acceso de', 'Changed access for')
     case 'set-network':

@@ -161,6 +161,7 @@ async fn serve(path: &str) -> Result<(), String> {
         if !stop {
             engine.learn();
         }
+        engine.teach();
         let mail = alerts::due(&engine, store::now());
         let stats = (stop || ticks % 12 == 0).then(|| engine.stats().snapshot());
         let saved = {
@@ -175,6 +176,7 @@ async fn serve(path: &str) -> Result<(), String> {
                     alerts::send(&engine.config.data_dir, store::now(), &mail)?;
                 }
                 engine.activity.save(captures)?;
+                engine.honeypot.save(stop)?;
                 engine.settle(stop)?;
                 if stop {
                     engine.stats().save_recent()?;

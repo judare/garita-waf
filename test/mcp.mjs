@@ -169,6 +169,12 @@ try {
   ok("una regla de fábrica", (await use(W, "set_rule", { ...T, id: "country", mode: "off" })).text === "Done" && (await use(R, "list_rules", T)).rules.find((x) => x.id === "country").mode === "off");
   r = await use(W, "save_group", { ...T, name: "Oficina", members: ["7.5.5.0/24"] });
   ok("un grupo", r.id && (await use(R, "list_trusted", T)).groups[0].name === "Oficina" && (await use(W, "remove_group", { ...T, id: r.id })).text === "Done", r);
+  await use(W, "set_project", { ...T, mode: "block" });
+  await use(W, "set_rule", { ...T, id: "honeypot", mode: "block" });
+  ok("rutas del honeypot", (await use(W, "set_honeypot_routes", { ...T, routes: ["/panel-viejo"] })).text === "Done" && (await visit("/panel-viejo", "7.9.9.9")).status !== 403);
+  r = await use(R, "list_honeypot", T);
+  ok("quién cayó en el honeypot", r.visits?.[0]?.ip === "7.9.9.9" && (await use(R, "get_honeypot_visit", { ...T, id: r.visits[0].id })).requests[0].url === "/panel-viejo", r);
+  await use(W, "set_rule", { ...T, id: "honeypot", mode: "off" });
   ok("trampas y confianza", (await use(W, "set_traps", { ...T, traps: ["/viejo/*"] })).text === "Done" && (await use(W, "trust_ip", { ...T, ip: "7.6.6.6" })).text === "Done" && (await use(W, "untrust_ip", { ...T, ip: "7.6.6.6" })).text === "Done");
 
   r = (await use(R, "list_changes", T)).entries;

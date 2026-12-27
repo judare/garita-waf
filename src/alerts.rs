@@ -50,6 +50,8 @@ impl Settings {
                 e.rule == rules::TOKENS || (e.rule == rules::RACE && e.action != Action::Monitored)
             }
             "errors" => e.action == Action::Blocked,
+            // de lo mucho que pasa ahí, solo lo que vale la pena
+            "honeypot" => e.rule != rules::BAIT,
             "graphql" | "probe" | "scan" => self.all,
             _ => false,
         }
@@ -109,7 +111,13 @@ impl News {
 }
 
 fn key(e: &Event) -> (String, String, String) {
-    (e.app.clone(), e.ip.clone(), e.kind.clone())
+    // que use una llave señuelo no queda tapado por algo nuevo que mandó antes
+    let kind = if e.kind == rules::HONEYPOT {
+        &e.rule
+    } else {
+        &e.kind
+    };
+    (e.app.clone(), e.ip.clone(), kind.clone())
 }
 
 fn what(e: &Event) -> &'static str {
@@ -132,6 +140,8 @@ fn what(e: &Event) -> &'static str {
         "identity" if e.rule == rules::RACE => "Solicitudes a la vez",
         "identity" => "Prueba de tokens",
         "scan" => "Rutas a ciegas",
+        "honeypot" if e.rule == rules::DECOY => "Usaron una llave señuelo del honeypot",
+        "honeypot" => "Algo nuevo en el honeypot",
         _ => "Escaneo de rutas",
     }
 }

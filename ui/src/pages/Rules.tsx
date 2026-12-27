@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { canEdit, api, stops, type Custom, type Find, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Behavior, GENTLE } from './Behavior'
+import { HoneypotSheet } from './HoneypotSheet'
 import { HowItWorks } from './HowItWorks'
 import { Networks } from './Networks'
 import { Performance } from './Performance'
@@ -9,6 +10,8 @@ import { ReputationSheet } from './ReputationSheet'
 import { Single } from './Single'
 import { forgetReputation } from '../reputation'
 import { RuleEditor } from './RuleEditor'
+import { Suggestions } from './Suggestions'
+import type { Suggestion } from '../honeypot'
 import { country, kindName, number, plural } from '../format'
 import { act, Countries, Field, Heading, Hint, Locked, MODES, MODE_TONES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
@@ -64,7 +67,7 @@ const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent'
 const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
 /** Todas, con su nombre, para buscarlas. */
 export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
-  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot'].includes(r.kind))
+  const lines = rules.filter((r) => ['flood', 'scan', 'size', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'honeypot'].includes(r.kind))
   const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
   return [
     ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
@@ -77,7 +80,7 @@ export function findable({ rules, custom }: Data, p: Project): { icon: string; t
   ]
 }
 
-export function Rules({ project: p, reload: reloadProject, find, onStream, first, onFirst }: { onStream: (f: Find) => void; /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
+export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, reload: reloadProject, find, onStream, first, onFirst }: { agent: string; suggested: Suggestion[]; onSuggested: () => void; /** A su pestaña */ onHoneypot: () => void; onStream: (f: Find) => void; /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
   const app = p.id
   const { value, error, reload } = useLoad<Data>('rules', { app })
   const [editing, setEditing] = useState<Custom | 'new' | null>(null)
@@ -86,6 +89,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
   const [single, setSingle] = useState(false)
   const [fame, setFame] = useState(false)
   const [odd, setOdd] = useState(false)
+  const [lure, setLure] = useState(false)
   const [how, setHow] = useState(false)
   const [speed, setSpeed] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
@@ -109,7 +113,8 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
   const accounts = rules.filter((r) => r.kind === 'identity')
   const brain = rules.find((r) => r.kind === 'behavior')
   const errors = rules.filter((r) => r.kind === 'errors')
-  const kinds = [...new Set(rules.filter((r) => ![...general, ...bots, ...accounts, ...errors].includes(r) && r !== brain).map((r) => r.kind))]
+  const honey = rules.find((r) => r.kind === 'honeypot')
+  const kinds = [...new Set(rules.filter((r) => ![...general, ...bots, ...accounts, ...errors].includes(r) && r !== brain && r !== honey).map((r) => r.kind))]
   const tools = kinds.filter((k) => TOOLS.includes(k))
 
   const setPart = async (change: { mode?: Mode; body?: Mode }) => {
@@ -156,6 +161,8 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
     await saving(save, tr('Guardado', 'Saved'))
     if (list.some((r) => r.id === 'reputation')) forgetReputation()
     await reload()
+    // de eso depende su pestaña
+    if (list.some((r) => r.id === 'honeypot')) await reloadProject()
   }
   if (!value)
     return (
@@ -218,6 +225,8 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
         </label>
         <Segmented small label={tr('Cuáles', 'Which ones')} options={[['all', tr('Todas', 'All')], ['lax', tr('No detienen', 'Not stopping')]]} value={lax ? 'lax' : 'all'} onChange={(v) => setLax(v === 'lax')} />
       </div>
+
+      <Suggestions agent={agent} app={app} list={suggested} onDone={() => (onSuggested(), void reload())} />
 
       <Shown.Provider value={{ word: plain(q.trim()), lax }}>
       <div className="group/rules">
@@ -360,6 +369,20 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
         </Table>
       )}
 
+      {honey && (
+        <Table title={tr('Después de bloquear', 'After blocking')}>
+          <Line
+            icon="honeypot"
+            title={honey.about}
+            detail={tr('Le sigue la corriente a toda IP bloqueada, a los ataques claros y a la mala reputación con respuestas inventadas, para ver qué buscan. A tu app no le llega nada', 'Plays along with every blocked IP, clear attack and badly reputed IP using made-up answers, to see what they are after. Nothing reaches your app')}
+            more={honey.mode === 'off' ? tr('Qué hace', 'What it does') : value.honeypot?.length ? plural(value.honeypot.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
+            onOpen={() => setLure(true)}
+            end={<ModeMenu label={honey.about} value={honey.mode} options={[['block', tr('Prendido', 'On')], ['off', tr('Apagado', 'Off')]]} onChange={(m) => (honey.mode === 'off' && setLure(true), void setRules([honey], m))} />}
+          />
+          {honey.mode !== 'off' && <div className="-ml-2.5 pt-1"><TextButton tone="accent" onClick={onHoneypot}>{tr('Ver quién ha caído', 'See who fell for it')}</TextButton></div>}
+        </Table>
+      )}
+
       {brain && (
         <Table title={tr('Comportamiento', 'Behavior')}>
           <Line
@@ -476,6 +499,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
           onClose={() => setFame(false)}
         />
       )}
+      {lure && honey && <HoneypotSheet key={(value.honeypot ?? []).join()} app={app} mode={honey.mode} routes={value.honeypot ?? []} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
       {how && <HowItWorks project={p} rules={value} onClose={() => setHow(false)} />}
       {speed && <Performance rules={value} onClose={() => setSpeed(false)} />}
       {odd && <Behavior app={app} onChange={() => void reload()} onStream={onStream} onClose={() => setOdd(false)} />}

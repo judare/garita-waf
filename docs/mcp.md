@@ -25,11 +25,11 @@ En los demás, la misma dirección y el mismo encabezado. Los conectores de clau
 
 | Para | Herramientas |
 |---|---|
-| Ver | `list_servers`, `get_overview`, `get_traffic`, `list_requests`, `list_attacks`, `get_ip_activity`, `list_blocks`, `list_changes`, `list_rules`, `get_behavior`, `list_crowds`, `list_routes`, `list_trusted`, `list_networks`, `get_country`, `list_accounts`, `get_account` |
+| Ver | `list_servers`, `get_overview`, `get_traffic`, `list_requests`, `list_attacks`, `get_ip_activity`, `list_honeypot`, `get_honeypot_visit`, `list_blocks`, `list_changes`, `list_rules`, `get_behavior`, `list_crowds`, `list_routes`, `list_trusted`, `list_networks`, `get_country`, `list_accounts`, `get_account` |
 | Reglas propias | `rule_guide` (la guía, [`custom-rules.md`](custom-rules.md)), `try_rule`, `save_rule`, `remove_rule` |
 | Casos | `set_case`: cerrar un ataque, abrirlo otra vez o dejarle una nota |
 | Bloquear y confiar | `block_ip`, `unblock_ip`, `trust_ip`, `untrust_ip`, `save_group`, `remove_group`, `set_account` |
-| Ajustes | `set_project`, `set_rule`, `set_normal`, `set_crowd`, `move_to_crowd`, `set_traps`, `set_country`, `set_network`, `set_route` |
+| Ajustes | `set_project`, `set_rule`, `set_normal`, `set_crowd`, `move_to_crowd`, `set_traps`, `set_honeypot_routes`, `set_country`, `set_network`, `set_route` |
 
 - Con un solo servidor o proyecto no hay que decir cuál; con varios, `server` y `project` van por id o por nombre.
 - Una regla nueva queda en `monitor` si no se pide otra cosa, y un bloqueo dura un día.
