@@ -12,7 +12,7 @@ const TABS = [
 ] as const
 
 /** Lo del proyecto que no es de seguridad, por pestañas: cómo se ve, quién lo ve y de qué avisa. */
-export function SettingsPage({ part, agent, project, home, reload, onLeave }: { /** `#<servidor>/tienda/configuracion/<pestaña>` */ part: string; agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave: () => void }) {
+export function SettingsPage({ part, agent, project, home, reload, onLeave }: { /** `/app/<servidor>/tienda/configuracion/<pestaña>` */ part: string; agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave: () => void }) {
   // los avisos son del servidor, y los maneja su dueño
   const tabs = TABS.filter(([id]) => id !== 'avisos' || !agent.owner)
   const tab = tabs.find(([id]) => id === part)?.[0] ?? 'proyecto'

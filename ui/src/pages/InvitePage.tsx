@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, logout, type Invited, type Role } from '../api'
 import { Logo, Status, toast } from '../kit'
 import { tr } from '../lang'
+import { go, to } from '../path'
 import { Login } from './Login'
 
 const MAY: Record<Role, string> = {
@@ -10,7 +11,7 @@ const MAY: Record<Role, string> = {
   admin: tr('Vas a poder cambiarlo todo y manejar su equipo', 'You will be able to change everything and manage its team'),
 }
 
-/** Lo que abre el enlace de una invitación (`#invitacion/…`). Quien no tiene sesión, entra o crea su cuenta y con eso acepta. */
+/** Lo que abre el enlace de una invitación (`/app/invitacion/…`). Quien no tiene sesión, entra o crea su cuenta y con eso acepta. */
 export function InvitePage({ token, inside, onIn }: { token: string; inside: boolean; onIn: (inside: boolean) => void }) {
   const [invite, setInvite] = useState<Invited | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -24,7 +25,7 @@ export function InvitePage({ token, inside, onIn }: { token: string; inside: boo
     try {
       const { agent, app } = await api<{ agent: string; app: string }>('join', { invite: token })
       onIn(true)
-      location.hash = `${agent}/${app}/resumen`
+      go(`${agent}/${app}/resumen`)
     } catch (e) {
       // con sesión: aquí mismo puede intentar otra vez
       onIn(true)
@@ -36,7 +37,7 @@ export function InvitePage({ token, inside, onIn }: { token: string; inside: boo
     return (
       <Card>
         <p role="alert" className="pt-3 text-[15px] leading-6 text-ink-2">{error}</p>
-        <a href="#" className="mt-6 inline-block rounded-md px-2 py-1 text-[13.5px] text-accent">{tr('Ir a Garita', 'Go to Garita')}</a>
+        <a href={to()} className="mt-6 inline-block rounded-md px-2 py-1 text-[13.5px] text-accent">{tr('Ir a Garita', 'Go to Garita')}</a>
       </Card>
     )
   if (!invite) return <Status loading error={null} empty={null} />

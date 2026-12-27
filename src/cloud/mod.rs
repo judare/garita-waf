@@ -39,6 +39,9 @@ pub struct Config {
     pub url: String,
     #[serde(default = "real_ip")]
     pub client_ip_header: String,
+    /// En `/`, la página de presentación de Garita; sin ella, lleva al panel (`/app`)
+    #[serde(default)]
+    pub landing: bool,
     /// ¿Cualquiera puede registrarse?
     #[serde(default = "yes")]
     pub signup: bool,
@@ -105,6 +108,11 @@ impl Config {
             return Err("url: como https://garita.dominio.com, sin / al final".into());
         }
         Ok(config)
+    }
+
+    /// La dirección del panel, sin la barra
+    pub fn panel(&self) -> String {
+        format!("{}/app", self.url)
     }
 
     /// `/garita`, o nada si es todo el dominio.
@@ -205,8 +213,13 @@ impl Cloud {
                 && let Some(mailer) = self.mailer.clone()
                 && let Some(user) = self.users.by_id(&a.user)
             {
-                let mail =
-                    mail::turned(&mailer.from, &user.email, &a.name, online, &self.config.url);
+                let mail = mail::turned(
+                    &mailer.from,
+                    &user.email,
+                    &a.name,
+                    online,
+                    &self.config.panel(),
+                );
                 std::thread::spawn(move || {
                     if let Err(e) = mailer.send(&mail, &crate::random::<12>()) {
                         eprintln!(

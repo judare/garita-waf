@@ -82,7 +82,10 @@ const ok = (name, pass, extra = "") => { if (!pass) failed++; console.log(pass ?
 try {
   let cloud = startCloud();
   ok("arranca", await until(() => call(`${URL_}/health`).then((r) => r.text === "ok", () => false)), cloud.said);
-  let r = await call(`${URL_}/`);
+  ok("la raíz lleva al panel", (await call(`${URL_}/`)).headers.location === "/garita/app");
+  ok("sin /app también llega", (await call(`${URL_}/0123456789ab/tienda/stream?cc=CO`)).headers.location === "/garita/app/0123456789ab/tienda/stream?cc=CO" && (await call(`${URL_}/nada`)).status === 404);
+  let r = await call(`${URL_}/app/0123456789ab/tienda/ataques?q=x`);
+  ok("sus archivos se piden desde la raíz", r.text.includes('src="/garita/app.js"') && !r.text.includes('"./'));
   ok("el panel, con su CSP", r.status === 200 && r.text.includes("<title>Garita") && r.headers["content-security-policy"].includes("default-src 'none'"));
   ok("sin la barra redirige", (await call(URL_)).headers.location === "/garita/");
   ok("banderas", (await call(`${URL_}/flags/co.svg`)).headers["content-type"] === "image/svg+xml");
@@ -154,7 +157,7 @@ try {
   // equipo de un proyecto
   await uno.visit("/?q=%3Cscript%3Ealert(1)%3C/script%3E", "7.1.1.9");
   const team = { agent: id, app: "tienda" }, inviteTo = async (email, role, who = me) => { const n = letters.length, r = await api("team-invite", { ...team, email, role }, who); return { ...r, letter: letters.slice(n).find((l) => l.to[0] === email) }; };
-  const keyIn = (l) => l.text.match(/#invitacion\/(\w+)/)[1];
+  const keyIn = (l) => l.text.match(/\/app\/invitacion\/(\w+)/)[1];
   ok("nadie invita a lo de otro", (await inviteTo("caro@x.co", "admin", other)).status === 400 && (await api("team", team, other)).status === 400);
   ok("ni a un proyecto o un permiso que no hay", (await api("team-invite", { ...team, app: "otra", email: "caro@x.co" }, me)).status === 400 && (await inviteTo("caro@x.co", "dueño")).status === 400);
   r = await inviteTo(beto.email, "view");
@@ -222,6 +225,8 @@ try {
   ok("apagada no pregunta ni detiene", r.on === false && !Object.keys(r.ips).length && (await uno.visit("/", "6.6.6.1")).status === 200, r);
   const setRule = (mode, who = mine) => api("set-rule", { app: "tienda", id: "reputation", mode }, who), setAmount = (id, amount) => api("set-amount", { app: "tienda", id, amount }, mine), hers = { ...other, agent: second.id };
   await setRule("deny");
+  // el agente abre esa puerta cada 2 s
+  await until(async () => (await fame(["6.6.6.9"])).online);
   ok("la primera solicitud ya se decide", (await uno.visit("/", "6.6.6.1")).status === 403 && (await uno.visit("/", "6.6.6.3")).status === 200 && (await uno.visit("/", "7.1.1.20")).status === 200);
   r = await fame(["6.6.6.1", "6.6.6.3", "7.1.1.20", "10.0.0.1"]);
   ok("dice puntaje, listas y vecinas", r.online && r.ips["6.6.6.1"].score === 93 && r.ips["6.6.6.1"].lists.length === 2 && r.ips["6.6.6.1"].neighbors === 1 && r.ips["6.6.6.3"].score === 25 && r.ips["7.1.1.20"].score === 0 && !r.ips["10.0.0.1"], r);
@@ -260,7 +265,7 @@ try {
   const before = letters.length;
   await uno.visit("/?q=%27%20union%20select%20password%20from%20users--", "7.3.3.3");
   const letter = await until(() => letters.slice(before).find((l) => l.to[0] === ana.email), 15_000);
-  ok("el aviso llega al correo de la cuenta, sin la IP", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/#${id}/tienda/ataques`) && !letter.text.includes("7.3.3.3") && !letter.text.includes("union"), letter);
+  ok("el aviso llega al correo de la cuenta, sin la IP", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/app/${id}/tienda/ataques`) && !letter.text.includes("7.3.3.3") && !letter.text.includes("union"), letter);
   await wait(6000);
   ok("una sola vez, y queda anotado", letters.length === before + 1 && !readdirSync(join(uno.home, "data/outbox")).length && (await api("alerts", {}, mine)).last?.error === null, letters.length - before);
   ok("correo de prueba", (await api("test-alert", {}, me)).status === 200 && letters.at(-1).subject.includes("prueba"));

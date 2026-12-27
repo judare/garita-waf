@@ -3,10 +3,13 @@
 use include_dir::{Dir, include_dir};
 
 pub const HTML: &str = include_str!("../../ui/dist/index.html");
+/// La página de presentación, en español y en inglés (`landing` en garita.toml)
+pub const LANDING: &str = include_str!("../../ui/dist/landing.html");
+pub const LANDING_EN: &str = include_str!("../../ui/dist/landing-en.html");
 const CSS_TYPE: &str = "text/css; charset=utf-8";
 const JS_TYPE: &str = "text/javascript; charset=utf-8";
-/// El mapa y el editor de código van aparte: pesan y solo se bajan al abrirlos
-pub const FILES: [(&str, &str, &[u8]); 9] = [
+/// El mapa y el editor de código van aparte: pesan y solo se bajan al abrirlos. `main` es la presentación
+pub const FILES: [(&str, &str, &[u8]); 22] = [
     (
         "/app.css",
         CSS_TYPE,
@@ -15,26 +18,42 @@ pub const FILES: [(&str, &str, &[u8]); 9] = [
     ("/app.js", JS_TYPE, include_bytes!("../../ui/dist/app.js")),
     ("/Code.js", JS_TYPE, include_bytes!("../../ui/dist/Code.js")),
     (
-        "/Globe.css",
-        CSS_TYPE,
-        include_bytes!("../../ui/dist/Globe.css"),
-    ),
-    (
         "/Globe.js",
         JS_TYPE,
         include_bytes!("../../ui/dist/Globe.js"),
+    ),
+    (
+        "/mapStyle.css",
+        CSS_TYPE,
+        include_bytes!("../../ui/dist/mapStyle.css"),
+    ),
+    (
+        "/mapStyle.js",
+        JS_TYPE,
+        include_bytes!("../../ui/dist/mapStyle.js"),
     ),
     (
         "/countries.js",
         JS_TYPE,
         include_bytes!("../../ui/dist/countries.js"),
     ),
+    ("/lang.js", JS_TYPE, include_bytes!("../../ui/dist/lang.js")),
+    (
+        "/rolldown-runtime.js",
+        JS_TYPE,
+        include_bytes!("../../ui/dist/rolldown-runtime.js"),
+    ),
     (
         "/theme.js",
         JS_TYPE,
         include_bytes!("../../ui/dist/theme.js"),
     ),
-    // dónde es hondo el mar, para el mapa
+    (
+        "/main.css",
+        CSS_TYPE,
+        include_bytes!("../../ui/dist/main.css"),
+    ),
+    ("/main.js", JS_TYPE, include_bytes!("../../ui/dist/main.js")),
     (
         "/sea-dark.webp",
         "image/webp",
@@ -44,6 +63,46 @@ pub const FILES: [(&str, &str, &[u8]); 9] = [
         "/sea-light.webp",
         "image/webp",
         include_bytes!("../../ui/dist/sea-light.webp"),
+    ),
+    (
+        "/panel-es.webp",
+        "image/webp",
+        include_bytes!("../../ui/dist/panel-es.webp"),
+    ),
+    (
+        "/panel-en.webp",
+        "image/webp",
+        include_bytes!("../../ui/dist/panel-en.webp"),
+    ),
+    (
+        "/og-es.jpg",
+        "image/jpeg",
+        include_bytes!("../../ui/dist/og-es.jpg"),
+    ),
+    (
+        "/og-en.jpg",
+        "image/jpeg",
+        include_bytes!("../../ui/dist/og-en.jpg"),
+    ),
+    (
+        "/sky-dusk.webp",
+        "image/webp",
+        include_bytes!("../../ui/dist/sky-dusk.webp"),
+    ),
+    (
+        "/sky-dusk-tall.webp",
+        "image/webp",
+        include_bytes!("../../ui/dist/sky-dusk-tall.webp"),
+    ),
+    (
+        "/sky-night.webp",
+        "image/webp",
+        include_bytes!("../../ui/dist/sky-night.webp"),
+    ),
+    (
+        "/sky-night-tall.webp",
+        "image/webp",
+        include_bytes!("../../ui/dist/sky-night-tall.webp"),
     ),
 ];
 /// Banderas del paquete `flag-icons` (MIT): `/flags/co.svg`

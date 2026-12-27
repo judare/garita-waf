@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, lookAt, type Agent, type Home } from '../api'
 import { ago } from '../format'
 import { act, Field, Part, Prop, Sheet, Switch, TextButton, toast } from '../kit'
+import { ROOT } from '../path'
 import { tr } from '../lang'
 import { INSTALLER, Snippet } from './AddProject'
 import { AlertsSheet } from './Alerts'
@@ -17,7 +18,7 @@ export const Dot = ({ agent }: { agent: Agent }) => (
 
 const title = (text: string) => <h2 className="truncate text-[20px] font-bold tracking-[-0.02em]">{text}</h2>
 /** La dirección de este panel, sin la barra: es a donde se conecta. */
-const HERE = new URL('.', location.href).href.replace(/\/$/, '')
+const HERE = (location.origin + ROOT).replace(/\/$/, '')
 
 /** Lo que se corre en el servidor. La llave no se vuelve a mostrar. */
 function Install({ keyText, agent }: { keyText: string; agent?: Agent }) {

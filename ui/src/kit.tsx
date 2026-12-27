@@ -1,3 +1,4 @@
+import { ROOT, to } from './path'
 import {
   createContext,
   useContext,
@@ -211,7 +212,7 @@ export function Icon({ project, className }: { project: Project; className: stri
   const box = `grid shrink-0 place-items-center overflow-hidden bg-fill/[.09] ${className}`
   return project.icon && failed !== project.icon ? (
     <span className={box}>
-      <img src={project.icon} alt="" className="h-full w-full object-contain" onError={() => setFailed(project.icon)} />
+      <img src={project.icon.startsWith('icons/') ? ROOT + project.icon : project.icon} alt="" className="h-full w-full object-contain" onError={() => setFailed(project.icon)} />
     </span>
   ) : (
     <span aria-hidden className={`${box} font-semibold`}>
@@ -575,7 +576,7 @@ export function Account({ email, onExit }: { email: string; onExit: () => void }
             <span className="flex-1">{tr('Idioma', 'Language')}</span>
             <Segmented small label={tr('Idioma', 'Language')} options={LANGS} value={LANG} onChange={setLang} />
           </div>
-          <a href="#cuenta" onClick={close} className={MENU_ROW}>
+          <a href={to('cuenta')} onClick={close} className={MENU_ROW}>
             {tr('Administrar cuenta', 'Manage account')}
           </a>
           <button type="button" onClick={() => (close(), onExit())} className={MENU_ROW}>
@@ -1375,7 +1376,7 @@ export const Flag = ({ cc, className = 'h-[14px] w-[19px] rounded-[3px]' }: { cc
   >
     {/^[A-Z]{2}$/.test(cc) && (
       <img
-        src={`flags/${cc.toLowerCase()}.svg`}
+        src={`${ROOT}flags/${cc.toLowerCase()}.svg`}
         alt=""
         className="h-full w-full object-cover"
         onError={(e) => (e.currentTarget.hidden = true)}

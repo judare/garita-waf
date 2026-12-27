@@ -24,6 +24,7 @@ import { TrafficPage } from './pages/TrafficPage'
 import { TrustedIps } from './pages/TrustedIps'
 import { App as App_ } from './reputation'
 import { tr } from './lang'
+import { go as goTo, here, onMove, to } from './path'
 
 const TABS = [
   ['resumen', tr('Resumen', 'Overview')],
@@ -41,14 +42,14 @@ const MORE = [
 ] as const
 export type Tab = (typeof TABS)[number][0] | (typeof MORE)[number][0]
 
-/** `#<servidor>/tienda/stream?cc=CO`, con los filtros de esa pestaña (`link.ts`). Sin proyecto se muestra la lista para escoger; `#cuenta/equipo` es la de uno, y `#invitacion/<llave>`, el enlace de un correo. */
-function fromHash(): { agent: string; app: string; tab: Tab; /** La pestaña de Configuración */ part: string; query: string } {
-  const [path = '', ...query] = location.hash.slice(1).split('?')
+/** `/app/<servidor>/tienda/stream?cc=CO`, con los filtros de esa pestaña (`link.ts`). Sin proyecto se muestra la lista para escoger; `/app/cuenta/equipo` es la de uno, y `/app/invitacion/<llave>`, el enlace de un correo. */
+function fromPath(): { agent: string; app: string; tab: Tab; /** La pestaña de Configuración */ part: string; query: string } {
+  const [path = '', ...query] = here().split('?')
   const [agent = '', app = '', tab, part = ''] = path.split('/')
   return { agent, app, tab: [...TABS, ...MORE].find(([id]) => id === tab)?.[0] ?? 'resumen', part, query: query.join('?') }
 }
 
-const invitation = () => /^#invitacion\/(\w+)$/.exec(location.hash)?.[1] ?? null
+const invitation = () => /^invitacion\/(\w+)$/.exec(here())?.[1] ?? null
 
 /** Lo nuevo, con los proyectos que ya se conocían de un servidor que ahora no contesta. */
 const merged = (old: Home | null, now: Home): Home => ({
@@ -63,8 +64,8 @@ export function App() {
     const out = () => setInside(false)
     expired.addEventListener('expired', out)
     const moved = () => setInvite(invitation())
-    addEventListener('hashchange', moved)
-    return () => (expired.removeEventListener('expired', out), removeEventListener('hashchange', moved))
+    const stop = onMove(moved)
+    return () => (expired.removeEventListener('expired', out), stop())
   }, [])
   return (
     <>
@@ -75,7 +76,7 @@ export function App() {
 }
 
 function Panel({ onExit }: { onExit: () => void }) {
-  const [at, setAt] = useState(fromHash)
+  const [at, setAt] = useState(fromPath)
   /** Los de cada pestaña; los de la que se mira van también en el enlace */
   const [filters, setFilters] = useState<Filters>(() => (hasFilters(at.tab) ? { ...START, [at.tab]: fromQuery(at.tab, at.query) } : START))
   const [setSearch, setWanted, setAudit] = useMemo(() => {
@@ -84,7 +85,7 @@ function Panel({ onExit }: { onExit: () => void }) {
   }, [])
   /** Cambia al llegar a otra parte: la página empieza de nuevo, con los filtros del enlace */
   const [visit, setVisit] = useState(0)
-  const seen = useRef(location.hash)
+  const seen = useRef(here())
   const [finding, setFinding] = useState(false)
   const [account, setAccount] = useState<AccountId | null>(null)
   /** La que se abre al llegar a Reglas */
@@ -105,9 +106,9 @@ function Panel({ onExit }: { onExit: () => void }) {
 
   /** Se llegó a otro enlace, por un clic, por «atrás» o porque alguien lo pegó. */
   const arrive = useCallback(() => {
-    if (location.hash === seen.current) return
-    seen.current = location.hash
-    const next = fromHash()
+    if (here() === seen.current) return
+    seen.current = here()
+    const next = fromPath()
     setAt(next)
     const { tab, query } = next
     if (hasFilters(tab)) setFilters((all) => ({ ...all, [tab]: fromQuery(tab, query) }))
@@ -117,10 +118,10 @@ function Panel({ onExit }: { onExit: () => void }) {
   // un filtro no es un paso más en «atrás»: se cambia el enlace en su lugar
   useEffect(() => {
     if (!at.app || at.agent === 'cuenta' || !hasFilters(at.tab)) return
-    const hash = `#${at.agent}/${at.app}/${at.tab}${toQuery(at.tab, filters[at.tab])}`
-    if (hash === location.hash) return
-    history.replaceState(history.state, '', hash)
-    seen.current = location.hash
+    const path = `${at.agent}/${at.app}/${at.tab}${toQuery(at.tab, filters[at.tab])}`
+    if (path === here()) return
+    history.replaceState(history.state, '', to(path))
+    seen.current = here()
   }, [at, filters])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -152,8 +153,8 @@ function Panel({ onExit }: { onExit: () => void }) {
     void remembered<Home>('home').then((kept) => kept && setHome((now) => (now ? merged(kept, now) : kept)))
     void load()
     const id = setInterval(() => !document.hidden && void load(), 15_000)
-    addEventListener('hashchange', arrive)
-    return () => (clearInterval(id), removeEventListener('hashchange', arrive))
+    const stop = onMove(arrive)
+    return () => (clearInterval(id), stop())
   }, [load, arrive])
   useEffect(() => {
     nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
@@ -161,16 +162,15 @@ function Panel({ onExit }: { onExit: () => void }) {
   }, [at.tab, project])
 
   const open = (agent: string, app: string, tab: Tab, all = filters) => {
-    const hash = app ? `#${agent}/${app}/${tab}${hasFilters(tab) ? toQuery(tab, all[tab]) : ''}` : ''
+    const path = app ? `${agent}/${app}/${tab}${hasFilters(tab) ? toQuery(tab, all[tab]) : ''}` : ''
     // ya se está ahí: igual se vuelve a empezar, por si se va a abrir algo
-    if (hash === location.hash) setVisit((n) => n + 1)
-    else location.hash = hash
-    arrive()
+    if (path === here()) setVisit((n) => n + 1)
+    else goTo(path)
     scrollTo(0, 0)
   }
   const exit = () => void logout().then(onExit)
 
-  if (at.agent === 'cuenta') return <AccountPage tab={at.app} home={home} reload={load} onGone={() => ((location.hash = ''), expired.dispatchEvent(new Event('expired')))} />
+  if (at.agent === 'cuenta') return <AccountPage tab={at.app} home={home} reload={load} onGone={() => (goTo(), expired.dispatchEvent(new Event('expired')))} />
   if (!home) return <Status loading error={error} empty={null} />
   if (!agent || !project) return <Pick home={home} reload={load} onPick={(agent, app) => open(agent, app, 'resumen')} onExit={exit} />
 

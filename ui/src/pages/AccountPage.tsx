@@ -4,6 +4,7 @@ import { readAgent } from '../agent'
 import { ago } from '../format'
 import { act, Field, List, Logo, Part, Row, Sheet, Status, TextButton, toast, useLoad } from '../kit'
 import { LOCALE, tr } from '../lang'
+import { to } from '../path'
 import { Snippet } from './AddProject'
 import { McpKeys } from './McpKeys'
 import { Teams } from './Team'
@@ -18,7 +19,7 @@ const TABS = [
 ] as const
 
 /** La cuenta, por pestañas: seguridad, dónde está abierta, con quién se comparte y qué asistentes entran. */
-export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: { /** `#cuenta/<pestaña>` */ tab: string; /** `null` mientras llega */ home: Home | null; reload: () => Promise<void>; onGone: () => void }) {
+export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: { /** `/app/cuenta/<pestaña>` */ tab: string; /** `null` mientras llega */ home: Home | null; reload: () => Promise<void>; onGone: () => void }) {
   const { value: me, error, reload } = useLoad<Me>('me', {}, false)
   const [open, setOpen] = useState<Open>(null)
   const tab = TABS.find(([id]) => id === wanted)?.[0] ?? 'seguridad'
@@ -32,7 +33,7 @@ export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: {
   return (
     <main className="mx-auto max-w-[620px] animate-page px-5 pb-24">
       <header className="flex h-[68px] items-center">
-        <a href="#" aria-label={tr('Todos los proyectos', 'All projects')} className="flex items-center">
+        <a href={to()} aria-label={tr('Todos los proyectos', 'All projects')} className="flex items-center">
           <Logo className="h-[21px] w-[21px]" />
           <span className="pl-2 text-[16px] font-bold tracking-[-0.025em]">Garita</span>
         </a>
@@ -47,7 +48,7 @@ export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: {
           </p>
           <nav aria-label={tr('Tu cuenta', 'Your account')} className="mt-7 flex gap-6 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-fill/[.1] text-[14px] max-sm:-mx-5 max-sm:px-5">
             {TABS.map(([id, label]) => (
-              <a key={id} href={`#cuenta/${id}`} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
+              <a key={id} href={to(`cuenta/${id}`)} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
                 {label}
               </a>
             ))}

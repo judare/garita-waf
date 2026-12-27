@@ -1,0 +1,12 @@
+# El cloud detrás de su propio WAF, si los dos viven en el mismo servidor. Con deploy/project.sh queda en /etc/waf/apps/garita.toml.
+# Antes de pasarle tráfico, en el panel › Rutas (ahí se escriben ataques a propósito, al buscarlos o al probar una regla):
+#   * /app y * /app/*    modo: apagado
+#   * /api/* y * /mcp    cuerpo: apagado
+# Si tu IP queda bloqueada tampoco abres el panel: `sudo garita unblock <ip>` en el servidor.
+id = "garita"
+name = "Garita"
+hosts = ["garita.dominio.com"]
+upstream = "127.0.0.1:4510"
+mode = "monitor"
+# el panel pregunta cada segundo o dos por cada pestaña abierta
+flood_per_minute = 3000

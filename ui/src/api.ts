@@ -1,3 +1,4 @@
+import { ROOT } from './path'
 import { forget } from './cache'
 import { tr } from './lang'
 import type { Act, Conditions } from './ruleCode'
@@ -380,7 +381,7 @@ const OUTSIDE = new Set(['login', 'signup', 'verify', 'forgot', 'reset', 'start'
 export async function api<T = unknown>(action: string, data: object = {}): Promise<T> {
   let res: Response
   try {
-    res = await fetch(`api/${action}`, {
+    res = await fetch(`${ROOT}api/${action}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

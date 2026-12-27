@@ -3,7 +3,7 @@
 
 use super::{
     Cloud,
-    files::{FILES, FLAGS, HTML},
+    files::{FILES, FLAGS, HTML, LANDING, LANDING_EN},
     hub::{Failed, Line},
     mail, mfa,
     team::{self, Role},
@@ -156,6 +156,26 @@ fn answer(reply: Reply) -> Out {
     full(status, JSON, body.to_string())
 }
 
+fn moved(status: StatusCode, to: &str) -> Out {
+    let mut res = full(status, "text/plain", "");
+    if let Ok(to) = HeaderValue::from_str(to) {
+        res.headers_mut().insert(header::LOCATION, to);
+    }
+    res
+}
+
+/// ¿Empieza por el id de un servidor? Son 12 letras hexadecimales.
+fn is_agent(path: &str) -> bool {
+    let id = path.split('/').nth(1).unwrap_or("");
+    id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Los archivos se piden desde la raíz: la página puede estar varias carpetas adentro (`/app/<servidor>/tienda`).
+fn page(html: &str, base: &str) -> Out {
+    let html = html.replace("=\"./", &format!("=\"{base}/"));
+    full(StatusCode::OK, "text/html; charset=utf-8", html)
+}
+
 /// El aviso de un agente va solo al correo de su cuenta, que está confirmado.
 fn send_alert(cloud: &Arc<Cloud>, agent: &str, line: Arc<Line>, once: String, alert: Alert) {
     let agents = cloud.users.all_agents();
@@ -171,7 +191,7 @@ fn send_alert(cloud: &Arc<Cloud>, agent: &str, line: Arc<Line>, once: String, al
                 Some("Demasiados avisos en una hora".into())
             }
             Some((mailer, user)) => {
-                let panel = format!("{}/#{}", cloud.config.url, agent.id);
+                let panel = format!("{}/{}", cloud.config.panel(), agent.id);
                 let mail = mail::attacks(&mailer.from, &user.email, &agent.name, &alert, &panel);
                 let only = sha256(format!("{} {once}", agent.id));
                 match aside(move || mailer.send(&mail, &only)).await {
@@ -196,16 +216,20 @@ impl Server {
         let base = self.cloud.config.base();
         let path = req.uri().path();
         let path = path.strip_prefix(base).unwrap_or("-").to_string();
+        let landing = self.cloud.config.landing;
         let mut res = match (req.method(), path.as_str()) {
-            // con la barra al final, los archivos y la API se piden relativos al panel
-            (&Method::GET, "") => {
-                let mut res = full(StatusCode::PERMANENT_REDIRECT, "text/plain", "");
-                if let Ok(to) = HeaderValue::from_str(&format!("{base}/")) {
-                    res.headers_mut().insert(header::LOCATION, to);
-                }
-                res
+            (&Method::GET, "") => moved(StatusCode::PERMANENT_REDIRECT, &format!("{base}/")),
+            (&Method::GET, "/") if landing => page(LANDING, base),
+            (&Method::GET, "/en") if landing => page(LANDING_EN, base),
+            // el navegador conserva lo que iba tras el `#` en los enlaces de antes, y el panel lo entiende
+            (&Method::GET, "/") => moved(StatusCode::FOUND, &format!("{base}/app")),
+            // qué parte del panel es lo decide él (`ui/src/path.ts`)
+            (&Method::GET, p) if p == "/app" || p.starts_with("/app/") => page(HTML, base),
+            // la misma dirección sin `/app`: `/<servidor>/tienda/stream?cc=CO`
+            (&Method::GET, p) if is_agent(p) => {
+                let query = req.uri().query().map_or(String::new(), |q| format!("?{q}"));
+                moved(StatusCode::FOUND, &format!("{base}/app{p}{query}"))
             }
-            (&Method::GET, "/") => full(StatusCode::OK, "text/html; charset=utf-8", HTML),
             (&Method::GET, p) if FILES.iter().any(|f| f.0 == p) => {
                 let (_, kind, text) = FILES[FILES.iter().position(|f| f.0 == p).unwrap_or(0)];
                 // un nombre fijo cambia con cada versión: el navegador pregunta siempre, y si no cambió no baja nada
@@ -262,7 +286,7 @@ impl Server {
                 } else if path.starts_with("/icons/") && res.status() == StatusCode::OK {
                     // otra foto es otra dirección
                     "private, max-age=31536000, immutable"
-                } else if path.ends_with(".js") || path.ends_with(".css") {
+                } else if FILES.iter().any(|f| f.0 == path) {
                     "no-cache"
                 } else {
                     "no-store"
@@ -275,7 +299,15 @@ impl Server {
             ("x-content-type-options", "nosniff"),
             ("x-frame-options", "DENY"),
             ("referrer-policy", "no-referrer"),
-            ("x-robots-tag", "noindex, nofollow"),
+            // la presentación sí se busca; el panel no
+            (
+                "x-robots-tag",
+                if landing && (path == "/" || path == "/en" || path.starts_with("/og-")) {
+                    "all"
+                } else {
+                    "noindex, nofollow"
+                },
+            ),
         ] {
             res.headers_mut()
                 .insert(name, HeaderValue::from_static(value));
@@ -591,7 +623,7 @@ impl Server {
         users.gate("invitado", &email, 5, HOUR)?;
         users.gate("correos", "", 200, HOUR)?;
         let (id, key) = users.invite(user, agent, app, &email, *role)?;
-        let link = format!("{}/#invitacion/{key}", self.cloud.config.url);
+        let link = format!("{}/invitacion/{key}", self.cloud.config.panel());
         let Some(mailer) = self.cloud.mailer.clone() else {
             // aquí nadie confirma su correo: el enlace lo entrega quien invita
             return Ok(json!({ "link": link }));
@@ -818,7 +850,7 @@ impl Server {
                         (Some(users.verify(&email, &input.password, &code, from)?), None)
                     }
                     Some(code) => (None, Some(mail::code(sender, &email, &code, false))),
-                    None => (None, Some(mail::already(sender, &email, &cloud.config.url))),
+                    None => (None, Some(mail::already(sender, &email, &cloud.config.panel()))),
                 },
                 "forgot" => {
                     let code = users.forgot(&email)?;

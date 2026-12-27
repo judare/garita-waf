@@ -39,10 +39,11 @@ export default defineConfig(({ mode }) => ({
     modulePreload: false,
     chunkSizeWarningLimit: 1200,
     rolldownOptions: {
+      input: { app: 'index.html', landing: 'landing.html', 'landing-en': 'landing-en.html' },
       output: {
-        entryFileNames: 'app.js',
+        entryFileNames: '[name].js',
         chunkFileNames: '[name].js',
-        assetFileNames: (a) => (a.names.some((n) => n.startsWith('sea-')) ? '[name][extname]' : a.names.some((n) => n.startsWith('Globe')) ? 'Globe[extname]' : 'app[extname]'),
+        assetFileNames: '[name][extname]',
       },
     },
   },

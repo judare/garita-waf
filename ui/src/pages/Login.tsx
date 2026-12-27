@@ -27,7 +27,7 @@ const TEXT: Record<Step, [about: string, button: string]> = {
 }
 
 export function Login({ invite, onEnter }: { /** Llegó por una invitación: es para ese correo */ invite?: Invited & { token: string }; onEnter: () => void }) {
-  const [step, setStep] = useState<Step>(invite && !invite.known ? 'signup' : 'login')
+  const [step, setStep] = useState<Step>((invite ? !invite.known : new URLSearchParams(location.search).has('crear')) ? 'signup' : 'login')
   /** De dónde se llegó a pedir el código de la app */
   const [from, setFrom] = useState<'login' | 'reset'>('login')
   const [entry, setEntry] = useState<Required<Entry>>({ email: invite?.email ?? '', password: '', code: '', second: '', invite: invite?.token ?? '' })

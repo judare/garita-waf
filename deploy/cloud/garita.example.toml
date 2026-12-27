@@ -3,6 +3,8 @@ listen = "127.0.0.1:4510"
 data_dir = "/var/lib/garita"
 # dónde se ve desde afuera, sin / al final: un dominio, o una carpeta suya. nginx le pasa lo que llegue ahí (nginx.conf)
 url = "https://garita.dominio.com"
+# en /, la página de presentación de Garita; sin ella, / lleva al panel (/app)
+# landing = true
 client_ip_header = "x-real-ip"
 # ¿cualquiera puede crear una cuenta?
 signup = true
