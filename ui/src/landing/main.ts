@@ -15,10 +15,10 @@ const $ = (q: string) => document.querySelector(q) as any
 const LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 21.5v-10a9.5 9.5 0 0 1 8.2-9.42V21.5z"/><path d="M13.3 14.1h8.2v7.4h-8.2z"/><path d="M13.3 2.08a9.5 9.5 0 0 1 8.2 9.42h-8.2z"/></svg>'
 document.querySelectorAll('.logo').forEach((e) => e.insertAdjacentHTML('afterbegin', LOGO))
 if (localStorage.getItem('garita.token')) $('.in').textContent = tr('Ir al panel', 'Open the panel')
-$('.cmd').textContent = 'curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh \\\n  | sudo bash -s -- --url https://garita.run --key gk_…'
+const CMD = 'curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh \\\n  | sudo bash -s -- --url https://garita.run --key gk_…'
+$('.cmd').innerHTML = CMD.replace(/(https:\S+)|(gk_…)|\b(curl|sudo|bash)\b|(--?[a-zA-Z]+)|(--|[|\\])/g, (t, url, key, run, flag) => `<span class="${url ? 'url' : key ? 'key-' : run ? 'run' : flag ? 'arg' : 'sign'}">${t}</span>`)
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, touch = matchMedia('(pointer:coarse)').matches
 // el servidor, en el país de quien abre la página; Bogotá si no se sabe
-let home = 'CO'
 const SERVER = { lat: 4.65, lon: -74.1 }, SHIELD = 8.5, STEPS = 60, RAD = Math.PI / 180
 const names = new Intl.DisplayNames(LANG, { type: 'region' })
 // las que más se conocen van primero: es lo que se ve al abrir
@@ -27,7 +27,7 @@ const plain = (code: string): Kind => ({ name: '', code, say: '' })
 let FROM_BAD: [string, number, number][] = [['de', 50.1, 8.7], ['nl', 52.4, 4.9], ['us', 39, -77.5], ['br', -23.5, -46.6], ['ru', 55.7, 37.6], ['cn', 31.2, 121.5], ['ng', 6.5, 3.4], ['gb', 51.5, -0.1], ['za', -26.2, 28], ['ca', 45.5, -73.6], ['fr', 48.8, 2.3], ['in', 19, 72.8]]
 let FROM_OK: [string, number, number][] = [['es', 40.4, -3.7], ['mx', 19.4, -99.1], ['ar', -34.6, -58.4], ['us', 34, -118.2], ['cl', -33.4, -70.6], ['br', -8, -34.9], ['pt', 38.7, -9.1], ['pe', -12, -77]]
 
-type Flight = { start: number; ms: number; stop: number; path: [number, number][]; far: number; bad: boolean; cc: string; kind: Kind; tag?: HTMLElement; w: number; h: number; done?: boolean; mine?: boolean; bits: number[][] }
+type Flight = { start: number; ms: number; stop: number; path: [number, number][]; far: number; bad: boolean; cc: string; kind: Kind; tag?: HTMLElement; w: number; h: number; done?: boolean; mine?: boolean; side?: number; up?: number; seen?: number; hit?: number; bits: number[][] }
 const flights: Flight[] = [], count: Record<string, [number, number]> = {}
 type Point = [number, number, number]
 function arc(lat: number, lon: number) {
@@ -39,7 +39,7 @@ function arc(lat: number, lon: number) {
 function launch(cc: string, lat: number, lon: number, kind: Kind, named: boolean, mine = false, delay = 0) {
   const a = arc(lat, lon); let tag: HTMLElement | undefined
   if (named) { tag = document.createElement('div'); tag.className = 'tag'; tag.innerHTML = `${flag(cc)}${label(kind)}<b>${kind.why ? (kind.stars ? kind.name : kind.why) + tr(' · bloqueada', ' · blocked') : PASS}</b>`; tag.style.opacity = '0'; $('#tags').append(tag) }
-  flights.push({ ...a, start: performance.now() + delay, ms: 1500 + a.far * 3600, bad: !!kind.why, cc, kind, tag, mine, w: tag?.offsetWidth ?? 0, h: tag?.offsetHeight ?? 0, bits: Array.from({ length: 12 }, () => [Math.random() * 2 - 1, Math.random(), 1 + Math.random() * 1.6]) })
+  flights.push({ ...a, start: performance.now() + delay, ms: 1500 + a.far * 3600, bad: !!kind.why, cc, kind, tag, mine, w: tag?.offsetWidth ?? 0, h: tag?.offsetHeight ?? 0, bits: Array.from({ length: named ? 26 : 8 }, () => [Math.random() * 2 - 1, Math.random(), 1 + Math.random() * 1.8]) })
 }
 const log = $('#log'); const small = () => innerWidth <= 700
 function note(cc: string, kind: Kind) {
@@ -106,12 +106,23 @@ function halo() {
   air.addColorStop(0, 'rgba(214,234,255,.9)'); air.addColorStop(0.06, 'rgba(180,214,255,.5)'); air.addColorStop(0.35, 'rgba(150,195,255,.16)'); air.addColorStop(1, 'rgba(150,195,255,0)')
   g.fillStyle = air; g.beginPath(); g.arc(mid.x, mid.y, r + wide, 0, Math.PI * 2); g.moveTo(mid.x + r - 2, mid.y); g.arc(mid.x, mid.y, r - 2, 0, Math.PI * 2, true); g.fill()
 }
+let drawn = 0
+/** Lo que dura el golpe contra el muro */
+const BLOW = 1100
 function draw(now: number) {
   g.clearRect(0, 0, W, H)
   halo()
   const o = { x: base.x * W, y: base.y * H }, on = seen(SERVER.lon, SERVER.lat), sv = map.project([SERVER.lon, SERVER.lat]), sEl = $('#server')
   const ring = Array.from({ length: 73 }, (_, i) => { const b = i * 5 * RAD, la = Math.asin(Math.sin(SERVER.lat * RAD) * Math.cos(SHIELD * RAD) + Math.cos(SERVER.lat * RAD) * Math.sin(SHIELD * RAD) * Math.cos(b)), lo = SERVER.lon * RAD + Math.atan2(Math.sin(b) * Math.sin(SHIELD * RAD) * Math.cos(SERVER.lat * RAD), Math.cos(SHIELD * RAD) - Math.sin(SERVER.lat * RAD) * Math.sin(la)); return map.project([lo / RAD, la / RAD]) })
-  const R = Math.max(...ring.map((p) => Math.hypot(p.x - sv.x, p.y - sv.y)))
+  // el muro se hunde donde le pegan, y vuelve
+  const flat = ring.map((p) => ({ x: p.x, y: p.y }))
+  for (const f of flights) if (f.done && f.bad) {
+    const k = (now - f.start - f.ms) / BLOW; if (k >= 1) continue
+    if (f.hit === undefined) { const [lo, la] = f.path[Math.round(f.stop * STEPS)]!, p = map.project([lo, la]); let far = 1e9; flat.forEach((q, i) => { const d = Math.hypot(q.x - p.x, q.y - p.y); if (i < 72 && d < far) { far = d; f.hit = i } }) }
+    const deep = (f.tag ? 0.2 : 0.07) * Math.exp(-4 * k) * Math.cos(k * 15)
+    ring.forEach((p, i) => { const d = Math.abs(((i - f.hit! + 108) % 72) - 36), near = Math.exp(-(d * d) / 22) * deep; p.x += (sv.x - flat[i]!.x) * near; p.y += (sv.y - flat[i]!.y) * near })
+  }
+  const R = Math.max(...flat.map((p) => Math.hypot(p.x - sv.x, p.y - sv.y)))
   pulse = pulse.filter((p) => now - p.t < 900)
   if (on) {
     g.beginPath(); ring.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.closePath()
@@ -122,11 +133,12 @@ function draw(now: number) {
     dot(sv.x, sv.y, 8.5, '#fff'); dot(sv.x, sv.y, 6, '#1d1d1f')
   }
   sEl.style.opacity = on ? 1 : 0; sEl.style.transform = `translate(${sv.x - sEl.offsetWidth / 2}px,${sv.y + R + 12}px)`
+  const chips: { f: Flight; x: number; y: number; on: boolean; end: number; in: number }[] = [], step = Math.min(60, now - drawn); drawn = now
   const placed: number[][] = on ? [[sv.x - 62, sv.y + R + 10, 124, 40]] : []; g.lineCap = 'round'
   for (let n = flights.length; n--;) {
     const f = flights[n]!, t = (now - f.start) / f.ms; if (t < 0) continue
     // el ataque muere en el escudo; lo demás sigue hasta el servidor
-    const goal = f.bad ? f.stop : 1, u = Math.min(1, t) * goal, gone = Math.max(0, (now - f.start - f.ms) / (f.tag ? 1700 : 700))
+    const goal = f.bad ? f.stop : 1, u = Math.min(1, t) * goal, gone = Math.max(0, (now - f.start - f.ms) / (f.tag ? 1700 : BLOW))
     if (gone >= 1) { f.tag?.remove(); flights.splice(n, 1); continue }
     const at = (v: number) => { const x = v * STEPS, i = Math.min(STEPS - 1, Math.floor(x)), k = x - i, a = map.project(f.path[i]!), b = map.project(f.path[i + 1]!), up = 1 + Math.sin(Math.PI * Math.min(1, v / f.stop)) * f.far * 0.5; const px = a.x + (b.x - a.x) * k, py = a.y + (b.y - a.y) * k, q = f.path[Math.round(x)]!; return { x: o.x + (px - o.x) * up, y: o.y + (py - o.y) * up, seen: seen(q[0], q[1]) } }
     if (t >= 1 && !f.done) { f.done = true; pulse.push({ t: now, bad: f.bad }); landed(f) }
@@ -135,18 +147,31 @@ function draw(now: number) {
     const h = pts[N]!
     if (!f.done && h.seen) { dot(h.x, h.y, 9, `rgba(${c},.18)`); dot(h.x, h.y, 5.4, '#fff'); dot(h.x, h.y, 3.6, `rgb(${c})`) }
     if (f.done && f.bad && on) {
-      const k = Math.min(1, (now - f.start - f.ms) / 700), ang = Math.atan2(h.y - sv.y, h.x - sv.x); let best = 0, bd = 1e9; ring.forEach((p, i) => { const d = Math.hypot(p.x - h.x, p.y - h.y); if (d < bd) { bd = d; best = i } })
-      if (k < 1) { g.strokeStyle = `rgba(${NO},${1 - k})`; g.lineWidth = 6 - 3 * k; g.beginPath(); const s = Math.round(4 + 7 * k); for (let i = -s; i <= s; i++) { const p = ring[(best + i + 72) % 72]!; i === -s ? g.moveTo(p.x, p.y) : g.lineTo(p.x, p.y) } g.stroke()
-        for (const [a, v, r] of f.bits) { const d = (12 + 46 * v!) * (1 - (1 - k) ** 3), z = ang + a! * 1.15; dot(h.x + Math.cos(z) * d, h.y + Math.sin(z) * d, r! * (1 - k) * 1.5, `rgba(${NO},${1 - k})`) } }
+      const k = (now - f.start - f.ms) / BLOW, big = f.tag ? 1 : 0.45
+      if (k < 1 && f.hit !== undefined) {
+        const p = ring[f.hit]!, q = flat[f.hit]!, ang = Math.atan2(q.y - sv.y, q.x - sv.x), out = 1 - (1 - k) ** 3
+        // el pedazo de muro que recibe el golpe: brilla y se riega hacia los lados
+        const wall = (half: number, w: number, c: string) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); for (let i = -half; i <= half; i++) { const e = ring[(f.hit! + i + 72) % 72]!; i === -half ? g.moveTo(e.x, e.y) : g.lineTo(e.x, e.y) } g.stroke() }
+        const wide = Math.round((4 + 6 * out) * (f.tag ? 1 : 0.6)); wall(wide, 30 * big * (1 - k), `rgba(${NO},${0.34 * (1 - k)})`); wall(wide, 3 + 11 * big * (1 - k) ** 1.5, `rgba(${NO},${1 - k * k})`)
+        if (k < 0.3) wall(Math.max(2, wide >> 1), 4 * big, `rgba(255,255,255,${1 - k / 0.3})`)
+        // el destello, y la onda que devuelve hacia afuera
+        const glow = 78 * big * (0.5 + out / 2), light = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow); light.addColorStop(0, `rgba(255,225,215,${0.95 * (1 - k) ** 3})`); light.addColorStop(0.3, `rgba(${NO},${0.6 * (1 - k) ** 2})`); light.addColorStop(1, `rgba(${NO},0)`); dot(p.x, p.y, glow, light as any)
+        for (const late of f.tag ? [0, 0.16] : [0]) { const w = (k - late) / (1 - late); if (w <= 0) continue; g.strokeStyle = `rgba(${NO},${0.75 * (1 - w) ** 1.5})`; g.lineWidth = 3.2 * big * (1 - w) + 0.5; g.beginPath(); g.arc(q.x, q.y, 8 + 74 * big * (1 - (1 - w) ** 3), ang - 1.25, ang + 1.25); g.stroke() }
+        for (const [a, v, r] of f.bits) { const d = (16 + 92 * v!) * big * out, z = ang + a! * 1.2; dot(q.x + Math.cos(z) * d, q.y + Math.sin(z) * d + 16 * k * k, r! * (1 - k) * 1.7, `rgba(${NO},${1 - k * k})`) }
+      }
     }
-    if (f.tag) {
-      if (!f.done && t < 0.2) f.w = f.tag.offsetWidth
-      let x = h.x + 14, y = h.y - f.h - 10; if (x + f.w > W - 10) x = h.x - f.w - 14; x = Math.max(8, Math.min(x, W - f.w - 8))
-      for (let i = 0; i < 6; i++) { const hit = placed.find((p) => x < p[0]! + p[2]! + 4 && x + f.w + 4 > p[0]! && y < p[1]! + p[3]! + 4 && y + f.h + 4 > p[1]!); if (!hit) break; y = hit[1]! - f.h - 6 }
-      const show = h.seen && y > 60 && !(small() && scrollY < 100 && y < H * 0.45) ; if (show) placed.push([x, y, f.w, f.h])
-      const left = W > 700 && x < Math.max(24, (W - 1180) / 2 + 24) + 470
-      f.tag.style.opacity = String(show && !left ? Math.min(1, t * 8) * Math.min(1, (1 - gone) * 5) : 0); f.tag.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
-    }
+    if (f.tag) chips.push({ f, x: h.x, y: h.y, on: h.seen, end: at(goal).x, in: Math.min(1, t * 8) * Math.min(1, (1 - gone) * 5) })
+  }
+  // la más vieja no se mueve; la que llega se acomoda encima, sin saltos
+  for (const { f, x: hx, y: hy, on, end, in: life } of chips.reverse()) {
+    const tag = f.tag!; f.side ??= end + f.w + 24 > W ? -1 : 1
+    const x = Math.max(8, Math.min(f.side > 0 ? hx + 12 : hx - f.w - 12, W - f.w - 8)); let y = hy - f.h - 8
+    for (let i = 0; i < 6; i++) { const hit = placed.find((p) => x < p[0]! + p[2]! + 4 && x + f.w + 4 > p[0]! && y < p[1]! + p[3]! + 4 && y + f.h + 4 > p[1]!); if (!hit) break; y = hit[1]! - f.h - 5 }
+    const ease = 1 - Math.exp(-step / 110), up = y - hy; f.up = f.up === undefined ? up : f.up + (up - f.up) * ease
+    const at = hy + f.up, left = W > 700 && x < Math.max(24, (W - 1180) / 2 + 24) + 470, show = on && at > 60 && !left && !(small() && scrollY < 100 && at < H * 0.45)
+    if (show) placed.push([x, y, f.w, f.h])
+    f.seen = (f.seen ?? 0) + ((show ? 1 : 0) - (f.seen ?? 0)) * ease
+    tag.style.opacity = String(f.seen * life); tag.style.transform = `translate(${x.toFixed(1)}px,${at.toFixed(1)}px)`
   }
 }
 
@@ -183,12 +208,12 @@ const here = Promise.race([fetch('here').then((r) => (r.ok ? (r.json() as Promis
 void (async () => {
   const style = await fetch(STYLE).then((r) => r.json()).then((s) => paintWith(DAY, s as StyleSpecification)).catch(() => ({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': DAY.plain } }], projection: { type: 'globe' } }) as any)
   const mine = await here
-  if (mine) { home = mine.cc; SERVER.lat = Math.max(-60, Math.min(66, mine.lat)); SERVER.lon = mine.lon }
+  if (mine) { SERVER.lat = Math.max(-60, Math.min(66, mine.lat)); SERVER.lon = mine.lon }
   // desde tan cerca no se alcanza a ver el viaje
   const away = (l: typeof FROM_BAD) => l.filter(([, la, lo]) => arc(la, lo).far * 180 > SHIELD * 2.4); FROM_BAD = away(FROM_BAD); FROM_OK = away(FROM_OK)
   base = shots()[0]!
-  // el nombre de su país queda justo debajo del servidor
-  for (const l of style.layers) if (/country/.test(l.id) && l.type === 'symbol') l.filter = ['all', ['!=', ['get', 'iso_a2'], home], ...(l.filter ? [l.filter] : [])]
+  // el mapa va sin nombres: los dice el aviso al pasar el mouse
+  style.layers = style.layers.filter((l: { type: string }) => l.type !== 'symbol')
   map = new maplibregl.Map({ container: 'map', style, center: [base.lon, base.lat], zoom: 2, attributionControl: false, dragRotate: false, touchPitch: false, pitchWithRotate: false, maxZoom: 9, doubleClickZoom: false, keyboard: false })
   map.touchZoomRotate.disableRotation(); map.on('wheel', (e) => { if (!e.originalEvent.ctrlKey) e.preventDefault() })
   map.on('move', () => { if (!moving) kept() })
