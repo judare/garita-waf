@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ANYTHING, api, canEdit, flip, many, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
-import { attackName, ACTIONS, ago, country, fullDate, kindName, ruleName, number, plural, remaining, WHERE } from '../format'
+import { attackName, ACTIONS, ago, country, fullDate, kindName, moment, ruleName, number, plural, remaining, WHERE } from '../format'
 import { act, AgentIcons, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { AccountSheet, accountOf } from './AccountSheet'
 import { Activity } from './Activity'
@@ -395,14 +395,14 @@ function Result({ i }: { i: Item }) {
   )
 }
 
-/** Lo que sigue bloqueado lleva etiqueta roja; lo que solo se registró, apenas se ve. */
+/** Lo detenido va en rojo; lo que solo se registró pasó: en amarillo. */
 function Happened({ i: { e, b } }: { i: Item }) {
   const chip = 'inline-block rounded-[5px] px-1.5 align-middle text-[11px] font-semibold leading-[18px]'
   const plain = 'text-[12.5px]'
   if (b) return <span className={`${chip} bg-bad/15 text-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
   if (e?.action === 'blocked') return <span className={`${plain} text-bad`}>{tr('Estuvo bloqueada', 'Was blocked')}</span>
-  if (e?.action === 'denied') return <span className={`${chip} bg-warn/15 text-warn`}>{tr('Rechazado', 'Rejected')}</span>
-  return <span className={`${plain} text-ink-3`}>{tr('Registrado', 'Logged')}</span>
+  if (e?.action === 'denied') return <span className={`${chip} bg-bad/15 text-bad`}>{tr('Rechazado', 'Rejected')}</span>
+  return <span className={`${plain} text-warn`}>{tr('Registrado', 'Logged')}</span>
 }
 
 /** Vienen de lo último a lo primero: cada día queda junto. */
@@ -439,12 +439,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
       id: 'when',
       label: tr('Cuándo', 'When'),
       max: '',
-      cell: (i) => (
-        <>
-          <span className="inline-block w-[46px] text-ink-3">{new Date(i.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
-          {ago(i.at)}
-        </>
-      ),
+      cell: (i) => moment(i.at),
       title: (i) => fullDate(i.at),
     },
     {

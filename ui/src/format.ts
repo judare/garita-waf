@@ -33,16 +33,27 @@ export const KINDS: Record<string, string> = {
 export const kindName = (kind: string) => KINDS[kind] ?? kind
 
 /** La etiqueta de una petición en Stream y en el mapa. */
-export const TAGS: Record<Tag, { label: string; tone: string; dot: string }> = {
-  clean: { label: 'Normal', tone: 'text-ink-3', dot: 'bg-fill/25' },
-  trusted: { label: tr('De confianza', 'Trusted'), tone: 'text-accent', dot: 'bg-accent' },
-  attack: { label: tr('Ataque', 'Attack'), tone: 'text-bad', dot: 'bg-bad' },
-  blocked: { label: tr('IP bloqueada', 'Blocked IP'), tone: 'text-bad', dot: 'bg-bad' },
-  flood: { label: tr('Exceso', 'Too many'), tone: 'text-warn', dot: 'bg-warn' },
-  origin: { label: tr('Tor o VPN', 'Tor or VPN'), tone: 'text-warn', dot: 'bg-warn' },
-  off: { label: tr('Apagada', 'Off'), tone: 'text-warn', dot: 'bg-warn' },
-  closed: { label: tr('Sin acceso', 'No access'), tone: 'text-warn', dot: 'bg-warn' },
+export const TAGS: Record<Tag, string> = {
+  clean: 'Normal',
+  trusted: tr('De confianza', 'Trusted'),
+  attack: tr('Ataque', 'Attack'),
+  blocked: tr('IP bloqueada', 'Blocked IP'),
+  flood: tr('Exceso', 'Too many'),
+  origin: tr('Tor o VPN', 'Tor or VPN'),
+  off: tr('Apagada', 'Off'),
+  closed: tr('Sin acceso', 'No access'),
 }
+/** En todo el panel: verde es protegido; rojo, detenido; amarillo, algo por revisar, como lo que se notó y pasó. */
+export const tagLook = (r: Pick<Live, 'tag' | 'stopped'>) =>
+  r.stopped
+    ? { tone: 'text-bad', dot: 'bg-bad' }
+    : r.tag === 'clean'
+      ? { tone: 'text-ink-3', dot: 'bg-fill/25' }
+      : r.tag === 'trusted'
+        ? { tone: 'text-accent', dot: 'bg-accent' }
+        : { tone: 'text-warn', dot: 'bg-warn' }
+/** Lo que contestó: solo las fallas de la app piden mirarlas. */
+export const statusTone = (status?: number | null) => ((status ?? 0) >= 500 ? 'text-warn' : 'text-ink-3')
 /** Por qué se detuvo o se registró una cuenta. */
 const ACCOUNT_TAGS: Record<string, string> = {
   account: tr('Cuenta bloqueada', 'Blocked account'),
@@ -67,7 +78,7 @@ export const ruleName = (id: string) => ACCOUNT_TAGS[id] ?? kindName(id)
 /** Qué fue un ataque: el tipo y, si es de una cuenta, por qué. */
 export const attackName = (o: { kind: string; rule: string }) => (o.kind === 'identity' && ACCOUNT_TAGS[o.rule]) || kindName(o.kind)
 export const tagName = (r: Pick<Live, 'tag' | 'kind' | 'rule'>) =>
-  r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : r.kind === 'behavior' ? KINDS.behavior! : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? kindName(r.kind) : TAGS[r.tag].label
+  r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : r.kind === 'behavior' ? KINDS.behavior! : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? kindName(r.kind) : TAGS[r.tag]
 
 const NOT_COUNTRIES = 'AC AN BU CP CQ CS DD DG DY EA EU EZ FX HV IC NH NT QO QU RH SU TA TP UK UN VD XA XB XX YD YU ZR ZZ'.split(' ')
 const regions = new Intl.DisplayNames(LANG, { type: 'region' })
@@ -104,8 +115,8 @@ export const WHERE: Record<string, string> = {
 
 export const ACTIONS: Record<Attack['action'], { label: string; tone: string }> = {
   blocked: { label: tr('Bloqueada', 'Blocked'), tone: 'text-bad' },
-  denied: { label: tr('Rechazado', 'Rejected'), tone: 'text-warn' },
-  monitored: { label: tr('Registrado', 'Logged'), tone: 'text-ink-3' },
+  denied: { label: tr('Rechazado', 'Rejected'), tone: 'text-bad' },
+  monitored: { label: tr('Registrado', 'Logged'), tone: 'text-warn' },
 }
 
 const numbers = new Intl.NumberFormat(LOCALE)
@@ -127,6 +138,9 @@ function span(ms: number) {
 /** Hace cuánto, sin el «hace»: para donde hay poco espacio. */
 export const since = (at: number) => (Date.now() - at < 60_000 ? tr('ahora', 'now') : span(Date.now() - at))
 export const ago = (at: number) => (Date.now() - at < 60_000 ? since(at) : tr(`hace ${since(at)}`, `${since(at)} ago`))
+/** Para listas que ya van por día: lo reciente, hace cuánto; lo demás, a qué hora. */
+export const moment = (at: number) =>
+  Date.now() - at < 3_600_000 ? ago(at) : new Date(at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })
 export const remaining = (until: number | null) =>
   until === null ? tr('para siempre', 'forever') : tr(`${span(until - Date.now())} más`, `${span(until - Date.now())} left`)
 

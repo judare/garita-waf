@@ -64,7 +64,7 @@ export function TrafficPage({ project, onFind }: { project: Project; onFind: (f:
         detail: tr(`${percent(errors, answered)} del total`, `${percent(errors, answered)} of the total`),
         bars: d.series.map((s) => ({ value: s.errors, text: number(s.errors) })),
         when,
-        color: 'bg-bad',
+        color: 'bg-warn',
       },
       {
         id: 'time',
@@ -106,8 +106,8 @@ export function TrafficPage({ project, onFind }: { project: Project; onFind: (f:
 const ANSWERS = [
   [tr('Bien', 'OK'), '2xx', 'bg-good'],
   [tr('Redirige', 'Redirect'), '3xx', 'bg-fill/35'],
-  [tr('Error de quien pide', 'Client error'), '4xx', 'bg-warn'],
-  [tr('Error de la app', 'App error'), '5xx', 'bg-bad'],
+  [tr('Error de quien pide', 'Client error'), '4xx', 'bg-fill/60'],
+  [tr('Error de la app', 'App error'), '5xx', 'bg-warn'],
 ] as const
 
 /** Qué contestó la app, al lado de las cifras. */
@@ -201,8 +201,8 @@ function RouteTable({ app, onFind, routes, proxied }: { app: string; onFind: (f:
                 <td>{number(r.count)}</td>
                 {proxied && (
                   <>
-                    <td className={sort === 'errors' && r.bad ? 'text-warn' : 'text-ink-3'}>{r.bad ? number(r.bad) : '—'}</td>
-                    <td className={r.errors ? 'text-bad' : 'text-ink-3'}>{r.errors ? number(r.errors) : '—'}</td>
+                    <td className={sort === 'errors' && r.bad ? 'text-ink' : 'text-ink-3'}>{r.bad ? number(r.bad) : '—'}</td>
+                    <td className={r.errors ? 'text-warn' : 'text-ink-3'}>{r.errors ? number(r.errors) : '—'}</td>
                     <td>{millis(r.ms)}</td>
                     <td className="text-ink-3">{millis(r.max)}</td>
                   </>
@@ -253,7 +253,7 @@ function Failures({ app, list }: { app: string; list: Failure[] }) {
       <div className="mt-3">
         {(all ? list : list.slice(0, 6)).map((f, i) => (
           <div key={i} className="-mx-3 flex h-11 items-center gap-4 rounded-[10px] px-3">
-            <span className="w-9 text-[14px] font-semibold text-bad">{f.status}</span>
+            <span className="w-9 text-[14px] font-semibold text-warn">{f.status}</span>
             <span className="min-w-0 flex-1 truncate text-[13px]" title={f.url}>
               <RouteName route={`${f.method} ${f.url}`} />
             </span>

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { api, canEdit, flip, many, type AccountDetail, type AccountRow, type Block, type Count, type Find, type Live, type Search, type TrafficDetail, type Trusted } from '../api'
 import { download, isoDate } from '../csv'
-import { deviceName, country, fullDate, millis, number, ruleName, TAGS, tagName } from '../format'
+import { deviceName, country, fullDate, millis, number, ruleName, statusTone, tagLook, TAGS, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
@@ -356,7 +356,7 @@ const COLUMNS: Column[] = [
     label: tr('Resp.', 'Status'),
     width: 66,
     right: true,
-    cell: ({ status }) => <span className={(status ?? 0) >= 500 ? 'text-bad' : (status ?? 0) >= 400 ? 'text-warn' : 'text-ink-3'}>{status ?? '—'}</span>,
+    cell: ({ status }) => <span className={statusTone(status)}>{status ?? '—'}</span>,
   },
   { id: 'ms', label: tr('Tardó', 'Took'), width: 80, right: true, cell: (r) => <span className="text-ink-3">{millis(r.ms)}</span> },
   {
@@ -366,11 +366,11 @@ const COLUMNS: Column[] = [
     cell: (r) => {
       // Tor o VPN ya lo dice su columna: aquí, qué pasó
       const marked = r.tag === 'origin' && !!r.ip && r.nets.length > 0
-      const { tone, dot } = marked && !r.stopped ? TAGS.clean : TAGS[r.tag]
+      const { tone, dot } = tagLook(marked && !r.stopped ? { ...r, tag: 'clean' } : r)
       return (
         <span className={`flex items-center gap-1.5 ${tone} ${isBad(r) ? 'font-semibold' : ''}`}>
           <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
-          <span className="truncate">{!marked ? tagName(r) : r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean.label}</span>
+          <span className="truncate">{!marked ? tagName(r) : r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean}</span>
         </span>
       )
     },
@@ -405,7 +405,7 @@ const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes
 const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; columns: Column[]; onOpen: (r: Live) => void; onMenu: (r: Live, e: MouseEvent<HTMLElement>) => void }) {
   const bad = isBad(r)
   // la celda fija tapa el fondo del renglón: lleva encima el mismo
-  const look = bad ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
+  const look = r.stopped ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : bad ? 'bg-warn/[.06] hover:bg-warn/[.1] group-hover:bg-warn/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
   return (
     <tr onClick={() => onOpen(r)} onContextMenu={(e) => onMenu(r, e)} className={`group cursor-pointer ${look}`}>
       <td className={`${FIXED} border-b border-fill/[.06]`}>
@@ -436,7 +436,7 @@ const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; colum
 /** Todo lo que se sabe de una solicitud; también se abre desde el mapa. */
 export function RequestSheet(p: { r: Live; app: string; onWanted: (f: Find) => void; find: (s: Partial<Search>) => void; onClose: () => void }) {
   const { r } = p
-  const tag = TAGS[r.tag]
+  const tag = tagLook(r)
   return (
     <Sheet
       title={

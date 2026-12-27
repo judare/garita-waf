@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Past } from '../api'
 import { download, isoDate } from '../csv'
-import { country, fullDate, number, plural, TAGS, tagName } from '../format'
+import { country, fullDate, number, plural, statusTone, tagLook, tagName } from '../format'
 import { Download, Flag, Heading, Segmented, useLoad, useSolo } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { RouteName } from './TrafficPage'
@@ -68,9 +68,9 @@ export function Activity({ app, ip, at, nameOf }: { app: string; ip: string; at:
               <RouteName route={`${r.method} ${r.url}`} />
               {elsewhere && <span className="pl-2 text-ink-3">{nameOf(r.app)}</span>}
             </span>
-            <span className={`text-right max-sm:hidden ${(r.status ?? 0) >= 500 ? 'text-bad' : (r.status ?? 0) >= 400 ? 'text-warn' : 'text-ink-3'}`}>{r.status ?? '—'}</span>
-            <span className={`flex min-w-0 items-center gap-1.5 ${TAGS[r.tag].tone}`}>
-              <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TAGS[r.tag].dot}`} />
+            <span className={`text-right max-sm:hidden ${statusTone(r.status)}`}>{r.status ?? '—'}</span>
+            <span className={`flex min-w-0 items-center gap-1.5 ${tagLook(r).tone}`}>
+              <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${tagLook(r).dot}`} />
               <span className="truncate">{tagName(r)}</span>
             </span>
           </li>

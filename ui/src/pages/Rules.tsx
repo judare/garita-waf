@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { canEdit, api, stops, type Custom, type Find, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Behavior, GENTLE } from './Behavior'
 import { HowItWorks } from './HowItWorks'
@@ -10,7 +10,7 @@ import { Single } from './Single'
 import { forgetReputation } from '../reputation'
 import { RuleEditor } from './RuleEditor'
 import { country, kindName, number, plural } from '../format'
-import { act, Countries, Heading, Hint, Locked, MODES, MODE_TONES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
+import { act, Countries, Field, Heading, Hint, Locked, MODES, MODE_TONES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { EXAMPLES } from '../examples'
 import { suggestTraps } from '../traps'
@@ -89,6 +89,8 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
   const [how, setHow] = useState(false)
   const [speed, setSpeed] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
+  const [q, setQ] = useState('')
+  const [lax, setLax] = useState(false)
   const rules = value?.rules ?? []
   const [start] = useState(first)
   useEffect(onFirst, [])
@@ -140,7 +142,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
         max={r.amount.max}
         // vacío vuelve al normal
         placeholder={String(r.amount.normal)}
-        className="!w-[72px]"
+        className="!w-[72px] max-sm:!w-[56px]"
         onSave={(n) => void setAmount(r, n)}
       />
     )
@@ -183,6 +185,8 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
         count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
         onCount={() => find({ kind })}
         onOpen={() => setOpen(kind)}
+        mode={shared(own)}
+        words={[...own, ...extra].map((r) => r.about).join(' ')}
         end={<ModeMenu label={kindName(kind)} value={shared(own)} onChange={(m) => void setRules(m === 'off' ? [...own, ...extra] : own, m)} />}
       />
     )
@@ -204,6 +208,19 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
         {tr('Reglas', 'Rules')}
       </PageTitle>
 
+      <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <label className="flex min-w-[120px] flex-1 items-center gap-2">
+          <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
+          </svg>
+          <Field type="search" className="flex-1" placeholder={tr('Buscar regla', 'Search rules')} value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        <Segmented small label={tr('Cuáles', 'Which ones')} options={[['all', tr('Todas', 'All')], ['lax', tr('No detienen', 'Not stopping')]]} value={lax ? 'lax' : 'all'} onChange={(v) => setLax(v === 'lax')} />
+      </div>
+
+      <Shown.Provider value={{ word: plain(q.trim()), lax }}>
+      <div className="group/rules">
       <Table
         title={tr('Tuyas', 'Yours')}
         hint={tr('Con condiciones, o en JavaScript con todo lo de la solicitud: ruta, encabezados, cuerpo, país, VPN.', 'With conditions, or in JavaScript with everything in the request: path, headers, body, country, VPN.')}
@@ -218,11 +235,12 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             count={c.count}
             onCount={() => find({ rule: c.name })}
             onOpen={() => setEditing(c)}
+            mode={c.mode}
             end={<ModeMenu label={c.name} value={c.mode} options={CUSTOM_MODES} onChange={(m) => void setCustom(c, m)} />}
           />
         ))}
-        {!value.custom.length && (
-          <p className="border-b border-fill/[.07] py-3.5 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>
+        {!value.custom.length && !q.trim() && !lax && (
+          <p data-none className="border-b border-fill/[.07] py-3.5 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>
         )}
       </Table>
 
@@ -231,6 +249,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
           icon="url"
           title={URL_LINE}
           detail={tr(`La URL y el navegador: ${MEANS[p.mode]}`, `The URL and the browser: ${MEANS[p.mode]}`)}
+          mode={p.mode}
           end={<ModeMenu label={tr('Ataques en la dirección', 'Attacks in the URL')} value={p.mode} onChange={(mode) => void setPart({ mode })} />}
         />
         {p.proxied && (
@@ -238,6 +257,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             icon="body"
             title={BODY_LINE}
             detail={tr(`Formularios y JSON: ${MEANS[body]}`, `Forms and JSON: ${MEANS[body]}`)}
+            mode={body}
             end={<ModeMenu label={tr('Ataques en los datos enviados', 'Attacks in the data sent')} value={body} onChange={(mode) => void setPart({ body: mode })} />}
           />
         )}
@@ -250,6 +270,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             more={tr('Elegir', 'Choose')}
             onOpen={() => setChoosing(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
+            mode={r.mode}
             end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (m !== 'off' && !value.countries.length ? setChoosing(true) : void setRules([r], m))} />}
           />
         ) : r.kind === 'network' ? (
@@ -261,6 +282,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             more={tr('Elegir', 'Choose')}
             onOpen={() => setNetworks(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
+            mode={r.mode}
             end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
           />
         ) : r.kind === 'reputation' ? (
@@ -273,6 +295,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             warning={r.mode !== 'off' && value.reputation?.online === false ? tr('El servicio no responde: por ahora todas pasan', 'The service is not answering: for now, everyone gets in') : undefined}
             onOpen={() => setFame(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
+            mode={r.mode}
             end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (r.mode === 'off' && setFame(true), void setRules([r], m))} />}
           />
         ) : (
@@ -292,22 +315,15 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             )}
             warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
             count={r.count} onCount={() => find({ rule: r.id })}
-            end={
-              <>
-                {r.limit !== undefined && (
-                  <NumberField
-                    key={r.limit}
-                    label={r.about}
-                    value={r.limit}
-                    min={30}
-                    className="!w-[72px]"
-                    onSave={(n) => void setLimit(n)}
-                  />
-                )}
-                {amount(r)}
-                <ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? LATE : undefined} onChange={(m) => void setRules([r], m)} />
-              </>
+            mode={r.mode}
+            number={
+              r.limit !== undefined ? (
+                <NumberField key={r.limit} label={r.about} value={r.limit} min={30} className="!w-[72px] max-sm:!w-[56px]" onSave={(n) => void setLimit(n)} />
+              ) : (
+                amount(r)
+              )
             }
+            end={<ModeMenu label={r.about} value={r.mode} options={r.id === 'scan' ? LATE : undefined} onChange={(m) => void setRules([r], m)} />}
           />
         ))}
         {errors.length > 0 && (
@@ -318,6 +334,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             more={errors.map((r) => `${r.id.slice(7)}: ${r.amount?.value}`).join(' · ')}
             onOpen={() => setOpen('errors')}
             count={errors.reduce((sum, r) => sum + r.count, 0)} onCount={() => find({ kind: 'errors' })}
+            mode={shared(errors)}
             end={<ModeMenu label={tr('Muchos errores de una IP', 'Many errors from one IP')} value={shared(errors)} options={shared(errors) ? LATE : undefined} onChange={(m) => m !== 'deny' && void setRules(errors, m)} />}
           />
         )}
@@ -334,10 +351,11 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
               more={value.single.length ? plural(value.single.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
               onOpen={() => setSingle(true)}
               count={r.count} onCount={() => find({ rule: r.id })}
+              mode={r.mode}
               end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (m !== 'off' && !value.single.length ? setSingle(true) : void setRules([r], m))} />}
             />
           ) : (
-            <Line key={r.id} icon="identity" title={r.about} detail={also(r.detail, lasts(r.days))} count={r.count} onCount={() => find({ rule: r.id })} end={<>{amount(r)}<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} /></>} />
+            <Line key={r.id} icon="identity" title={r.about} detail={also(r.detail, lasts(r.days))} count={r.count} onCount={() => find({ rule: r.id })} mode={r.mode} number={amount(r)} end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />} />
           ))}
         </Table>
       )}
@@ -351,6 +369,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             more={brain.learned ? tr('Ver grupos y lo más raro', 'See groups and the oddest') : tr('Aprendiendo', 'Learning')}
             onOpen={() => setOdd(true)}
             count={brain.count} onCount={() => find({ rule: brain.id })}
+            mode={brain.mode}
             end={<ModeMenu label={brain.about} value={brain.mode} options={GENTLE} onChange={(m) => void setRules([brain], m)} />}
           />
         </Table>
@@ -364,6 +383,7 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
             title={r.about}
             detail={r.sure ? also(r.detail, lasts(r.days)) : r.detail}
             count={r.count} onCount={() => find({ rule: r.id })}
+            mode={r.mode}
             end={
               <ModeMenu
                 label={r.about}
@@ -381,13 +401,15 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
           icon="strikes"
           title={tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP')}
           detail={tr('En una hora, los dudosos: cada uno se rechaza igual. Lo inconfundible bloquea a la primera', 'Within an hour, the doubtful ones: each is rejected anyway. The unmistakable blocks the first time')}
-          end={<>{amount({ id: 'strikes', about: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'), amount: value.strikes })}<span className="w-[126px] max-sm:hidden" /></>}
+          number={amount({ id: 'strikes', about: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'), amount: value.strikes })}
+          end={<span className="w-[126px] max-sm:w-[114px]" />}
         />
         <Line
           icon="body"
           title={tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP')}
           detail={tr('En una hora, en formularios, JSON y archivos. Si tu app recibe código o texto libre, como un chat, un número bajo puede bloquear a alguien que solo lo pegó', 'Within an hour, in forms, JSON and files. If your app takes code or free text, like a chat, a low number can block someone who only pasted it')}
-          end={<>{amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body ?? null })}{value.strikes_body ? <span className="w-[126px] max-sm:hidden" /> : <span className="text-right text-[13px] text-ink-3">{tr('10 · Para cambiarlo, actualiza Garita en el servidor', '10 · To change it, update Garita on the server')}</span>}</>}
+          number={amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body ?? null })}
+          end={value.strikes_body ? <span className="w-[126px] max-sm:w-[114px]" /> : <span className="text-right text-[13px] text-ink-3">{tr('10 · Para cambiarlo, actualiza Garita en el servidor', '10 · To change it, update Garita on the server')}</span>}
         />
         {kinds.filter((k) => !TOOLS.includes(k)).map(group)}
       </Table>
@@ -396,6 +418,9 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
           {tools.map(group)}
         </Table>
       )}
+      <p className="mt-9 text-[14px] text-ink-4 group-has-[[data-line]]/rules:hidden">{q.trim() ? tr('Ninguna regla coincide', 'No rule matches') : tr('Todas detienen', 'All of them stop')}</p>
+      </div>
+      </Shown.Provider>
       <p className="mt-4 text-[13px] text-ink-3">{tr('Bloquear deja por fuera la IP y los usuarios que la han usado en 30 días; Rechazar solo detiene esa solicitud. Para una sola carpeta o ruta, cámbialo en Rutas.', 'Block keeps out the IP and the users seen on it in 30 days; Reject only stops that request. For a single folder or route, change it in Routes.')}</p>
 
       {editing && (
@@ -474,7 +499,8 @@ export function Rules({ project: p, reload: reloadProject, find, onStream, first
                   title={r.about}
                   detail={open === 'errors' ? tr('Cuántas en 5 minutos. Vacío vuelve al normal', 'How many in 5 minutes. Empty goes back to the default') : <About id={r.id} blocks={r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} days={r.days} />}
                   count={r.count} onCount={() => find({ rule: r.id })}
-                  end={<>{amount(r)}<ModeMenu label={r.about} value={r.mode} options={open === 'errors' ? LATE : undefined} onChange={(m) => void setRules([r], m)} /></>}
+                  number={amount(r)}
+                  end={<ModeMenu label={r.about} value={r.mode} options={open === 'errors' ? LATE : undefined} onChange={(m) => void setRules([r], m)} />}
                 />
               ))}
           </div>
@@ -579,7 +605,7 @@ const named = (ids: string[]) =>
 const shared = (list: Rule[]) => (list.every((r) => r.mode === list[0]?.mode) ? (list[0]?.mode ?? null) : null)
 
 const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode) => void; options?: readonly (readonly [Mode, string])[] }) => (
-  <span className="flex w-[126px] items-center max-sm:w-auto">
+  <span className="flex w-[126px] items-center max-sm:w-[114px]">
     <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.value ? MODE_TONES[p.value] : 'bg-accent'}`} />
     {!canEdit() ? <span className="px-2 text-[13px] font-medium">{p.value ? MODES.find(([m]) => m === p.value)![1] : tr('Varios', 'Mixed')}</span> : <TextMenu
       label={p.label}
@@ -591,7 +617,8 @@ const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode)
 )
 
 const Table = ({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) => (
-  <section className="mt-9">
+  // sin renglones que mostrar, sobra también el título; «Tuyas» vacía sí se dice
+  <section className="mt-9 [&:not(:has([data-line],[data-none]))]:hidden">
     <div className="flex items-center gap-0.5">
       <Heading>{title}</Heading>
       {hint && <Hint label={title}>{hint}</Hint>}
@@ -600,11 +627,18 @@ const Table = ({ title, hint, children }: { title: string; hint?: string; childr
   </section>
 )
 
+/** Lo que se busca en la lista. Dentro de una hoja no hay filtro. */
+const Shown = createContext<{ word: string; lax: boolean } | null>(null)
+const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
 /** Nombre a la izquierda, con su explicación en la "i"; a la derecha, cuántas veces saltó y qué se hace, siempre en la misma columna. */
-function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: string; more?: string; count?: number; onCount?: () => void; end: ReactNode; onOpen?: () => void }) {
+function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: string; more?: string; count?: number; onCount?: () => void; /** `null` si adentro hay de varios */ mode?: Mode | null; /** Lo de adentro, para buscarlo */ words?: string; /** El número que se cambia, en su propia columna */ number?: ReactNode; end: ReactNode; onOpen?: () => void }) {
+  const shown = useContext(Shown)
+  if (shown?.word && !plain(`${p.title} ${p.words ?? ''}`).includes(shown.word)) return null
+  if (shown?.lax && (p.mode === undefined || (p.mode && stops(p.mode)))) return null
   const last = p.title.lastIndexOf(' ') + 1
   return (
-    <div data-line={p.title} className="flex items-center gap-x-3 border-b border-fill/[.07]">
+    <div data-line={p.title} className="flex items-center gap-x-3 border-b border-fill/[.07] max-sm:gap-x-2">
       {p.icon && <KindIcon kind={p.icon} className="h-[19px] w-[19px] text-ink-3" />}
       <div className="relative min-w-0 flex-1 py-3">
         {/* cubre toda la fila; la "i" queda encima */}
@@ -629,6 +663,7 @@ function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: s
           {tr(`${number(p.count)} ${p.count === 1 ? 'vez' : 'veces'}`, `${plural(p.count, 'time', 'times')}`)}
         </button>
       )}
+      {(shown || p.number) && <span className="w-[72px] shrink-0 max-sm:w-auto max-sm:empty:hidden">{p.number}</span>}
       <span className="flex shrink-0 items-center">{p.end}</span>
     </div>
   )

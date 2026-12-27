@@ -72,14 +72,14 @@ export function useReputation(ip: string | null | undefined): Reputation | null 
   return value
 }
 
-const tone = (score: number) => (score >= 75 ? 'text-bad' : score >= 25 ? 'text-warn' : 'text-ink-4')
+const tone = (score: number) => (score >= 25 ? 'text-warn' : 'text-ink-4')
 const word = (score: number) => (score >= 75 ? tr('Mala', 'Bad') : score >= 25 ? tr('Dudosa', 'Doubtful') : score > 0 ? tr('Casi limpia', 'Mostly clean') : tr('Limpia', 'Clean'))
 const reports = (r: Reputation) => plural(r.reports, tr('reporte', 'report'), tr('reportes', 'reports'))
 
-/** El puntaje de una IP, chiquito, al lado de ella. Nada si no se sabe. */
+/** El puntaje de una IP, chiquito, al lado de ella. Nada si está limpia o no se sabe. */
 export function IpScore({ ip, className = '' }: { ip: string | null | undefined; className?: string }) {
   const r = useReputation(ip)
-  if (!r) return null
+  if (!r?.score) return null
   const about = [tr(`Reputación ${r.score} de 100`, `Reputation ${r.score} of 100`), r.reports > 0 && reports(r), ...r.lists].filter(Boolean).join(' · ')
   return (
     <span role="img" aria-label={about} data-tip={about} title="" className={`tip tip-start shrink-0 font-sans text-[11px] font-semibold leading-[18px] tabular-nums ${tone(r.score)} ${className}`}>

@@ -73,7 +73,7 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
         detail: t ? tr(`${percent(t.status[3], answered)} del total`, `${percent(t.status[3], answered)} of the total`) : '',
         bars: t?.series.map((s) => ({ value: s.errors, text: number(s.errors) })) ?? [],
         when,
-        color: 'bg-bad',
+        color: 'bg-warn',
       },
       {
         id: 'time',
@@ -243,7 +243,7 @@ function Alerts({ project: p, rules, traffic: t, onTab }: { project: Project; ru
   if (p.mode === 'monitor') list.push(['bg-warn', tr('Solo registra: los ataques no se detienen', 'Logging only: attacks are not stopped'), 'reglas'])
   // con muy pocas, una sola falla ya sería un porcentaje alto
   if (p.proxied && errors >= 20 && errors / answered >= 0.05)
-    list.push(['bg-bad', tr(`La app falla en el ${percent(errors, answered)} de las solicitudes`, `The app fails on ${percent(errors, answered)} of requests`), 'trafico'])
+    list.push(['bg-warn', tr(`La app falla en el ${percent(errors, answered)} de las solicitudes`, `The app fails on ${percent(errors, answered)} of requests`), 'trafico'])
   if (p.identity?.failing)
     list.push(['bg-warn', tr(`No se sabe de quién es cada sesión: ${p.identity.message}`, `Sessions cannot be identified: ${p.identity.message}`), 'reglas'])
   for (const c of failing) list.push(['bg-warn', tr(`La regla «${c.name}» está fallando`, `The rule “${c.name}” is failing`), 'reglas'])

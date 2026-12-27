@@ -284,7 +284,7 @@ export default function Globe(p: {
           () => {
             waiting.current.delete(timer)
             if (flights.current.length >= MAX_FLIGHTS) return
-            const bad = r.stopped || !['clean', 'trusted', 'origin'].includes(r.tag)
+            const bad = r.stopped
             flights.current.push({ start: performance.now(), bad, ...greatCircle(r.place!, props.current.server) })
           },
           (i / placed.length) * 1000,

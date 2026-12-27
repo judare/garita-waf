@@ -361,7 +361,7 @@ function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; ro
                 )}
               </td>
               <td className="text-right">{number(r.count)}</td>
-              <td className={`text-right max-sm:hidden ${r.errors ? 'text-bad' : 'text-ink-4'}`}>{r.errors ? number(r.errors) : '—'}</td>
+              <td className={`text-right max-sm:hidden ${r.errors ? 'text-warn' : 'text-ink-4'}`}>{r.errors ? number(r.errors) : '—'}</td>
               <td className="text-right text-ink-2 max-sm:hidden">{millis(r.ms)}</td>
               <td className="text-right text-ink-3 max-sm:hidden">{r.last ? ago(r.last) : '—'}</td>
             </tr>

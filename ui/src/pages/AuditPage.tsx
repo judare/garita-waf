@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
 import { download, isoDate } from '../csv'
-import { ago, country, fullDate, kindName, number, ruleName } from '../format'
+import { country, fullDate, kindName, moment, number, ruleName } from '../format'
 import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
 import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
@@ -380,8 +380,7 @@ function Table({ days, target, onOpen }: { days: [string, Audited[]][]; target: 
                 <td className={`${cell} max-w-[340px]`}><Changes e={e} /></td>
                 <td title={who(e)} className={`${cell} max-w-[180px]`}>{who(e)}</td>
                 <td title={fullDate(e.at)} className={cell}>
-                  <span className="inline-block w-[46px] text-ink-3">{new Date(e.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
-                  {ago(e.at)}
+                  {moment(e.at)}
                 </td>
                 <td title={via(e)} className={`${cell} max-w-[200px]`}>{via(e) || NONE}</td>
                 <td className={cell}>{e.ip && e.via !== 'cli' ? <><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></> : NONE}</td>

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { stops, type Find, type Live, type MapData, type Project, type Rules, type Search, type Spot } from '../api'
-import { since, number, TAGS, tagName } from '../format'
+import { since, number, tagLook, tagName } from '../format'
 import { Flag, Icon, Mono, Segmented, useLight, useLoad, useStream } from '../kit'
 import { CountrySheet } from './CountrySheet'
 import type { GlobeApi } from './Globe'
@@ -106,7 +106,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
                   {r.nets.length > 0 && r.tag !== 'origin' && <span className="text-warn"> · {r.nets.includes('tor') ? 'Tor' : 'VPN'}</span>}
                   {/* lo normal no se dice: así lo raro se ve */}
                   {r.tag === 'trusted' && tr(' · De confianza', ' · Trusted')}
-                  {!['clean', 'trusted'].includes(r.tag) && <span className={TAGS[r.tag].tone}> · {tagName(r)}</span>}
+                  {!['clean', 'trusted'].includes(r.tag) && <span className={tagLook(r).tone}> · {tagName(r)}</span>}
                 </span>
               </Line>
             ))}

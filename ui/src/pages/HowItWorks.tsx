@@ -181,8 +181,8 @@ const HEAD = 26
 const LANE = 44
 /** Lo que respira un contenedor alrededor de lo suyo */
 const ROOM = 26
-/** El color de lo que hace, en variables del tema: al descargar se cambian por su valor. */
-const COLOR: Record<Mode, string> = { block: 'var(--bad)', deny: 'var(--warn)', monitor: 'var(--ink-4)', off: 'var(--ink-4)' }
+/** El color de cada modo, el mismo de Reglas. */
+const COLOR: Record<Mode, string> = { block: 'var(--good)', deny: 'var(--good)', monitor: 'var(--warn)', off: 'var(--ink-4)' }
 
 type Spot = { x: number; y: number }
 type Box = Spot & { id: string; node: Node; mode: Mode; look?: 'outside' | 'good' }
