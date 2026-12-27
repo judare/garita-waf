@@ -35,7 +35,7 @@ const AWAY: u64 = 5 * MINUTE;
 pub struct Config {
     pub listen: String,
     pub data_dir: PathBuf,
-    /// Dónde se ve desde afuera: `https://dominio.com/garita`. Su carpeta es la que debe mandar nginx
+    /// Dónde se ve desde afuera: `https://garita.dominio.com`, o una carpeta: `https://dominio.com/garita`. Es lo que debe mandar nginx
     pub url: String,
     #[serde(default = "real_ip")]
     pub client_ip_header: String,
@@ -102,7 +102,7 @@ impl Config {
         let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         let config: Self = toml::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
         if !config.url.starts_with("http") || config.url.ends_with('/') {
-            return Err("url: como https://dominio.com/garita, sin / al final".into());
+            return Err("url: como https://garita.dominio.com, sin / al final".into());
         }
         Ok(config)
     }

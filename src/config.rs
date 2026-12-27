@@ -47,7 +47,7 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cloud {
-    /// `https://dominio.com/garita`
+    /// `https://garita.run`, o donde esté el tuyo
     pub url: String,
     /// Otro archivo para la llave
     pub key: Option<PathBuf>,

@@ -1,8 +1,8 @@
 # El cloud: /etc/garita/garita.toml
 listen = "127.0.0.1:4510"
 data_dir = "/var/lib/garita"
-# dónde se ve desde afuera, sin / al final. nginx le pasa esa carpeta (nginx.conf)
-url = "https://dominio.com/garita"
+# dónde se ve desde afuera, sin / al final: un dominio, o una carpeta suya. nginx le pasa lo que llegue ahí (nginx.conf)
+url = "https://garita.dominio.com"
 client_ip_header = "x-real-ip"
 # ¿cualquiera puede crear una cuenta?
 signup = true

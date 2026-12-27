@@ -7,13 +7,9 @@ import { defineConfig, loadEnv } from 'vite'
 
 const FLAGS = join(dirname(createRequire(import.meta.url).resolve('flag-icons/package.json')), 'flags/4x3')
 
-/** La carpeta de `url` en garita.toml */
-const PREFIX = '/garita'
-
 const api = (mode: string) => ({
   target: loadEnv(mode, import.meta.dirname, 'WAF_').WAF_API || 'http://127.0.0.1:4510',
   changeOrigin: true,
-  rewrite: (path: string) => `${PREFIX}${path}`,
 })
 
 /** El build queda en archivos de nombre fijo (el mapa aparte): Rust los mete en el binario (`src/cloud/files.rs`). */

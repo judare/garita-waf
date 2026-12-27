@@ -23,7 +23,7 @@ const resend = await listen(5851, async (req, res) => {
 });
 const app = await listen(5852, (req, res) => { req.resume(); res.writeHead(200).end("hola"); });
 
-const BASE = "http://127.0.0.1:5850/garita";
+const BASE = "http://127.0.0.1:5850";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
 writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5850"\ndata_dir="${dir}/cloud"\nurl="${BASE}"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5851/"\n[reputation]\nabuseipdb=""\nipsum=""\n`);
 const home = join(dir, "uno");

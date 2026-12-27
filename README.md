@@ -31,11 +31,11 @@ If the WAF goes down, nginx goes straight to the app: you lose the protection, n
 
 On a Linux server with systemd (x86_64 or ARM) and nginx:
 
-1. In the panel, create your account and **Add server**: it gives you a key and the line to install.
+1. In the panel, [garita.run](https://garita.run), create your account and **Add server**: it gives you a key and the line to install.
 2. Run it on the server:
 
 ```sh
-curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh | sudo bash -s -- --url https://example.com/garita --key gk_…
+curl -fsSL https://github.com/judare/garita-waf/releases/latest/download/install.sh | sudo bash -s -- --url https://garita.run --key gk_…
 ```
 
 It downloads the latest release, verifies its checksum, starts it and connects it. To update it, `sudo garita update` (the panel tells you when there is a new version); if the new one does not start, the previous one comes back. Without `--url` and `--key` it protects just the same, with no panel. Server settings (its place on the map, trusted IPs) go in `/etc/waf/waf.toml`.
