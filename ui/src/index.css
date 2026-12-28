@@ -15,6 +15,11 @@
   --warn: #ffb340;
   --robot: #c39bff;
   --good: #30d158;
+  --bar: #3987e5;
+  /* los mismos, en un punto o una barra: sin letras encima pueden ser más vivos */
+  --bad-dot: var(--bad);
+  --warn-dot: var(--warn);
+  --good-dot: var(--good);
   --page: #000;
   --panel: #1c1c1e;
   --card: #1c1c1e;
@@ -46,13 +51,17 @@
   --ink-2: #515154;
   --ink-3: #6e6e73;
   --ink-4: #86868b;
-  --accent: #0066cc;
+  --accent: #006edb;
   --folder: #4fb0f7;
   --picked: rgb(0 0 0 / 0.06);
-  --bad: #d70015;
-  --warn: #b25000;
-  --robot: #7a3fd1;
-  --good: #248a3d;
+  --bad: #d9000d;
+  --warn: #b85000;
+  --robot: #6e6e73;
+  --good: #1a7f37;
+  --bar: #0a84ff;
+  --bad-dot: #ff3b30;
+  --warn-dot: #ff9f0a;
+  --good-dot: #34c759;
   --page: #fff;
   --panel: #fff;
   --card: #f5f5f7;
@@ -76,6 +85,15 @@
   --code-note: #5d6c79;
 }
 
+/* solo en el modo claro */
+@custom-variant day (&:where([data-theme='light'] *):not(:where(.night, .night *)));
+/* Una etiqueta o un aviso con color: de noche lleva su fondo teñido; de día el fondo es gris y el color, solo del texto */
+@utility soft {
+  @variant day {
+    background-color: rgb(0 0 0 / 0.045) !important;
+  }
+}
+
 @theme inline {
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
@@ -96,7 +114,10 @@
   --color-well: var(--well);
   --color-fill: var(--fill);
   --color-thumb: var(--thumb);
-  --color-bar: #3987e5;
+  --color-bar: var(--bar);
+  --background-color-bad: var(--bad-dot);
+  --background-color-warn: var(--warn-dot);
+  --background-color-good: var(--good-dot);
 }
 
 @theme {

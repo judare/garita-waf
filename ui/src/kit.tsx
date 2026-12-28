@@ -267,7 +267,7 @@ export function Toaster() {
           className="flex animate-island items-center gap-2.5 rounded-full bg-panel py-2.5 pl-3 pr-5 text-[15px] font-semibold shadow-[0_0_0_.5px_var(--edge),0_18px_50px_var(--shade)]"
         >
           <span
-            className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${current.bad ? 'bg-bad/20 text-bad' : 'bg-good/20 text-good'}`}
+            className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${current.bad ? 'soft bg-bad/20 text-bad' : 'soft bg-good/20 text-good'}`}
           >
             <svg viewBox="0 0 12 12" aria-hidden className="h-3 w-3 fill-none stroke-current stroke-2">
               <path
@@ -885,7 +885,7 @@ export const Chip = (p: { on: boolean; children: ReactNode; onClick: () => void 
     type="button"
     aria-pressed={p.on}
     onClick={p.onClick}
-    className={`h-7 rounded-full px-3 text-[12.5px] transition-colors ${p.on ? 'bg-accent/20 font-semibold text-accent' : 'bg-fill/[.07] text-ink-2 hover:text-ink'}`}
+    className={`h-7 rounded-full px-3 text-[12.5px] transition-colors ${p.on ? 'bg-accent/20 font-semibold text-accent day:bg-ink day:text-page' : 'bg-fill/[.07] text-ink-2 hover:text-ink'}`}
   >
     {p.children}
   </button>
@@ -1112,7 +1112,7 @@ export function RobotMark({ agent }: { agent: string }) {
   const kind = automated(agent)
   return (
     kind && (
-      <span role="img" aria-label={kind} data-tip={kind} className="tip grid h-[18px] w-[22px] shrink-0 place-items-center rounded-[5px] bg-robot/15">
+      <span role="img" aria-label={kind} data-tip={kind} className="tip grid h-[18px] w-[22px] shrink-0 place-items-center rounded-[5px] soft bg-robot/15">
         <KindIcon kind="bot" className="h-[13px] w-[13px] text-robot" />
       </span>
     )
@@ -1150,7 +1150,7 @@ const Branded = ({ name, other }: { name: string; other: string }) => (
 /** Con qué entró, por partes si se entiende; lo que mandó tal cual, solo si se pide. */
 /** Un botón de un solo dibujo al lado de un dato; dice qué hace al pasar el cursor. */
 export const IconButton = ({ label, icon, on, tone = 'ink', disabled, onClick }: { label: string; icon: 'block' | 'trust' | 'find'; /** Ya está así: tocarlo lo quita */ on?: boolean; tone?: 'bad' | 'good' | 'ink'; disabled?: boolean; onClick: () => void }) => {
-  const tones = { bad: ['text-bad bg-bad/15', 'hover:text-bad hover:bg-bad/[.12]'], good: ['text-good bg-good/15', 'hover:text-good hover:bg-good/[.12]'], ink: ['text-ink bg-fill/[.1]', 'hover:text-ink hover:bg-fill/[.08]'] }[tone]
+  const tones = { bad: ['text-bad soft bg-bad/15', 'hover:text-bad hover:bg-bad/[.12]'], good: ['text-good soft bg-good/15', 'hover:text-good hover:bg-good/[.12]'], ink: ['text-ink bg-fill/[.1]', 'hover:text-ink hover:bg-fill/[.08]'] }[tone]
   if (icon !== 'find' && !canEdit()) return null
   return (
     <button type="button" aria-label={label} aria-pressed={on} data-tip={label} disabled={disabled} onClick={onClick} className={`tip tip-end -my-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-40 ${on ? tones[0] : `text-ink-3 ${tones[1]}`}`}>
@@ -1203,7 +1203,7 @@ function ProgramProps({ agent }: { agent: string }) {
       <Prop label={read.label}>
         <span className="flex items-center justify-between gap-3">
           <Branded name={read.name} other={read.label === 'Bot' ? 'bot' : read.system || agent.startsWith('Mozilla/') ? 'country' : 'rce'} />
-          {robot && <span className="mr-auto shrink-0 rounded-[5px] bg-robot/15 px-1.5 text-[11px] font-semibold leading-[18px] text-robot">{robot}</span>}
+          {robot && <span className="mr-auto shrink-0 rounded-[5px] soft bg-robot/15 px-1.5 text-[11px] font-semibold leading-[18px] text-robot">{robot}</span>}
           <button type="button" aria-expanded={raw} onClick={() => setRaw(!raw)} className="-my-1 shrink-0 rounded-md px-1.5 py-1 text-[12.5px] leading-4 text-ink-3 transition-colors hover:text-ink aria-expanded:text-ink">
             Raw
           </button>
@@ -1232,7 +1232,7 @@ const RISKS: Record<string, string> = { low: tr('Bajo', 'Low'), medium: tr('Medi
 /** Solo lo que pide atención: el riesgo bajo no se marca. */
 export const RiskChip = ({ risk }: { risk?: string | null }) =>
   risk === 'high' || risk === 'medium' ? (
-    <span className={`shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px] ${risk === 'high' ? 'bg-bad/12 text-bad' : 'bg-warn/15 text-warn'}`}>
+    <span className={`shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px] ${risk === 'high' ? 'soft bg-bad/12 text-bad' : 'soft bg-warn/15 text-warn'}`}>
       {risk === 'high' ? tr('Riesgo alto', 'High risk') : tr('Riesgo medio', 'Medium risk')}
     </span>
   ) : null
@@ -1270,7 +1270,7 @@ export const Ip = ({ ip, nets, agent }: { ip: string; nets: ('tor' | 'vpn')[]; /
     </span>
     <IpScore ip={ip} />
     {nets.map((n) => (
-      <span key={n} className="shrink-0 rounded-[5px] bg-warn/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-warn">
+      <span key={n} className="shrink-0 rounded-[5px] soft bg-warn/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-warn">
         {n === 'tor' ? 'Tor' : 'VPN'}
       </span>
     ))}

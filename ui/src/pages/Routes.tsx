@@ -353,7 +353,7 @@ function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; ro
                 {formatName(formatOf(r)) && <FormatIcon kind={formatOf(r)!} className="mr-2.5 inline-block stroke-ink-4 align-[-3px]" />}
                 <Mono>{pathOf(r.route).slice(inside.length)}</Mono>
                 {r.settings?.off ? (
-                  <span className="ml-2.5 rounded-[5px] bg-bad/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-bad">{tr('Apagada', 'Off')}</span>
+                  <span className="ml-2.5 rounded-[5px] soft bg-bad/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-bad">{tr('Apagada', 'Off')}</span>
                 ) : r.settings && (
                   <i
                     title={special(r.settings, people)}

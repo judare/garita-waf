@@ -177,7 +177,7 @@ function InviteForm({ at, mail, focus, onDone }: { focus?: boolean; at: { agent:
             role="radio"
             aria-checked={role === id}
             onClick={() => setRole(id)}
-            className={`rounded-[14px] px-4 py-2.5 text-left transition-[background-color,box-shadow] ${role === id ? 'bg-accent/10 shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'bg-fill/[.035] shadow-[inset_0_0_0_.5px_var(--edge)] hover:bg-fill/[.07]'}`}
+            className={`rounded-[14px] px-4 py-2.5 text-left transition-[background-color,box-shadow] ${role === id ? 'soft bg-accent/10 shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'bg-fill/[.035] shadow-[inset_0_0_0_.5px_var(--edge)] hover:bg-fill/[.07]'}`}
           >
             <span className="block text-[14px] font-medium leading-5">{name}</span>
             <span className="block text-[12.5px] leading-[18px] text-ink-3">{about}</span>

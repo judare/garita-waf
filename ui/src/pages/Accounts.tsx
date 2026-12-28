@@ -52,7 +52,7 @@ export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => vo
                 <span className="flex items-center gap-2">
                   <span className="truncate font-medium">{nameOf(r) ?? r.id}</span>
                   <RiskChip risk={r.who.risk} />
-                  {r.blocked && <span className="shrink-0 rounded-[5px] bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
+                  {r.blocked && <span className="shrink-0 rounded-[5px] soft bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
                 </span>
                 <span className="block truncate text-[12.5px] text-ink-3">{about(r)}</span>
               </span>

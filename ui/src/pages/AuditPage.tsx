@@ -146,9 +146,9 @@ function moveOfAll(e: Audited): Move {
 }
 
 const MOVES: Record<Move, { label: string; tone: string; path: string }> = {
-  add: { label: tr('Se puso', 'Added'), tone: 'bg-good/15 text-good', path: 'M8 4.2v7.6M4.2 8h7.6' },
-  remove: { label: tr('Se quitó', 'Removed'), tone: 'bg-bad/15 text-bad', path: 'M4.2 8h7.6' },
-  change: { label: tr('Cambió', 'Changed'), tone: 'bg-accent/15 text-accent', path: 'M4 6.1h7.6M9.7 4.1l2 2-2 2M12 10.1H4.4M6.3 8.1l-2 2 2 2' },
+  add: { label: tr('Se puso', 'Added'), tone: 'soft bg-good/15 text-good', path: 'M8 4.2v7.6M4.2 8h7.6' },
+  remove: { label: tr('Se quitó', 'Removed'), tone: 'soft bg-bad/15 text-bad', path: 'M4.2 8h7.6' },
+  change: { label: tr('Cambió', 'Changed'), tone: 'soft bg-accent/15 text-accent', path: 'M4 6.1h7.6M9.7 4.1l2 2-2 2M12 10.1H4.4M6.3 8.1l-2 2 2 2' },
 }
 const Mark = ({ move, className = 'h-6 w-6' }: { move: Move; className?: string }) => (
   <span title={MOVES[move].label} className={`grid shrink-0 place-items-center rounded-full ${MOVES[move].tone} ${className}`}>
@@ -423,14 +423,14 @@ function Detail({ e, target, onClose }: { e: Audited; target: string; onClose: (
           <Part key={c.field} label={fieldName(e, c.field)} hint={moveOf(c) ? MOVES[moveOf(c)!].label.toLowerCase() : undefined}>
             <div className="space-y-1.5 text-[13.5px] leading-5">
               {c.from !== null && (
-                <div className="flex gap-2.5 rounded-[10px] bg-bad/[.08] px-3 py-2">
+                <div className="flex gap-2.5 rounded-[10px] soft bg-bad/[.08] px-3 py-2">
                   <span className="sr-only">{tr('Antes', 'Before')}: </span>
                   <span aria-hidden className="font-semibold text-bad">−</span>
                   <div className="min-w-0 flex-1 break-words text-ink-2">{text(c.field, c.from)}</div>
                 </div>
               )}
               {c.to !== null && (
-                <div className="flex gap-2.5 rounded-[10px] bg-good/[.1] px-3 py-2">
+                <div className="flex gap-2.5 rounded-[10px] soft bg-good/[.1] px-3 py-2">
                   <span className="sr-only">{tr('Después', 'After')}: </span>
                   <span aria-hidden className="font-semibold text-good">+</span>
                   <div className="min-w-0 flex-1 break-words">{text(c.field, c.to)}</div>

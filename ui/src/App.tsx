@@ -241,7 +241,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         <Account email={home.email} onExit={exit} />
       </header>
       {(!agent.online || error) && (
-        <p role="alert" className="mb-2 flex items-center gap-2.5 rounded-[12px] bg-bad/[.1] px-4 py-2.5 text-[13.5px] leading-5">
+        <p role="alert" className="mb-2 flex items-center gap-2.5 rounded-[12px] soft bg-bad/[.1] px-4 py-2.5 text-[13.5px] leading-5">
           <i aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-bad" />
           <span>
             {error ?? (

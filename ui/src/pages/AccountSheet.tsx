@@ -58,12 +58,12 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
           <span className="flex items-center gap-2 text-[13px] text-ink-3">
             {now.by === 'user' ? tr('Usuario', 'User') : tr('Cliente', 'Customer')}
             {(trust || trustAbove) && !own && !above && (
-              <span className="rounded-[5px] bg-accent/12 px-1.5 text-[11px] font-semibold leading-[18px] text-accent">
+              <span className="rounded-[5px] soft bg-accent/12 px-1.5 text-[11px] font-semibold leading-[18px] text-accent">
                 {trust ? tr('De confianza', 'Trusted') : tr('Su cliente es de confianza', 'Its customer is trusted')}
               </span>
             )}
             {(own || above) && (
-              <span className="rounded-[5px] bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">
+              <span className="rounded-[5px] soft bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">
                 {own ? tr('No entra', 'Blocked') : tr('Su cliente no entra', 'Its customer is blocked')}
               </span>
             )}

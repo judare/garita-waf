@@ -384,7 +384,7 @@ function Result({ i }: { i: Item }) {
   const c = i.e?.case
   return (
     <span className="inline-flex items-center gap-1.5">
-      {c?.closed && <span title={tr('Caso cerrado', 'Case closed')} className="inline-block rounded-[5px] bg-accent/15 px-1.5 text-[11px] font-semibold leading-[18px] text-accent">{tr('Resuelto', 'Resolved')}</span>}
+      {c?.closed && <span title={tr('Caso cerrado', 'Case closed')} className="inline-block rounded-[5px] soft bg-accent/15 px-1.5 text-[11px] font-semibold leading-[18px] text-accent">{tr('Resuelto', 'Resolved')}</span>}
       {(!c?.closed || i.b) && <Happened i={i} />}
       {c?.note && (
         <span title={c.note} aria-label={tr(`Nota: ${c.note}`, `Note: ${c.note}`)} role="img" className="text-ink-3">
@@ -401,9 +401,9 @@ function Result({ i }: { i: Item }) {
 function Happened({ i: { e, b } }: { i: Item }) {
   const chip = 'inline-block rounded-[5px] px-1.5 align-middle text-[11px] font-semibold leading-[18px]'
   const plain = 'text-[12.5px]'
-  if (b) return <span className={`${chip} bg-bad/15 text-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
+  if (b) return <span className={`${chip} soft bg-bad/15 text-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
   if (e?.action === 'blocked') return <span className={`${plain} text-bad`}>{tr('Estuvo bloqueada', 'Was blocked')}</span>
-  if (e?.action === 'denied') return <span className={`${chip} bg-bad/15 text-bad`}>{tr('Rechazado', 'Rejected')}</span>
+  if (e?.action === 'denied') return <span className={`${chip} soft bg-bad/15 text-bad`}>{tr('Rechazado', 'Rejected')}</span>
   return <span className={`${plain} text-warn`}>{tr('Registrado', 'Logged')}</span>
 }
 
@@ -632,7 +632,7 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
         {e?.case && <Prop label={tr('Caso', 'Case')}>{`${e.case.closed ? tr('Resuelto', 'Resolved') : tr('Abierto', 'Open')} · ${[e.case.by, ago(e.case.at)].filter(Boolean).join(', ')}`}</Prop>}
       </dl>
       {e?.visit && (
-        <button type="button" onClick={() => p.onHoneypot(e.visit!)} className="mt-4 flex w-full items-center gap-3 rounded-[12px] bg-accent/[.1] px-4 py-3 text-left transition-colors hover:bg-accent/[.15]">
+        <button type="button" onClick={() => p.onHoneypot(e.visit!)} className="mt-4 flex w-full items-center gap-3 rounded-[12px] soft bg-accent/[.1] px-4 py-3 text-left transition-colors hover:bg-accent/[.15]">
           <KindIcon kind="honeypot" className="h-[20px] w-[20px] shrink-0 text-accent" />
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] font-semibold leading-5">{tr('Siguió en el honeypot', 'It went on in the honeypot')}</span>

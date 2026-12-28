@@ -118,7 +118,7 @@ function Notices({ list, total, onOpen }: { list: Visit[]; total: Visits['total'
     <ul className="mt-5 space-y-1.5">
       {rows.map(([v, tone, text]) => (
         <li key={tone}>
-          <button type="button" onClick={() => onOpen(v.id)} className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-4 py-2 text-left text-[13.5px] transition-opacity hover:opacity-80 ${tone === 'bad' ? 'bg-bad/10' : 'bg-accent/10'}`}>
+          <button type="button" onClick={() => onOpen(v.id)} className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-4 py-2 text-left text-[13.5px] transition-opacity hover:opacity-80 ${tone === 'bad' ? 'soft bg-bad/10' : 'soft bg-accent/10'}`}>
             <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone === 'bad' ? 'bg-bad' : 'bg-accent'}`} />
             <span className="min-w-0 flex-1">{text}</span>
             <span className="text-ink-3">{tr('Ver', 'See')} ›</span>
@@ -144,7 +144,7 @@ function Goals(p: { goals: Record<string, number>; on: string; onPick: (id: stri
         {rows.map((g) => (
           <li key={g}>
             <button type="button" aria-pressed={p.on === g} onClick={() => p.onPick(g)} className={`relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-[8px] px-2.5 text-left text-[13.5px] transition-colors hover:bg-fill/[.03] ${p.on === g ? 'font-semibold text-accent' : ''}`}>
-              <span aria-hidden className={`absolute inset-y-0 left-0 rounded-[8px] ${p.on === g ? 'bg-accent/15' : 'bg-fill/[.07]'}`} style={{ width: `${(p.goals[g]! / max) * 100}%` }} />
+              <span aria-hidden className={`absolute inset-y-0 left-0 rounded-[8px] ${p.on === g ? 'soft bg-accent/15' : 'bg-fill/[.07]'}`} style={{ width: `${(p.goals[g]! / max) * 100}%` }} />
               <span className="relative min-w-0 flex-1 truncate">{goalName(g)}</span>
               <span className="relative text-[13px] tabular-nums text-ink-3">{number(p.goals[g]!)}</span>
             </button>
@@ -171,8 +171,8 @@ function Visitor({ v, onOpen }: { v: Visit; onOpen: () => void }) {
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[14px] leading-5">
           {v.ip ? <Ip ip={v.ip} nets={v.nets} agent={v.agent} /> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}
-          {v.used.length > 0 && chip('bg-bad/15 text-bad', tr('Usaron su llave', 'Its key was used'))}
-          {v.new > 0 && chip('bg-accent/15 text-accent', tr('Algo nuevo', 'Something new'))}
+          {v.used.length > 0 && chip('soft bg-bad/15 text-bad', tr('Usaron su llave', 'Its key was used'))}
+          {v.new > 0 && chip('soft bg-accent/15 text-accent', tr('Algo nuevo', 'Something new'))}
         </span>
         <span className="block truncate text-[13px] leading-5 text-ink-3" title={goals.join(', ')}>
           {v.hostile && <span className="text-ink-2">{goals.length ? goals.join(', ') : tr('Solo miraba', 'Just looking')} · </span>}
@@ -227,7 +227,7 @@ function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find:
       ) : (
         <>
           {v.used.length > 0 && (
-            <div className="mb-4 rounded-[12px] bg-bad/[.1] px-4 py-3 text-[13.5px] leading-5">
+            <div className="mb-4 rounded-[12px] soft bg-bad/[.1] px-4 py-3 text-[13.5px] leading-5">
               <b className="font-semibold">{tr('Usaron una llave señuelo de las que se llevó', 'A decoy key it took was used')}</b>
               {v.used.map((u) => (
                 <span key={u.at} className="block text-ink-2">
@@ -286,8 +286,8 @@ function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
           </span>
           <span className="block text-[12.5px] text-ink-3">{tr('Se le dio: ', 'It got: ')}{replyName(r.reply)}{r.wait > 0 && ` · ${lasted(Math.max(r.wait, 1000))}`}</span>
         </span>
-        {r.new && <span className={`${CHIP} bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
-        {r.kind && <span className={`${CHIP} bg-bad/15 text-bad`}>{attackName(r)}</span>}
+        {r.new && <span className={`${CHIP} soft bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
+        {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad`}>{attackName(r)}</span>}
       </button>
       {open && (
         <div className="pb-4 sm:pl-[72px]">

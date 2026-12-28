@@ -405,7 +405,9 @@ const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes
 const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; columns: Column[]; onOpen: (r: Live) => void; onMenu: (r: Live, e: MouseEvent<HTMLElement>) => void }) {
   const bad = isBad(r)
   // la celda fija tapa el fondo del renglón: lleva encima el mismo
-  const look = r.stopped ? 'bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1]' : bad ? 'bg-warn/[.06] hover:bg-warn/[.1] group-hover:bg-warn/[.1]' : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
+  // de día el renglón queda blanco: el color ya lo dice el resultado
+  const plain = 'day:bg-transparent day:hover:bg-fill/[.04] day:group-hover:bg-fill/[.04]'
+  const look = r.stopped ? `bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1] ${plain}` : bad ? `bg-warn/[.06] hover:bg-warn/[.1] group-hover:bg-warn/[.1] ${plain}` : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
   return (
     <tr onClick={() => onOpen(r)} onContextMenu={(e) => onMenu(r, e)} className={`group cursor-pointer ${look}`}>
       <td className={`${FIXED} border-b border-fill/[.06]`}>

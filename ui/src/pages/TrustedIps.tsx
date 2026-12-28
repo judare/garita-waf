@@ -145,7 +145,7 @@ const byName = (by: By) => (by === 'user' ? tr('Usuario', 'User') : tr('Cliente'
 
 const TrustedAccount = ({ account: a, solo, onOpen }: { account: AccountTrust; solo: boolean; onOpen: () => void }) => (
   <button type="button" onClick={onOpen} className="flex w-full items-center gap-4 border-b border-fill/[.07] py-3.5 text-left transition-colors hover:bg-fill/[.025]">
-    <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent/12 text-[15px] font-semibold uppercase text-accent">{(a.name ?? a.id)[0]}</span>
+    <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full soft bg-accent/12 text-[15px] font-semibold uppercase text-accent">{(a.name ?? a.id)[0]}</span>
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[15px] font-medium leading-6 tracking-[-0.01em]">{a.name ?? a.id}</span>
       <span className="block truncate text-[13px] leading-5 text-ink-3">

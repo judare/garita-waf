@@ -12,7 +12,7 @@ export function Suggestions({ agent, app, list, onDone }: { agent: string; app: 
   if (!list.length) return null
   const about = (s: Suggestion) => (LANG === 'es' ? s.about : s.about_en)
   return (
-    <section className="mt-7 rounded-[16px] bg-accent/[.08] px-5 pb-2 pt-4">
+    <section className="mt-7 rounded-[16px] soft bg-accent/[.08] px-5 pb-2 pt-4">
       <span className="flex items-center gap-1">
         <Heading>{tr('Garita te sugiere', 'Garita suggests')}</Heading>
         <Hint label={tr('Garita te sugiere', 'Garita suggests')}>{tr('Reglas hechas con ataques nuevos que vieron otros servidores. No cambia nada hasta que las aceptes.', 'Rules made from new attacks other servers saw. Nothing changes until you accept them.')}</Hint>

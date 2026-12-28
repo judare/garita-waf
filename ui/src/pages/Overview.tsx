@@ -256,7 +256,7 @@ function Alerts({ project: p, rules, traffic: t, onTab }: { project: Project; ru
           <button
             type="button"
             onClick={() => onTab(tab)}
-            className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-4 py-2 text-left text-[13.5px] transition-opacity hover:opacity-80 ${dot === 'bg-bad' ? 'bg-bad/10' : 'bg-warn/10'}`}
+            className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-4 py-2 text-left text-[13.5px] transition-opacity hover:opacity-80 ${dot === 'bg-bad' ? 'soft bg-bad/10' : 'soft bg-warn/10'}`}
           >
             <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
             <span className="min-w-0 flex-1">{text}</span>

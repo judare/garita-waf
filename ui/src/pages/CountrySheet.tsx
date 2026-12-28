@@ -55,7 +55,7 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
         <div className="flex items-center gap-3">
           <Flag cc={cc} className="h-[24px] w-[32px] rounded-[5px]" />
           <h2 className="min-w-0 truncate text-[20px] font-bold tracking-[-0.02em]">{name}</h2>
-          {v?.out && <span className="shrink-0 rounded-[5px] bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
+          {v?.out && <span className="shrink-0 rounded-[5px] soft bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
         </div>
       }
       onClose={onClose}
@@ -237,7 +237,7 @@ function Users({ app, cc, onStream }: { app: string; cc: string; onStream: (find
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className="truncate font-medium">{r.who.userName ?? r.id}</span>
-                      {r.blocked && <span className="shrink-0 rounded-[5px] bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
+                      {r.blocked && <span className="shrink-0 rounded-[5px] soft bg-bad/12 px-1.5 text-[11px] font-semibold leading-[18px] text-bad">{tr('No entra', 'Blocked')}</span>}
                     </span>
                     <span className="block truncate text-[12.5px] leading-5 text-ink-3">{[r.who.customerName ?? r.who.customerId, `${number(r.ips)} IP`, ago(r.last)].filter(Boolean).join(' · ')}</span>
                   </span>
