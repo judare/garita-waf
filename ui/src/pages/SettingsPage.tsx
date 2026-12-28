@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { canEdit, type Agent, type Home, type Project } from '../api'
 import { act, Icon, PageTitle, Prop, TextButton, toast } from '../kit'
 import { tr } from '../lang'
+import { to } from '../path'
 import { AlertsForm } from './Alerts'
 import { TeamList } from './Team'
 
@@ -21,7 +22,7 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
       <PageTitle>{tr('Configuración', 'Settings')}</PageTitle>
       <nav aria-label={tr('Configuración', 'Settings')} className="mt-5 flex gap-6 overflow-x-auto overflow-y-hidden border-b border-fill/[.1] text-[14px] [scrollbar-width:none]">
         {tabs.map(([id, label]) => (
-          <a key={id} href={`#${agent.id}/${project.id}/configuracion/${id}`} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors focus-visible:text-accent focus-visible:outline-none ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
+          <a key={id} href={to(`${agent.id}/${project.id}/configuracion/${id}`)} aria-current={id === tab ? 'page' : undefined} className={`-mb-px shrink-0 border-b-2 py-3 transition-colors focus-visible:text-accent focus-visible:outline-none ${id === tab ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
             {label}
           </a>
         ))}
