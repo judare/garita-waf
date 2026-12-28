@@ -1,5 +1,5 @@
 //! Los avisos en Telegram, Slack y Discord. El enlace o el token los pone cada cuenta: solo se le habla a esos tres
-//! servicios, nunca a la dirección que alguien escriba. Dicen lo mismo que el correo: sin IP ni rutas.
+//! servicios, nunca a la dirección que alguien escriba. Dicen lo mismo que el correo.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

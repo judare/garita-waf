@@ -891,7 +891,7 @@ impl Server {
                 _ => {
                     users.gate("prueba", &user.id, 5, HOUR)?;
                     let (cloud, id) = (self.cloud.clone(), user.id.clone());
-                    let mail = mail::trial(cloud.sender(), &user.email);
+                    let mail = mail::trial(cloud.sender(), &user.email, &cloud.config.panel());
                     let sent = aside(move || cloud.tell(&id, &mail, &crate::random::<12>()));
                     sent.await?.map_or(Ok(json!({})), |e| Err(told(e)))
                 }

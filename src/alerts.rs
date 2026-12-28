@@ -1,9 +1,10 @@
 //! Avisos por correo de los ataques nuevos. El WAF no sale a internet: deja el aviso en `<data_dir>/outbox`, lo lleva
-//! `waf connect` y lo manda el cloud, al correo de la cuenta. Dice qué pasó y en qué proyecto; nunca la IP ni la ruta.
+//! `waf connect` y lo manda el cloud, al correo de la cuenta. Dice qué pasó, desde dónde, contra qué ruta y cómo terminó;
+//! nunca lo que mandaron, que puede traer datos personales, ni de quién era la sesión.
 
 use crate::{
     engine::Engine,
-    rules,
+    ip, rules,
     store::{Action, DAY, Event, MINUTE, replace},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -14,6 +15,8 @@ use std::{collections::HashMap, fs, path::Path};
 const EVERY: u64 = 10 * MINUTE;
 /// Los que se detallan en un correo; de los demás se dice cuántos son.
 const SHOWN: usize = 20;
+/// De cada cosa, los que se cuentan uno por uno.
+const EACH: usize = 5;
 /// Lo que se escoge en el panel.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -122,6 +125,14 @@ fn key(e: &Event) -> (String, String, String) {
     (e.app.clone(), e.ip.clone(), kind.clone())
 }
 
+fn name_of(e: &Event) -> String {
+    match e.kind.as_str() {
+        // el nombre que le puso el equipo dice más que el tipo
+        "custom" => format!("Regla propia: {}", e.rule),
+        _ => what(e).into(),
+    }
+}
+
 fn what(e: &Event) -> &'static str {
     match e.kind.as_str() {
         "sqli" => "Inyección SQL",
@@ -165,6 +176,72 @@ pub struct Line {
     pub what: String,
     pub result: String,
     pub count: usize,
+    // lo de aquí abajo no lo manda un agente de antes de la 1.13.0
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub rule: String,
+    #[serde(default)]
+    pub action: Option<Action>,
+    #[serde(default)]
+    pub hits: Vec<Hit>,
+}
+
+/// Uno de los ataques de una línea.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hit {
+    pub ip: String,
+    /// `Ámsterdam, NL`
+    pub place: String,
+    pub method: String,
+    pub path: String,
+    /// Las veces que se detuvo a esa IP en ese proyecto en el último día, y esta
+    pub tries: usize,
+    /// Venía con una sesión de alguien
+    pub signed: bool,
+    pub block: Option<Ban>,
+}
+
+/// Cómo quedó bloqueada la IP.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ban {
+    /// Días; `None` = hasta que alguien la quite
+    pub days: Option<u64>,
+    /// En todos los proyectos del servidor
+    pub all: bool,
+}
+
+/// Qué tan grave es, de más a menos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Un ataque de los serios llegó a la app
+    Grave,
+    /// No se sabe solo con esto: alguien debe mirarlo
+    Review,
+    /// Garita lo detuvo
+    Stopped,
+}
+
+impl Line {
+    /// `None` si lo mandó un agente que no dice lo suficiente.
+    pub fn level(&self) -> Option<Level> {
+        let passed = self.action? == Action::Monitored;
+        let serious = matches!(
+            self.kind.as_str(),
+            "sqli" | "rce" | "traversal" | "operator" | "mongo" | "redis" | "elastic"
+        ) || self.rule == rules::DECOY;
+        // una cuenta de verdad atacando, o una llave que alguien se llevó: aunque se detuvo, no es un bot más
+        let odd = matches!(self.kind.as_str(), "fields" | "identity" | "behavior")
+            || self.rule == rules::DECOY
+            || self.hits.iter().any(|h| h.signed);
+        Some(match (passed, serious) {
+            (true, true) => Level::Grave,
+            (true, false) => Level::Review,
+            _ if odd => Level::Review,
+            _ => Level::Stopped,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -186,22 +263,62 @@ pub fn due(engine: &Engine, now: u64) -> Option<Alert> {
     };
     let mut lines: Vec<Line> = vec![];
     for e in &events {
-        let (what, result) = (what(e), result(e.action));
-        let same = |l: &&mut Line| l.app == e.app && l.what == what && l.result == result;
-        if let Some(line) = lines.iter_mut().find(same) {
-            line.count += 1;
-            continue;
-        }
-        let app = engine.config.apps.iter().find(|a| a.id == e.app);
-        lines.push(Line {
-            app: e.app.clone(),
-            name: app.map_or(&e.app, |a| &a.name).clone(),
-            what: what.into(),
-            result: result.into(),
-            count: 1,
+        let (what, result) = (name_of(e), result(e.action));
+        let same = |l: &Line| l.app == e.app && l.what == what && l.result == result;
+        let at = lines.iter().position(same).unwrap_or_else(|| {
+            let app = engine.config.apps.iter().find(|a| a.id == e.app);
+            lines.push(Line {
+                app: e.app.clone(),
+                name: app.map_or(&e.app, |a| &a.name).clone(),
+                what,
+                result: result.into(),
+                count: 0,
+                kind: e.kind.clone(),
+                rule: e.rule.clone(),
+                action: Some(e.action),
+                hits: vec![],
+            });
+            lines.len() - 1
         });
+        lines[at].count += 1;
+        if lines[at].hits.len() < EACH {
+            let hit = hit(engine, e, now);
+            lines[at].hits.push(hit);
+        }
     }
     Some(Alert { lines, more })
+}
+
+fn hit(engine: &Engine, e: &Event, now: u64) -> Hit {
+    let net = ip::parse_net(&e.ip);
+    let place = net.and_then(|n| engine.geo.find(n.addr()));
+    let place = place.map(|p| match p.city.as_str() {
+        "" => p.cc,
+        city => format!("{city}, {}", p.cc),
+    });
+    let mut store = engine.store();
+    let recent = store.events.iter().rev();
+    let recent = recent.take_while(|x| now.saturating_sub(x.at) < DAY);
+    let tries = recent.filter(|x| {
+        x.app == e.app && x.ip == e.ip && x.action != Action::Monitored || x.id == e.id
+    });
+    let tries = tries.count();
+    let block = net.and_then(|n| {
+        let b = store.block_of(&n, &e.app)?;
+        Some(Ban {
+            days: b.until.map(|u| (u.saturating_sub(b.at) + DAY / 2) / DAY),
+            all: b.scope.is_none(),
+        })
+    });
+    Hit {
+        ip: e.ip.clone(),
+        place: place.unwrap_or_default(),
+        method: e.method.clone(),
+        path: crate::stats::clip(&e.path, 120),
+        tries,
+        signed: e.who.is_some(),
+        block,
+    }
 }
 
 /// Lo deja para que lo recoja `waf connect`.
@@ -268,6 +385,36 @@ mod tests {
         assert!(news.take(t + 5).is_none());
         news.add(&me, &bad("4.4.4.4", t + 2 * DAY));
         assert!(news.take(t + 2 * DAY).is_some());
+    }
+
+    #[test]
+    fn que_tan_grave() {
+        let line = |kind: &str, action, signed| Line {
+            app: "a".into(),
+            name: "A".into(),
+            what: "x".into(),
+            result: "x".into(),
+            count: 1,
+            kind: kind.into(),
+            rule: "r".into(),
+            action,
+            hits: vec![Hit {
+                signed,
+                ..Hit::default()
+            }],
+        };
+        let of = |kind, action, signed| line(kind, Some(action), signed).level();
+        assert_eq!(of("sqli", Action::Monitored, false), Some(Level::Grave));
+        assert_eq!(of("xss", Action::Monitored, false), Some(Level::Review));
+        assert_eq!(of("fields", Action::Monitored, false), Some(Level::Review));
+        assert_eq!(of("sqli", Action::Blocked, false), Some(Level::Stopped));
+        // la misma, desde la sesión de alguien
+        assert_eq!(of("sqli", Action::Denied, true), Some(Level::Review));
+        assert!(Level::Grave < Level::Review && Level::Review < Level::Stopped);
+        // el aviso de un agente de antes se entiende igual
+        let old = r#"{"lines":[{"app":"a","name":"A","what":"XSS","result":"Rechazado","count":2}],"more":0}"#;
+        let old: Alert = serde_json::from_str(old).unwrap();
+        assert_eq!((old.lines[0].count, old.lines[0].level()), (2, None));
     }
 
     #[test]

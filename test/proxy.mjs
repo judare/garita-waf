@@ -362,7 +362,7 @@ try {
     await new Promise((r) => setTimeout(r, 5500));
     const waiting = readdirSync(join(dir, "data/outbox"));
     const said = readFileSync(join(dir, "data/outbox", waiting[0]), "utf8"), { lines, more } = JSON.parse(said);
-    ok("avisa del ataque, no del escaneo, y sin decir de dónde", waiting.length === 1 && lines.length === 1 && lines[0].app === "who" && lines[0].count === 2 && more === 0 && !/31\.8|union|\//.test(said), said);
+    ok("avisa del ataque, no del escaneo, con el detalle y sin lo que mandaron", waiting.length === 1 && lines.length === 1 && lines[0].app === "who" && lines[0].count === 2 && more === 0 && lines[0].hits.length === 2 && lines[0].hits[0].ip === "31.8.1.2" && lines[0].hits[0].path.startsWith("/") && lines[0].action !== undefined && !/31\.8\.1\.1"|union[^-]|nadie/.test(said), said);
     await api("set-alerts", { on: false, all: false, off: [] });
 
     await set("account-tokens", "block");

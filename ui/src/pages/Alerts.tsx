@@ -64,7 +64,7 @@ function Form({ start: v, email, projects, reload }: { start: Alerts; email: str
         </Part>
       )}
       <p className="text-[12.5px] leading-5 text-ink-3">
-        {tr('El primero llega en menos de un minuto; los siguientes, juntos cada 10. Lo mismo desde la misma IP no se repite en un día. El aviso dice qué pasó y en qué proyecto; de dónde, solo se ve aquí.', 'The first one arrives in under a minute; the rest, together every 10. The same thing from the same IP is not repeated within a day. The alert says what happened and in which project; where from is only shown here.')}
+        {tr('El primero llega en menos de un minuto; los siguientes, juntos cada 10. Lo mismo desde la misma IP no se repite en un día. Dice qué tan grave es, de dónde vino y qué hacer; lo que mandaron, solo se ve aquí.', 'The first one arrives in under a minute; the rest, together every 10. The same thing from the same IP is not repeated within a day. It says how serious it is, where it came from and what to do; what they sent is only shown here.')}
       </p>
       {v.last && (
         <p className={`break-words text-[13px] leading-5 ${v.last.error ? 'text-bad' : 'text-ink-3'}`}>

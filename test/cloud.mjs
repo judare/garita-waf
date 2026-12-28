@@ -325,10 +325,10 @@ try {
   const before = letters.length;
   await uno.visit("/?q=%27%20union%20select%20password%20from%20users--", "7.3.3.3");
   const letter = await until(() => letters.slice(before).find((l) => l.to[0] === ana.email), 15_000);
-  ok("el aviso llega al correo de la cuenta, sin la IP", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/app/${id}/tienda/ataques`) && !letter.text.includes("7.3.3.3") && !letter.text.includes("union"), letter);
+  ok("el aviso llega al correo de la cuenta: qué tan grave, de dónde y sin lo que mandaron", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/app/${id}/tienda/ataques?q=7.3.3.3`) && /^(Grave|Detenido|Para revisar): Inyección SQL en Tienda uno$/.test(letter.subject) && letter.text.includes("GET /\n") && !letter.text.includes("union"), letter);
   await wait(6000);
   ok("una sola vez, y queda anotado", letters.length === before + 1 && !readdirSync(join(uno.home, "data/outbox")).length && (await api("alerts", {}, mine)).last?.error === null, letters.length - before);
-  ok("también a los chats, igual de callado", said.length === 3 && said.every((s) => { const t = s.text ?? s.content; return t.includes("Tienda uno") && !t.includes("7.3.3.3") && !t.includes("union"); }) && said.some((s) => s.allowed_mentions?.parse.length === 0), said);
+  ok("también a los chats", said.length === 3 && said.every((s) => { const t = s.text ?? s.content; return t.includes("Tienda uno") && t.includes("7.3.3.3") && !t.includes("union"); }) && said.some((s) => s.allowed_mentions?.parse.length === 0), said);
   ok("y se ve cuál no llegó", (await names()).map((c) => c.failed).join() === "false,false,true", await names());
   for (const c of await names()) await api("remove-chat", { id: c.id }, me);
   ok("se quitan", !(await names()).length);
