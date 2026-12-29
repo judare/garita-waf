@@ -68,7 +68,7 @@ function copied(all: Case[]) {
   const tab = (id: string, label: string, n: number) => `<button type="button" data-group="${id}" aria-pressed="${id === '*'}"><span>${label}</span><b>${n}</b><small>${id === '*' ? `${brands.length} marcas` : `${Math.round((n / all.length) * 100)} %`}</small></button>`
   const why = 'Son los casos que encontramos, no todos los que existen. A las marcas con más clientes las copian más.'
   return `<section class="card copied"><div class="hd"><div><h2>A quién copian <button type="button" class="hint" data-tip="${why}" aria-label="${why}">i</button></h2></div></div><div class="tabs">${tab('*', 'Todas', all.length)}${GROUPS.map(([id, label]) => tab(id, label, all.filter((c) => c.grupo === id).length)).join('')}</div>
-<div class="marks">${brands.map((l) => `<button type="button" data-brand="${l[0]!.marca}" data-group="${l[0]!.grupo}" aria-pressed="false">${face(l[0]!)}<span>${l[0]!.marca}</span><b>${l.length}</b></button>`).join('')}</div></section>`
+<div class="seek"><label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg><input type="search" role="combobox" aria-expanded="false" aria-controls="ideas" aria-autocomplete="list" placeholder="Busca marca o enlace" aria-label="Busca una marca o pega un enlace" autocomplete="off" autocapitalize="off" spellcheck="false"></label><ul id="ideas" role="listbox" aria-label="Sugerencias" hidden></ul></div></section>`
 }
 
 const AFTER = `<section class="crit after"><h2>Si ya diste tus datos</h2><ul>
@@ -92,10 +92,10 @@ export function phishing(shell: string, globeAt = './colombia.webp') {
 ${cover(phone(all), `<p class="back"><a href="./brechas">‹ Brechas en Colombia</a></p><h1>No era tu banco.</h1><p class="sub">${all.length} páginas falsas para engañar a gente en Colombia, con sus fuentes.</p><p class="by">Mensajes recreados de casos reales</p>`)}
 <main><div class="w">${duel(all)}
 ${copied(all)}
-<div class="bar"><h2>Páginas falsas</h2><span class="count" aria-live="polite">${all.length}</span><button type="button" class="clear" hidden></button><label class="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg><input type="search" placeholder="Marca o dirección" aria-label="Buscar marca o dirección" autocomplete="off"></label></div>
+<div class="bar"><h2>Páginas falsas</h2><span class="count" aria-live="polite">${all.length}</span><button type="button" class="clear" hidden></button></div>
 <ul class="rows sites">${all.map(row).join('\n')}</ul><p class="none" hidden>No la tenemos. Eso no quiere decir que sea segura. <button type="button">Ver todas</button></p><button type="button" class="rest">Ver todas</button>
 ${AFTER}
-<div class="note"><p>Reportada: una fuente pública la señala y no la hemos comprobado. Confirmada: lo dijo la entidad o una autoridad. Muchas ya no funcionan. Las direcciones van con corchetes para que nadie las abra.</p><p>Los casos son de ${link('https://github.com/proyecto-condor/condor-datos', 'Proyecto Cóndor')}, una base abierta. ¿Falta una o hay un error? ${link('https://github.com/judare/garita-waf/issues', 'Escríbenos')}.</p></div></section></div></main>
+<div class="note"><p>Reportada: una fuente pública la señala y no la hemos comprobado. Confirmada: lo dijo la entidad o una autoridad. Muchas ya no funcionan. Las direcciones van con corchetes para que nadie las abra.</p><p>La mayoría de los casos son de ${link('https://github.com/proyecto-condor/condor-datos', 'Proyecto Cóndor')}, una base abierta. ¿Falta una o hay un error? ${link('https://github.com/judare/garita-waf/issues', 'Escríbenos')}.</p></div></section></div></main>
 <footer class="w"><div><a href="./">Inicio</a><a href="./brechas">Brechas</a><a href="./brechas/bancos">Bancos</a><a href="https://github.com/judare/garita-waf">GitHub</a></div><p>Los nombres y logos son de sus dueños: a ellos también los suplantan.</p></footer>
 ${SHEET}`
   return paint(shell, head('/brechas/phishing', title, about), body, globeAt)

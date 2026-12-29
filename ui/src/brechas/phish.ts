@@ -8,13 +8,15 @@ const FIRST = 20
 export function phish() {
   lures()
   duel()
-  const cases = all('.rows > li').map((e) => ({ e, text: plain(`${e.dataset.brand} ${one('.firm small', e).textContent} ${one('.what', e).textContent} ${one('.via', e).textContent}`) }))
-  const input = one<HTMLInputElement>('.find input'), clear = one('.clear'), rest = one('.rest'), marks = all('.marks button')
+  const cases = all('.rows > li').map((e) => ({ e, brand: e.dataset.brand!, site: one('.what b', e).textContent!, text: plain(`${e.dataset.brand} ${one('.firm small', e).textContent} ${one('.what', e).textContent} ${one('.via', e).textContent}`).replaceAll('[.]', '.') }))
+  type Case = (typeof cases)[number]
+  const input = one<HTMLInputElement>('.seek input'), clear = one('.clear'), rest = one('.rest')
   const now = { group: '*', brand: '', full: false }
+  const inGroup = () => cases.filter((c) => now.group === '*' || c.e.dataset.group === now.group)
+  // Quien pega un enlace lo trae con `https://`, `www.` y la ruta
+  const words = () => plain(input.value).trim().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '').replaceAll('[.]', '.').split(/\s+/).filter(Boolean)
   function filter() {
-    // Quien pega un enlace lo trae con `https://`, `www.` y la ruta
-    const words = plain(input.value).trim().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '').replaceAll('[.]', '.').split(/\s+/).filter(Boolean)
-    const list = cases.filter((c) => (now.group === '*' || c.e.dataset.group === now.group) && (!now.brand || c.e.dataset.brand === now.brand) && words.every((w) => c.text.replaceAll('[.]', '.').includes(w)))
+    const w = words(), list = inGroup().filter((c) => (now.brand ? c.brand === now.brand : w.every((x) => c.text.includes(x))))
     const shown = new Set(now.full ? list : list.slice(0, FIRST))
     for (const c of cases) c.e.hidden = !shown.has(c)
     one('.count').textContent = String(list.length)
@@ -24,17 +26,59 @@ export function phish() {
     clear.hidden = !now.brand
     clear.textContent = `${now.brand} ✕`
     all('.tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.group === now.group)))
-    for (const b of marks) { b.hidden = now.group !== '*' && b.dataset.group !== now.group; b.setAttribute('aria-pressed', String(b.dataset.brand === now.brand)) }
   }
   const reset = () => { now.group = '*'; now.brand = ''; now.full = true; input.value = ''; filter() }
-  input.addEventListener('input', () => { now.full = false; filter() })
-  all('.tabs button').forEach((b) => b.addEventListener('click', () => { now.group = b.dataset.group!; now.brand = ''; now.full = false; filter() }))
-  marks.forEach((b) => b.addEventListener('click', () => { now.brand = now.brand === b.dataset.brand ? '' : b.dataset.brand!; now.full = false; filter() }))
-  clear.addEventListener('click', () => { now.brand = ''; filter() })
+  all('.tabs button').forEach((b) => b.addEventListener('click', () => { now.group = b.dataset.group!; now.brand = ''; now.full = false; input.value = ''; filter() }))
+  clear.addEventListener('click', () => { now.brand = ''; input.value = ''; now.full = false; filter() })
   rest.addEventListener('click', () => { now.full = true; filter() })
   one('.none button').addEventListener('click', reset)
   filter()
-  sheet(cases, reset)
+  const open = sheet(cases, reset)
+
+  // Las opciones: marcas y direcciones que van coincidiendo. Sin escribir nada, las marcas más copiadas
+  const ideas = one('#ideas')
+  let on = -1
+  const close = () => { ideas.hidden = true; on = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant') }
+  function idea(from: Case, title: string, small: string, choose: () => void) {
+    const li = document.createElement('li'), name = document.createElement('span')
+    li.role = 'option'
+    li.id = `idea-${ideas.children.length}`
+    li.append(one('.fav', from.e).cloneNode(true), name, Object.assign(document.createElement('small'), { textContent: small }))
+    name.textContent = title
+    // Antes del `blur`, que cierra la lista
+    li.addEventListener('pointerdown', (e) => e.preventDefault())
+    li.addEventListener('click', () => { close(); choose() })
+    ideas.append(li)
+  }
+  function suggest() {
+    const w = words(), list = inGroup(), brands = new Map<string, Case[]>()
+    for (const c of list) if (c.brand !== 'Sin marca') brands.set(c.brand, [...(brands.get(c.brand) ?? []), c])
+    ideas.replaceChildren()
+    const named = [...brands].filter(([b]) => w.every((x) => plain(b).includes(x))).sort((a, b) => b[1].length - a[1].length).slice(0, w.length ? 4 : 7)
+    for (const [b, l] of named) idea(l[0]!, b, `${l.length} ${l.length === 1 ? 'página falsa' : 'páginas falsas'}`, () => { now.brand = b; now.full = false; input.value = b; filter(); one('.bar').scrollIntoView({ block: 'start' }) })
+    if (w.length) for (const c of list.filter((c) => w.every((x) => plain(c.site).replaceAll('[.]', '.').includes(x))).slice(0, 4)) idea(c, c.site, c.brand, () => open(c))
+    if (!ideas.children.length) ideas.append(Object.assign(document.createElement('li'), { className: 'nope', textContent: 'No la tenemos. Eso no quiere decir que sea segura.' }))
+    on = -1
+    ideas.hidden = false
+    input.setAttribute('aria-expanded', 'true')
+    input.removeAttribute('aria-activedescendant')
+  }
+  input.addEventListener('input', () => { now.brand = ''; now.full = false; filter(); suggest() })
+  input.addEventListener('focus', suggest)
+  input.addEventListener('click', () => ideas.hidden && suggest())
+  input.addEventListener('blur', close)
+  input.addEventListener('keydown', (e) => {
+    const items = all('[role=option]', ideas)
+    if (e.key === 'Escape' && !ideas.hidden) { e.preventDefault(); return close() }
+    if (e.key === 'Enter') { e.preventDefault(); if (!ideas.hidden) (items[on] ?? (words().length ? items[0] : undefined))?.click(); return }
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !items.length) return
+    e.preventDefault()
+    if (ideas.hidden) return suggest()
+    on = (on + (e.key === 'ArrowDown' ? 1 : on < 0 ? 0 : -1) + items.length) % items.length
+    items.forEach((li, i) => li.setAttribute('aria-selected', String(i === on)))
+    items[on]!.scrollIntoView({ block: 'nearest' })
+    input.setAttribute('aria-activedescendant', items[on]!.id)
+  })
 }
 
 /** Cada tanto llega otro mensaje; se detiene al escoger uno o si el equipo pide menos movimiento */

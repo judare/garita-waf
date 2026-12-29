@@ -72,6 +72,18 @@ export default defineConfig(({ mode }) => ({
       },
     },
     {
+      // como en garita.run: la presentación en `/` y el panel en `/app`
+      name: 'presentacion',
+      apply: 'serve',
+      configureServer(server) {
+        server.middlewares.use((req, _, next) => {
+          const [path, query] = (req.url ?? '').split('?'), file = { '/': '/landing.html', '/en': '/landing-en.html' }[path ?? '']
+          if (file) req.url = file + (query ? `?${query}` : '')
+          next()
+        })
+      },
+    },
+    {
       name: 'nombre-del-proceso',
       apply: 'serve',
       configureServer() {
