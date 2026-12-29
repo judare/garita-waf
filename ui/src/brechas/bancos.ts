@@ -48,21 +48,23 @@ function products(d: Data) {
 <ul>${parts.map((p, i) => `<li><b>${pct[i]} %</b><span><i class="p${i}"></i>${p.nombre}</span><small>${count(p.quejas)} quejas</small></li>`).join('')}</ul></section>`
 }
 
-/** Cada celda dice cuántas veces lo normal de ese banco (su mediana), para que se vean las caídas y no el tamaño */
-const TIMES = [1.5, 3, 5, 10]
+/** El color es la cantidad de quejas del mes; el globo dice además si ese mes se salió de lo normal de ese banco (su mediana) */
+const AMOUNTS = [100, 500, 1000, 2000]
+/** Un mes sin dato en el que sí se supo de fallas: `<nombre> <mes>` */
+const KNOWN: Record<string, string> = { 'Bancolombia 2026-02': 'Ese mes tuvo fallas varios días.' }
 function outages(d: Data) {
-  const why = 'El color compara cada mes con lo normal de ese mismo banco: su mediana desde 2025. Son quejas por canales de atención que no funcionaban, y entre ellos está la app.'
+  const why = 'Quejas porque un canal del banco no funcionaba, como la app. Un banco con más clientes recibe más.'
   const row = (b: Series) => {
     const l = b.quejas.filter((v) => v !== null).sort((a, z) => a - z), usual = l[l.length >> 1]!
     const cells = b.quejas.map((v, i) => {
       const when = `${MONTHS[+d.meses[i]!.slice(5) - 1]} ${d.meses[i]!.slice(0, 4)}`, times = (v ?? 0) / usual
-      return `<i class="${v === null ? 'gap' : `k${TIMES.filter((t) => times >= t).length}`}" data-tip="${b.nombre}, ${when}: ${v === null ? 'sin dato' : `${count(v)}${times >= 1.5 ? `, ${times.toFixed(times < 10 ? 1 : 0).replace('.', ',')} veces lo normal` : ''}`}"></i>`
+      return `<i class="${v === null ? 'gap' : `k${AMOUNTS.filter((t) => v >= t).length}`}" data-tip="${b.nombre}, ${when}: ${v === null ? `sin dato. ${KNOWN[`${b.nombre} ${d.meses[i]}`] ?? ''}`.trim() : `${count(v)}${times >= 1.5 ? `, ${times.toFixed(times < 10 ? 1 : 0).replace('.', ',')} veces lo normal` : ''}`}"></i>`
     })
-    return `<li><img src="${icon(b.icono!)}" alt=""><span>${b.nombre}</span><div>${cells.join('')}</div></li>`
+    return `<li><img src="${icon(b.icono!)}" alt=""><span>${b.nombre}</span><div>${cells.join('')}</div><b>${count(inYear(d, b.quejas))}</b></li>`
   }
   const when = d.meses.map((m) => `<span${+m.slice(5) % 6 === 4 ? ' class="mid"' : ''}>${+m.slice(5) % 3 === 1 ? `${MONTHS[+m.slice(5) - 1]}${m.endsWith('-01') ? ` ${m.slice(2, 4)}` : ''}` : ''}</span>`)
-  return `<section class="card down"><h2>¿Se cayó el banco? ${hint(why)}</h2><p>Quejas por fallas de los canales de atención</p><ul>${d.fallas.map(row).join('')}<li class="axis-x" aria-hidden="true"><img alt=""><span></span><div>${when.join('')}</div></li></ul>
-<p class="from"><span class="ramp">Lo normal<i class="k0"></i><i class="k1"></i><i class="k2"></i><i class="k3"></i><i class="k4"></i>10 veces o más</span>${link(SOURCE, `Superfinanciera, ${until(d)}`)}</p></section>`
+  return `<section class="card down"><h2>¿Se cayó el banco? ${hint(why)}</h2><div class="sum"><p>Quejas por fallas de los canales de atención, por mes</p><p>En ${d.meses.at(-1)!.slice(0, 4)}</p></div><ul>${d.fallas.toSorted((a, z) => inYear(d, z.quejas) - inYear(d, a.quejas)).map(row).join('')}<li class="axis-x" aria-hidden="true"><img alt=""><span></span><div>${when.join('')}</div><b></b></li></ul>
+<p class="from"><span class="ramp">Menos de 100<i class="k0"></i><i class="k1"></i><i class="k2"></i><i class="k3"></i><i class="k4"></i>2.000 o más</span>${link(SOURCE, `Superfinanciera, ${until(d)}`)}</p></section>`
 }
 
 /** Solo Nequi: los demás anotan casi todo donde queda su sede */
