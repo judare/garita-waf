@@ -3,7 +3,7 @@
 
 use super::{
     Cloud, chat,
-    files::{FILES, FLAGS, HTML, LANDING, LANDING_EN, VERSUS},
+    files::{BANKS, BREACHES, FILES, FLAGS, HTML, LANDING, LANDING_EN, VERSUS},
     hub::{Failed, Line},
     lessons::Input,
     mail, mfa,
@@ -240,6 +240,8 @@ impl Server {
             (&Method::GET, "") => moved(StatusCode::PERMANENT_REDIRECT, &format!("{base}/")),
             (&Method::GET, "/") if landing => page(LANDING, base),
             (&Method::GET, "/en") if landing => page(LANDING_EN, base),
+            (&Method::GET, "/brechas") if landing => page(BREACHES, base),
+            (&Method::GET, "/brechas/bancos") if landing => page(BANKS, base),
             (&Method::GET, p) if landing && versus(p).is_some() => {
                 page(versus(p).unwrap_or_default(), base)
             }
@@ -335,6 +337,8 @@ impl Server {
                 if landing
                     && (path == "/"
                         || path == "/en"
+                        || path == "/brechas"
+                        || path == "/brechas/bancos"
                         || path.starts_with("/og-")
                         || versus(&path).is_some())
                 {
@@ -1120,6 +1124,19 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn las_brechas_con_sus_casos() {
+        assert!(BREACHES.contains("<title>Brechas en Colombia"));
+        assert!(
+            BREACHES.contains("<li id=")
+                && BREACHES.contains("<dialog")
+                && !BREACHES.contains("<!--body-->")
+        );
+        assert!(BREACHES.contains("./brechas/bancos\"") && BANKS.contains("./brechas\""));
+        assert!(BANKS.contains("class=\"card where\"") && !BANKS.contains("<!--body-->"));
+        assert!(LANDING.contains("./brechas\"") && LANDING_EN.contains("./brechas\""));
+    }
 
     #[test]
     fn las_comparaciones_en_los_dos_idiomas() {

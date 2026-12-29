@@ -6,7 +6,8 @@
 - Una regla no puede afectar tráfico real: pruébala con casos buenos y malos, e instálala primero en `monitor`.
 - **Medir cuánto detecta** y compararlo con otros: [`docs/medicion.md`](docs/medicion.md). Un cambio ahí va también en `docs/measurement.md`. Las cifras también están en `ui/src/vs/pages.ts` (las páginas `/vs/…` que comparan a Garita con otros). Tras tocar `src/rules.rs`, mídelo: `test/blaze.mjs`.
 - **Cambiar el panel** (textos, páginas, hojas): [`DESIGN.md`](DESIGN.md). Menos texto; lo que haya que explicar, en la "i".
+- **Agregar o corregir un caso en `/brechas`** (incidentes públicos en Colombia): [`docs/brechas.md`](docs/brechas.md). Sin fuente pública no entra.
 - **Manejar Garita desde un asistente de IA** (MCP): [`docs/mcp.md`](docs/mcp.md). Una acción nueva en `src/admin.rs` que sirva ahí va también en `src/cloud/mcp.rs`.
-- El repo es genérico: ningún nombre, dominio ni IP de un proyecto en `src/`, `ui/`, `test/`, `docs/` ni `README.md`.
+- El repo es genérico: ningún nombre, dominio ni IP de un proyecto en `src/`, `ui/`, `test/`, `docs/` ni `README.md`. La excepción es `brechas/`, que solo tiene casos ya públicos.
 - No pruebes ataques contra producción: el WAF bloquea la IP en todos los proyectos. Usa `node test/attacks.mjs <binario>`.
 - El panel está en español e inglés: todo texto nuevo va con `tr('español', 'english')` (`ui/src/lang.ts`); si lo manda el servidor, su traducción va en `ui/src/server.ts` (`node test/lang.mjs`). Un cambio en `docs/reglas-propias.md` va también en `docs/custom-rules.md`.

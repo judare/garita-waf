@@ -1,0 +1,201 @@
+[
+  {
+    "id": "ifx-networks",
+    "fecha": "2023-09-12",
+    "empresa": "IFX Networks",
+    "icono": "ifx",
+    "sector": "Tecnología",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Servidores de entidades públicas",
+    "ataque": "Ransomware",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "El ataque a este proveedor dejó sin servicio a decenas de entidades, entre ellas el Ministerio de Salud, la Supersalud, la SIC y la Rama Judicial, que suspendió términos.",
+    "alcance": [
+      "762",
+      "empresas en América Latina"
+    ],
+    "fuentes": [
+      [
+        "La República",
+        "https://www.larepublica.co/economia/ciberataque-contra-paginas-web-de-cuatro-entidades-estatales-3703878"
+      ],
+      [
+        "Universidad Javeriana",
+        "https://www.javeriana.edu.co/pesquisa/ciberataque-ifx-networks-colombia/"
+      ]
+    ]
+  },
+  {
+    "id": "cafam",
+    "fecha": "2023-06-16",
+    "empresa": "Cafam",
+    "icono": "cafam",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Ninguno reportado",
+    "sistema": "Citas y servicios de salud",
+    "ataque": "Sin precisar",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Dejó de asignar citas y tomar muestras de laboratorio por un posible ataque a sus sistemas.",
+    "fuentes": [
+      [
+        "La República",
+        "https://www.larepublica.co/empresas/caja-de-compensacion-familiar-cafam-anuncio-que-fue-victima-de-ataque-cibernetico-3639012"
+      ],
+      [
+        "Noticias Caracol",
+        "https://www.noticiascaracol.com/colombia/cafam-salud-denuncio-que-fue-objeto-de-posible-ataque-cibernetico-rg10"
+      ]
+    ]
+  },
+  {
+    "id": "nutresa",
+    "fecha": "2023-04-20",
+    "empresa": "Grupo Nutresa",
+    "icono": "nutresa",
+    "sector": "Industria",
+    "ciudad": "Medellín",
+    "datos": "Ninguno reportado",
+    "sistema": "Sistemas internos",
+    "ataque": "Ransomware",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "La empresa informó del ataque y dijo que no comprometió su información ni su producción. LockBit se lo atribuyó y le dio cuatro días para negociar.",
+    "quien": "LockBit",
+    "fuentes": [
+      [
+        "El Tiempo",
+        "https://www.eltiempo.com/tecnosfera/novedades-tecnologia/nutresa-sufrio-ciberataque-pero-no-perdio-informacion-761698"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2023/04/ransomware-lockbit-se-adjudica-ataque-a-grupo-nutresa-y-le-da-cuatro-dias-para-negociar-extorsion/"
+      ]
+    ]
+  },
+  {
+    "id": "tigo",
+    "fecha": "2023-04-04",
+    "empresa": "Tigo",
+    "icono": null,
+    "sector": "Telecomunicaciones",
+    "ciudad": "Medellín",
+    "datos": "Cédula, nombre y teléfono",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Compartieron 60 documentos con datos de empleados y clientes. MuchoHacker los revisó.",
+    "alcance": [
+      "1,2 GB",
+      "publicados"
+    ],
+    "quien": "Colombian Hackers",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2023/04/colombian-hackers-publica-informacion-privada-de-miles-de-empleados-y-clientes-asociados-a-la-telefonica-tigo/"
+      ]
+    ]
+  },
+  {
+    "id": "medellin-lockbit",
+    "fecha": "2023-02-06",
+    "empresa": "Alcaldía de Medellín",
+    "icono": "medellin",
+    "sector": "Gobierno",
+    "ciudad": "Medellín",
+    "datos": "Cédulas y casos de salud mental",
+    "ataque": "Ransomware",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron cuatro documentos como prueba, con datos de funcionarios y de personas atendidas. MuchoHacker los vio; la Alcaldía no respondió.",
+    "quien": "LockBit",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2023/02/ransonmware-lockbit-ataca-la-ciudad-de-medellin-y-expone-datos-personales-de-funcionarios-y-ciudadanos/"
+      ]
+    ]
+  },
+  {
+    "id": "audifarma",
+    "fecha": "2023-01-23",
+    "empresa": "Audifarma",
+    "icono": "audifarma",
+    "sector": "Salud",
+    "ciudad": "Pereira",
+    "datos": "Ninguno reportado",
+    "sistema": "Página y aplicación",
+    "ataque": "Sin precisar",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Apagó sus servidores para contener el ataque y dejó sin servicio su página y su aplicación.",
+    "ocurrio": "22 de enero de 2023",
+    "fuentes": [
+      [
+        "Forbes Colombia",
+        "https://forbes.co/2023/01/23/tecnologia/deshabilitan-servidores-y-plataformas-de-audifarma-por-ataque-cibernetico"
+      ],
+      [
+        "El Heraldo",
+        "https://www.elheraldo.co/colombia/2023/01/23/audifarma-denuncia-ataque-cibernetico-en-su-infraestructura-tecnologica-972747/"
+      ]
+    ]
+  },
+  {
+    "id": "viva-air",
+    "fecha": "2023-01-12",
+    "empresa": "Viva Air",
+    "icono": null,
+    "sector": "Transporte",
+    "ciudad": "Medellín",
+    "datos": "Cédula, pasaporte y contacto",
+    "ataque": "Ransomware",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Los datos de sus clientes llevaban meses publicados. MuchoHacker descargó dos de los archivos.",
+    "alcance": [
+      "26,5 millones",
+      "de clientes, según el atacante"
+    ],
+    "ocurrio": "Publicados el 14 de marzo de 2022",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2023/01/viva-air-leak-26-millones-de-datos-privados-de-clientes-de-la-aerolinea-de-bajo-costo-estarian-en-linea-desde-hace-nueve-meses/"
+      ]
+    ]
+  },
+  {
+    "id": "agencia-de-hidrocarburos",
+    "fecha": "2023-01-08",
+    "empresa": "Agencia Nacional de Hidrocarburos",
+    "icono": "anh",
+    "sector": "Energía",
+    "ciudad": "Bogotá",
+    "datos": "Correos internos",
+    "ataque": "Filtración",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "El grupo que entró a la Fiscalía también sacó correos de la agencia y de una petrolera, según conoció El Colombiano.",
+    "alcance": [
+      "2 TB",
+      "de correos"
+    ],
+    "quien": "Guacamaya",
+    "fuentes": [
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/colombia/hackeo-a-agencia-nacional-de-hidrocarburos-de-colombia-BH19780540"
+      ]
+    ]
+  }
+]

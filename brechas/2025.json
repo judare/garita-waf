@@ -1,0 +1,401 @@
+[
+  {
+    "id": "rama-judicial-killnet",
+    "fecha": "2025-12-05",
+    "empresa": "Rama Judicial",
+    "icono": "ramajudicial",
+    "sector": "Justicia",
+    "ciudad": "Bogotá",
+    "datos": "Expedientes de procesos civiles",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron miles de documentos de procesos que no eran de acceso público. MuchoHacker contó 45.352 carpetas.",
+    "alcance": [
+      "45.352",
+      "carpetas, según MuchoHacker"
+    ],
+    "quien": "Killnet",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/12/fuga-de-datos-masiva-la-justicia-colombiana-expone-la-intimidad-de-procesos-civiles-tras-el-ataque-del-grupo-killnet/"
+      ]
+    ]
+  },
+  {
+    "id": "defensoria-dona-juana",
+    "fecha": "2025-11-10",
+    "empresa": "Defensoría del Pueblo",
+    "icono": "defensoria",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Documentos de identidad",
+    "ataque": "Acceso no autorizado",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Entraron a la aplicación que atiende a los afectados por el derrumbe del relleno Doña Juana. La Defensoría lo confirmó; MuchoHacker revisó 800 documentos.",
+    "alcance": [
+      "800",
+      "documentos revisados por MuchoHacker"
+    ],
+    "fuentes": [
+      [
+        "Defensoría del Pueblo",
+        "https://www.defensoria.gov.co/-/tras-incidente-de-seguridad-digital-defensor%C3%ADa-del-pueblo-refuerza-protecci%C3%B3n-tecnol%C3%B3gica"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/11/datos-personales-de-victimas-del-derrumbe-de-dona-juana-quedan-expuestos-tras-ataque-a-la-defensoria-del-pueblo/"
+      ]
+    ]
+  },
+  {
+    "id": "envia",
+    "fecha": "2025-11-04",
+    "empresa": "Envía",
+    "icono": "envia",
+    "sector": "Transporte",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, dirección y teléfono",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Pusieron a la venta su base de datos y el acceso a sus sistemas. MuchoHacker analizó el anuncio y encontró envíos de otras empresas.",
+    "alcance": [
+      "140 millones",
+      "de registros, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/11/fuga-de-datos-de-la-empresa-de-logistica-envia-140-millones-de-registros-de-clientes-colombianos-en-riesgo-por-presunto-ciberataque/"
+      ]
+    ]
+  },
+  {
+    "id": "mango",
+    "fecha": "2025-10-15",
+    "empresa": "Mango",
+    "icono": "mango",
+    "sector": "Comercio",
+    "ciudad": "Varias ciudades",
+    "datos": "Nombre, correo y teléfono",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "medio",
+    "estado": "confirmado",
+    "texto": "Entraron a un servicio externo de mercadeo. Mango avisó a sus clientes, también en Colombia, y dice que no salieron tarjetas, documentos ni claves.",
+    "fuentes": [
+      [
+        "BleepingComputer",
+        "https://www.bleepingcomputer.com/news/security/clothing-giant-mango-discloses-data-breach-exposing-customer-info/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/10/mango-reporta-acceso-no-autorizado-a-datos-personales-de-clientes-colombianos/"
+      ]
+    ]
+  },
+  {
+    "id": "loteria-de-medellin",
+    "fecha": "2025-10-11",
+    "empresa": "Lotería de Medellín",
+    "icono": null,
+    "sector": "Gobierno",
+    "ciudad": "Medellín",
+    "datos": "Cédulas y certificados bancarios",
+    "ataque": "Extorsión",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron documentos de ganadores y ofrecieron el resto. MuchoHacker revisó diez.",
+    "alcance": [
+      "1 TB",
+      "de datos, según el atacante"
+    ],
+    "quien": "Crimson Collective",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/10/loteria-de-medellin-victima-de-filtracion-masiva-de-datos-producto-de-ataque-de-crimson-collective/"
+      ]
+    ]
+  },
+  {
+    "id": "simit",
+    "fecha": "2025-10-09",
+    "empresa": "Simit",
+    "icono": "simit",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Identificación, contacto y claves",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Pusieron a la venta una base de datos del sistema de multas de tránsito. MuchoHacker vio capturas de su estructura; la entidad no se había pronunciado.",
+    "alcance": [
+      "1,2 GB",
+      "de datos, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/10/ataque-y-filtracion-masiva-del-simit-preparese-para-el-proximo-ataque-digital/"
+      ]
+    ]
+  },
+  {
+    "id": "scotiabank-colpatria",
+    "fecha": "2025-09-16",
+    "empresa": "Scotiabank Colpatria",
+    "icono": "colpatria",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Datos financieros de clientes",
+    "ataque": "Acceso de una persona de adentro",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Un directivo se envió bases de clientes a su correo personal y las vendió. La SIC multó al banco con $700 millones y un juez condenó al exempleado. El banco anunció recursos contra la multa.",
+    "alcance": [
+      "712.371",
+      "clientes, según la SIC"
+    ],
+    "ocurrio": "Entre 2019 y 2022",
+    "fuentes": [
+      [
+        "La República",
+        "https://www.larepublica.co/finanzas/multa-de-la-superindustria-a-scotiabank-colpatria-4225908"
+      ],
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/negocios/sic-sancion-millonaria-scotiabank-colpatria-filtracion-datos-colombia-FM29342968"
+      ],
+      [
+        "Forbes Colombia",
+        "https://forbes.co/2025/09/17/actualidad/multan-a-scotiabank-colpatria-tras-supuesta-filtracion-de-datos-de-sus-usuarios/"
+      ]
+    ]
+  },
+  {
+    "id": "dian-credenciales",
+    "fecha": "2025-09-12",
+    "empresa": "DIAN",
+    "icono": "dian",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Usuarios y claves",
+    "ataque": "Robo de credenciales",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron usuarios, claves y sesiones que servirían para entrar a sus sistemas. MuchoHacker revisó la muestra; la DIAN no respondió.",
+    "alcance": [
+      "2.516",
+      "usuarios con su clave"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/09/filtracion-masiva-de-credenciales-de-la-dian-en-linea-estarian-2-516-nombres-de-usuario-y-contrasenas/"
+      ]
+    ]
+  },
+  {
+    "id": "gobernacion-de-bolivar",
+    "fecha": "2025-08-13",
+    "empresa": "Gobernación de Bolívar",
+    "icono": "bolivar",
+    "sector": "Gobierno",
+    "ciudad": "Cartagena",
+    "datos": "Ninguno reportado",
+    "sistema": "Trámites en línea",
+    "ataque": "Ataque a sus servidores",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Suspendió todos sus trámites en línea. La Gobernación dijo que fue un ataque planeado para tumbar el sistema.",
+    "fuentes": [
+      [
+        "El Universal",
+        "https://www.eluniversal.com.co/cartagena/2025/08/13/gobernacion-de-bolivar-sufre-ataque-informatico-impacto-en-servicios/"
+      ]
+    ]
+  },
+  {
+    "id": "cencosud",
+    "fecha": "2025-07-31",
+    "empresa": "Cencosud Colombia",
+    "icono": "cencosud",
+    "sector": "Comercio",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, dirección y teléfono",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Pusieron a la venta una base de clientes y datos internos de sus tiendas. MuchoHacker recibió muestras y las da por reales.",
+    "alcance": [
+      "3,67 millones",
+      "de registros, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/07/datos-de-clientes-y-operaciones-de-cencosud-a-la-venta-tras-filtracion-masiva/"
+      ]
+    ]
+  },
+  {
+    "id": "domina",
+    "fecha": "2025-07-03",
+    "empresa": "Domina Entrega Total",
+    "icono": "domina",
+    "sector": "Transporte",
+    "ciudad": "Medellín",
+    "datos": "Identificación y contratos",
+    "ataque": "Ransomware",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron contratos y datos de empleados y clientes. MuchoHacker comprobó que cualquiera los podía descargar.",
+    "alcance": [
+      "28 GB",
+      "publicados"
+    ],
+    "quien": "Akira",
+    "ocurrio": "Marzo de 2025",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/07/empresa-logistica-colombiana-sufre-filtracion-de-28-gb-tras-ataque-de-ransomware-akira/"
+      ]
+    ]
+  },
+  {
+    "id": "unicatolica",
+    "fecha": "2025-07-02",
+    "empresa": "Unicatólica",
+    "icono": null,
+    "sector": "Educación",
+    "ciudad": "Cali",
+    "datos": "Identificación y salud",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron datos de sus estudiantes, con alergias, discapacidades y contactos de emergencia. MuchoHacker revisó los campos.",
+    "alcance": [
+      "6.800",
+      "estudiantes"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/07/filtracion-masiva-de-datos-en-unicatolica-que-significa-y-como-protegerse/"
+      ]
+    ]
+  },
+  {
+    "id": "justicia-penal-militar",
+    "fecha": "2025-06-16",
+    "empresa": "Justicia Penal Militar",
+    "icono": "justiciamilitar",
+    "sector": "Justicia",
+    "ciudad": "Bogotá",
+    "datos": "Documentos de los procesos",
+    "ataque": "Ransomware",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Secuestraron información administrativa y judicial, y la entidad suspendió los trámites. Después, miles de documentos aparecieron en línea.",
+    "quien": "Gunra",
+    "fuentes": [
+      [
+        "El Espectador",
+        "https://www.elespectador.com/judicial/justicia-penal-militar-denuncio-ser-victima-de-un-ataque-cibernetico/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/06/ransomware-golpea-a-la-justicia-militar-en-colombia-documentos-internos-estan-en-linea/"
+      ]
+    ]
+  },
+  {
+    "id": "idpac",
+    "fecha": "2025-06-11",
+    "empresa": "IDPAC, Bogotá",
+    "icono": null,
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Contacto y orientación sexual",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "en investigación",
+    "texto": "Publicaron 18 archivos con datos de ciudadanos. MuchoHacker revisó cinco. El instituto activó sus protocolos y abrió una revisión.",
+    "alcance": [
+      "4.004",
+      "personas en un solo archivo"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/06/robo-de-datos-al-idpac-revela-informacion-sensible-sobre-orientacion-sexual-de-personas-que-han-tenido-vinculos-con-la-entidad-distrital/"
+      ],
+      [
+        "MuchoHacker, respuesta del IDPAC",
+        "https://muchohacker.lol/2025/06/idpac-responde-ante-filtraciones-de-datos-activamos-protocolos-de-seguridad/"
+      ]
+    ]
+  },
+  {
+    "id": "portadores-de-armas",
+    "fecha": "2025-05-29",
+    "empresa": "Control de armas, Fuerzas Militares",
+    "icono": "ejercito",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, dirección y tipo de arma",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Pusieron a la venta datos de personas con permiso para portar armas. MuchoHacker revisó una muestra y dice que son reales.",
+    "alcance": [
+      "350.000",
+      "archivos, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/05/ciberataque-al-ejercito-en-venta-datos-sensibles-y-posiblemente-reservados-de-portadores-de-armas-en-colombia/"
+      ]
+    ]
+  },
+  {
+    "id": "los-olivos-cali",
+    "fecha": "2025-03-18",
+    "empresa": "Funeraria Los Olivos, Cali",
+    "icono": null,
+    "sector": "Salud",
+    "ciudad": "Cali",
+    "datos": "Historias clínicas y cédulas",
+    "ataque": "Ransomware",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron documentos de personas fallecidas y de sus familias, con resúmenes de historia clínica. MuchoHacker los vio; la funeraria no respondió.",
+    "alcance": [
+      "117 GB",
+      "de datos, según el atacante"
+    ],
+    "quien": "Safe Pay",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2025/03/ciberataque-a-funeraria-en-cali-deja-expuestos-datos-sensibles-de-fallecidos-y-sus-familias/"
+      ]
+    ]
+  }
+]

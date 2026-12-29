@@ -1,0 +1,2189 @@
+[
+  {
+    "id": "dian-certificados-de-origen",
+    "fecha": "2026-12-27",
+    "empresa": "DIAN",
+    "icono": "dian",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Portal de Certificados de Origen",
+    "ataque": "Acceso no autorizado",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "en investigación",
+    "texto": "La DIAN activó sus protocolos por una alerta en el portal de Certificados de Origen y al día siguiente lo sacó de servicio. Dice que no hay elementos concluyentes para confirmar que se llevaran información. Quien se atribuye el ataque publicó capturas de una supuesta copia de 321 GB.",
+    "fuentes": [
+      [
+        "DIAN, comunicado 154",
+        "https://www.dian.gov.co/Prensa/Paginas/NG-Comunicado-de-Prensa-154-2026.aspx"
+      ],
+      [
+        "DIAN, comunicado 155",
+        "https://www.dian.gov.co/Prensa/Paginas/NG-Comunicado-de-Prensa-155-2026.aspx"
+      ],
+      [
+        "El Heraldo",
+        "https://www.elheraldo.co/colombia/2026/12/27/nuevo-ataque-cibernetico-sufre-la-dian-servicios-operan-con-normalidad/"
+      ],
+      [
+        "La FM",
+        "https://www.lafm.com.co/actualidad/dian-suspende-portal-certificados-origen-421442"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/12/el-ataque-a-la-dian-no-empezo-el-dia-que-se-supo-la-reconstruccion-de-una-intrusion-que-venia-de-semanas-atras/"
+      ]
+    ]
+  },
+  {
+    "id": "creditos-de-libranza",
+    "fecha": "2026-12-27",
+    "empresa": "Una entidad financiera de Medellín",
+    "icono": null,
+    "sector": "Banca",
+    "ciudad": "Medellín",
+    "datos": "Cédulas de las víctimas",
+    "ataque": "Créditos con documentos falsos",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Una red pidió créditos de libranza por canales virtuales con cédulas ajenas y certificados laborales falsos. Un juez envió a cinco personas a la cárcel; ninguna aceptó los cargos. Las autoridades no dicen cuál es la entidad.",
+    "alcance": [
+      "908",
+      "solicitudes, por más de $2.700 millones"
+    ],
+    "ocurrio": "Desde marzo de 2026",
+    "fuentes": [
+      [
+        "Asuntos Legales",
+        "https://www.asuntoslegales.com.co/actualidad/presunto-fraude-con-creditos-de-libranza-en-colombia-superaria-los-2-700-millones-4555248"
+      ],
+      [
+        "Zona Cero",
+        "https://zonacero.com/judiciales/imputan-banda-que-habria-obtenido-creditos-de-libranza-ilegales-por-mas-de-2700-millones"
+      ],
+      [
+        "Emisora Atlántico",
+        "https://emisoraatlantico.com.co/judiciales/creditos-de-libranza-imputan-a-banda-por-fraude-de-2-700-millones/"
+      ]
+    ]
+  },
+  {
+    "id": "banco-caja-social-colmena",
+    "fecha": "2026-12-24",
+    "empresa": "Banco Caja Social y Colmena Seguros",
+    "icono": "cajasocial",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Productos y transacciones de algunos clientes",
+    "ataque": "Acceso no autorizado",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "La Fundación Grupo Social detectó el 22 de diciembre un acceso no autorizado a bases con datos de clientes del banco y de la aseguradora. Colmena confirma que extrajeron información y dice que podría incluir productos y transacciones. Las claves no se vieron comprometidas, según la fundación.",
+    "ocurrio": "22 dic, cuando lo detectaron",
+    "fuentes": [
+      [
+        "Fundación Grupo Social",
+        "https://www.fundaciongruposocial.co/fundacion-grupo-social-informa-sobre-incidente-de-ciberseguridad"
+      ],
+      [
+        "Colmena Seguros",
+        "https://www.colmenaseguros.com/incidente-ciberseguridad"
+      ],
+      [
+        "El Espectador",
+        "https://www.elespectador.com/economia/empresas/hackeo-a-banco-caja-social-y-colmena-seguros-esto-se-sabe-hasta-ahora/"
+      ],
+      [
+        "La República",
+        "https://www.larepublica.co/finanzas/banco-caja-social-y-colmena-seguros-reportaron-un-incidente-de-ciberseguridad-4554549"
+      ]
+    ]
+  },
+  {
+    "id": "emcali-internet",
+    "fecha": "2026-12-22",
+    "empresa": "Emcali",
+    "icono": "emcali",
+    "sector": "Telecomunicaciones",
+    "ciudad": "Cali",
+    "datos": "No se reportaron",
+    "sistema": "Internet de los hogares",
+    "ataque": "Saturación de la red",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Ataques contra los equipos que conectan la fibra óptica en los hogares saturaron la red y dejaron con internet intermitente a cerca de 10.000 usuarios. Emcali dice que el servicio ya está estable y que compensará a los afectados.",
+    "alcance": [
+      "10.000",
+      "usuarios sin servicio estable"
+    ],
+    "fuentes": [
+      [
+        "Minuto30",
+        "https://www.minuto30.com/emcali-ataques-informaticos-internet-compensaciones-cali/2465851/"
+      ],
+      [
+        "Pulzo",
+        "https://www.pulzo.com/tecnologia/fallas-de-internet-en-emcali-cali-causas-numero-de-afectados-y-compensaciones-anunciadas-PP5386609A"
+      ]
+    ]
+  },
+  {
+    "id": "cruz-verde",
+    "fecha": "2026-12-21",
+    "empresa": "Cruz Verde",
+    "icono": "cruzverde",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, contacto y pedidos",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Un correo a directivos de la compañía traía una tabla de pedidos de octubre de 2025, con cédulas, celulares y medio de pago. MuchoHacker cree que pudo salir de la operación del call center. La agencia de prensa de Cruz Verde dijo no saber del caso.",
+    "alcance": [
+      "1.862",
+      "pedidos en la muestra"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/12/un-supuesto-atacante-amenaza-con-publicar-datos-de-clientes-de-cruz-verde-y-envia-una-muestra-de-1-860-pedidos/"
+      ]
+    ]
+  },
+  {
+    "id": "control-de-armas",
+    "fecha": "2026-12-21",
+    "empresa": "Control de armas, Ministerio de Defensa",
+    "icono": "controlarmas",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "No se reportaron",
+    "sistema": "Portal de trámites de armas",
+    "ataque": "Código malicioso en la página",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "El sitio donde se hacen los trámites de armas cargó un código que atacaba a los iPhone sin actualizar. Lo detectó un investigador británico y MuchoHacker lo comprobó en registros públicos. No se sabe si alguien resultó afectado.",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/12/el-sitio-de-control-de-armas-del-ministerio-de-defensa-cargo-codigo-para-atacar-iphones/"
+      ]
+    ]
+  },
+  {
+    "id": "clinicas-urosoft",
+    "fecha": "2026-12-16",
+    "empresa": "Cinco clínicas con el sistema Urosoft",
+    "icono": null,
+    "sector": "Salud",
+    "ciudad": "Varias ciudades",
+    "datos": "Historias clínicas",
+    "ataque": "Robo y borrado de bases de datos",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "La firma ZenoX reconstruyó un robo de unos 896 GB a cinco instituciones que usan el mismo sistema de historias clínicas, entre ellas Clínica Uros, Clínica Casanare y Clínica Pajonal. En tres también borraron las bases de datos. No encontramos un pronunciamiento de las clínicas.",
+    "alcance": [
+      "742.729",
+      "registros, según ZenoX"
+    ],
+    "quien": "WhiteArmor",
+    "ocurrio": "Del 6 al 19 nov",
+    "fuentes": [
+      [
+        "ZenoX",
+        "https://zenox.ai/en/operation-whitearmor/"
+      ],
+      [
+        "GBHackers",
+        "https://gbhackers.com/896gb-of-data-stolen/"
+      ],
+      [
+        "elhacker.NET",
+        "https://blog.elhacker.net/2026/12/roban-896gb-de-cinco-clinicas.html"
+      ]
+    ]
+  },
+  {
+    "id": "superfinanciera-smartsupervision",
+    "fecha": "2026-12-16",
+    "empresa": "Superintendencia Financiera",
+    "icono": "superfinanciera",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Plataforma de quejas",
+    "ataque": "Sin precisar",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Encontró un incidente en SmartSupervision, la plataforma donde se ponen quejas contra bancos y aseguradoras, y la sacó de servicio. La reabrió el 23 de diciembre y pidió cambiar la contraseña. Todavía investiga el alcance.",
+    "fuentes": [
+      [
+        "Superfinanciera, 16 dic",
+        "https://www.superfinanciera.gov.co/publicaciones/10116361/comunicado-a-la-opinion-publica/"
+      ],
+      [
+        "Superfinanciera, 23 dic",
+        "https://www.superfinanciera.gov.co/publicaciones/10116370/comunicado-a-la-opinion-publica/"
+      ],
+      [
+        "ENTER.CO",
+        "https://www.enter.co/colombia/quejas-ante-la-superfinanciera-smartsupervision/"
+      ]
+    ]
+  },
+  {
+    "id": "universidad-nacional-correo",
+    "fecha": "2026-12-09",
+    "empresa": "Universidad Nacional de Colombia",
+    "icono": "unal",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "No se reportaron",
+    "sistema": "Correo institucional",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Un ataque al proveedor que maneja el inicio de sesión dejó sin correo a estudiantes, docentes y administrativos. La universidad lo llamó «de gran magnitud»: golpeó también la infraestructura de respaldo.",
+    "ocurrio": "8 dic, en la noche",
+    "fuentes": [
+      [
+        "Noticias Caracol",
+        "https://www.noticiascaracol.com/colombia/universidad-nacional-sufre-ciberataque-de-gran-magnitud-en-sus-servicios-rg10"
+      ],
+      [
+        "Minuto30",
+        "https://www.minuto30.com/ciberataque-a-la-universidad-nacional/1739248/"
+      ]
+    ]
+  },
+  {
+    "id": "corte-constitucional",
+    "fecha": "2026-12-04",
+    "empresa": "Corte Constitucional",
+    "icono": "corte",
+    "sector": "Justicia",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, nacimiento y contacto",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Alguien publicó en un foro 80 registros que atribuye a la Corte. MuchoHacker los revisó: hay datos para suplantar a una persona, pero no las contraseñas anunciadas. La Corte no ha confirmado el origen.",
+    "alcance": [
+      "80",
+      "registros en la muestra"
+    ],
+    "quien": "NullG0ph3rs",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/12/ciberatacante-asegura-haber-vulnerado-a-la-corte-constitucional-la-muestra-que-publico-expone-datos-de-cedulas-de-abogados-medicos-y-estudiantes/"
+      ]
+    ]
+  },
+  {
+    "id": "buda-contabilidad",
+    "fecha": "2026-11-26",
+    "empresa": "Buda.com",
+    "icono": "buda",
+    "sector": "Banca",
+    "ciudad": "Chile, Colombia y Perú",
+    "datos": "Nombre, cédula y facturas",
+    "ataque": "Contraseña adivinada",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Alguien adivinó la contraseña de un colaborador externo y copió datos del sistema de contabilidad. De algunos clientes de Colombia también se llevó correo, teléfono y dirección. La empresa dice que no tocaron la plataforma, los fondos ni las contraseñas.",
+    "alcance": [
+      "190.000",
+      "personas en tres países"
+    ],
+    "ocurrio": "Noviembre; lo detectaron el 19",
+    "fuentes": [
+      [
+        "Buda.com",
+        "https://blog.buda.com/incidente-de-seguridad-nov-2026/"
+      ],
+      [
+        "Times of India",
+        "https://timesofindia.indiatimes.com/technology/tech-news/cyberattack-exposes-personal-data-of-190000-crypto-exchange-users-in-3-countries/articleshow/136281269.cms"
+      ]
+    ]
+  },
+  {
+    "id": "invias",
+    "fecha": "2026-11-26",
+    "empresa": "Invías",
+    "icono": "invias",
+    "sector": "Transporte",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Sistemas internos",
+    "ataque": "Sin precisar",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "La ministra de Transporte habló de un robo de información en la entidad y dijo que se perdió mucha. El 16 de diciembre, Invías reconoció ataques durante varias semanas, pero aseguró que no perdió información. Falló por momentos la línea #767.",
+    "fuentes": [
+      [
+        "Invías",
+        "https://www.invias.gov.co/publicaciones/9713/invias-contiene-ataques-ciberneticos-contra-sus-plataformas-y-garantiza-la-integridad-de-la-informacion/"
+      ],
+      [
+        "Portafolio",
+        "https://www.portafolio.co/economia/infraestructura/exclusivo-mintransporte-revela-robo-de-informacion-en-el-invias-alista-reforma-a-las-app-y-miniconcesiones-507109"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/12/17/invias-reporto-ataques-ciberneticos-de-los-que-ha-sido-blanco-las-ultimas-semanas-no-se-ha-registrado-perdida-de-informacion/"
+      ]
+    ]
+  },
+  {
+    "id": "cobre",
+    "fecha": "2026-11-19",
+    "empresa": "Cobre",
+    "icono": "cobre",
+    "sector": "Pagos",
+    "ciudad": "Bogotá",
+    "datos": "Ninguno, según la empresa",
+    "sistema": "Portal y API de pagos",
+    "ataque": "Sin precisar",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "La empresa de pagos confirmó un incidente en la madrugada del 19 de noviembre, con fallas en su portal y su API. Dice que el dinero está completo y que nadie accedió a datos ni credenciales de clientes. No ha explicado el origen.",
+    "fuentes": [
+      [
+        "Portafolio",
+        "https://www.portafolio.co/tecnologia/cobre-confirma-incidente-de-ciberseguridad-y-asegura-que-trabaja-en-su-contencion-este-19-de-noviembre-506702"
+      ],
+      [
+        "El Centavo",
+        "https://elcentavo.co/articulo/cobre-fintech-de-pagos-b2b-confirma-incidente-de-ciberseguridad/39390/"
+      ]
+    ]
+  },
+  {
+    "id": "superintendencia-de-transporte",
+    "fecha": "2026-11-18",
+    "empresa": "Superintendencia de Transporte",
+    "icono": "supertransporte",
+    "sector": "Transporte",
+    "ciudad": "Bogotá",
+    "datos": "Usuarios y contraseñas cifradas",
+    "ataque": "Credenciales robadas",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Ofrecen en un foro cuentas de empresas vigiladas y de funcionarios, una de ellas con permisos de administrador. Una firma de inteligencia encontró aparte casi mil claves robadas con programas espía. La entidad no respondió.",
+    "alcance": [
+      "Más de 100",
+      "cuentas a la venta, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/11/credenciales-de-los-sistemas-de-la-superintendencia-de-transporte-llevan-meses-filtrandose-por-malware-y-ahora-alguien-las-pone-a-la-venta/"
+      ]
+    ]
+  },
+  {
+    "id": "instituto-nacional-de-salud",
+    "fecha": "2026-11-10",
+    "empresa": "Instituto Nacional de Salud",
+    "icono": null,
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Diagnósticos, documento y dirección",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Dos vendedores publicaron registros con la estructura de Sivigila, el sistema que vigila enfermedades y violencia. Muchos son de menores de edad. MuchoHacker revisó las dos muestras; no se sabe si salieron del INS o de otra entidad.",
+    "alcance": [
+      "72.734",
+      "personas en la muestra más grande"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/11/publican-datos-de-salud-de-35-000-colombianos-entre-ellos-ninos-victimas-de-violencia/"
+      ],
+      [
+        "MuchoHacker, segunda muestra",
+        "https://muchohacker.lol/2026/11/venden-25-millones-de-registros-que-pertenecerian-al-instituto-nacional-de-salud-la-muestra-incluye-casi-5-000-ninos-victimas-de-violencia/"
+      ]
+    ]
+  },
+  {
+    "id": "superintendencia-de-industria-y-comercio",
+    "fecha": "2026-11-10",
+    "empresa": "Superintendencia de Industria y Comercio",
+    "icono": null,
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Documento, nombre y dirección",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Un grupo dice que entró por una falla en el sistema de marcas y patentes y publicó una muestra. MuchoHacker encontró 15.635 documentos distintos, pero no pudo comprobar que salieran de ahí. La entidad no respondió.",
+    "alcance": [
+      "15.635",
+      "documentos en la muestra"
+    ],
+    "quien": "Atr0phyx 404",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/11/la-filtracion-de-la-sic-menos-ciudadanos-de-los-que-anuncian-pero-un-problema-real/"
+      ]
+    ]
+  },
+  {
+    "id": "bancolombia-retiros",
+    "fecha": "2026-11-07",
+    "empresa": "Bancolombia",
+    "icono": "bancolombia",
+    "sector": "Banca",
+    "ciudad": "Medellín",
+    "datos": "Quejas de clientes",
+    "ataque": "Acceso de una persona de adentro",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Usaron el acceso al sistema de quejas para tramitar reclamos falsos por retiros en cajeros y cobrar las devoluciones. Hay nueve capturados. El banco lo denunció y dice que la persona trabajaba para un proveedor.",
+    "alcance": [
+      "$205 millones",
+      "en 17 reclamos falsos"
+    ],
+    "fuentes": [
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/11/07/la-fiscalia-investiga-a-un-exfuncionario-de-bancolombia-por-el-presunto-hurto-informatico-de-205-millones-a-la-entidad/"
+      ],
+      [
+        "Análisis Urbano",
+        "https://analisisurbano.org/noticia/fiscalia-investiga-hurto-informatico-bancolombia-205-millones-nueve-capturados"
+      ]
+    ]
+  },
+  {
+    "id": "inteligencia-dni",
+    "fecha": "2026-11-07",
+    "empresa": "Dirección Nacional de Inteligencia",
+    "icono": "dni",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Inteligencia del Estado",
+    "ataque": "Acceso de una persona de adentro",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "en investigación",
+    "texto": "Las autoridades capturaron a un funcionario señalado de sacar sin permiso una copia del sistema de inteligencia y contrainteligencia. La investigación sigue abierta.",
+    "fuentes": [
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/colombia/funcionario-activo-dni-hackear-sistema-de-inteligencia-del-estado-LF43318506"
+      ],
+      [
+        "Semana",
+        "https://www.semana.com/nacion/articulo/capturan-a-funcionario-de-la-dni-por-presunto-espionaje-y-filtracion-de-bases-de-datos/202610/"
+      ]
+    ]
+  },
+  {
+    "id": "registraduria",
+    "fecha": "2026-11-05",
+    "empresa": "Registraduría",
+    "icono": "registraduria",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, foto y huellas",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "lo niega la entidad",
+    "texto": "Un vendedor ofreció fotos, huellas y datos de casi todo el censo electoral. La Registraduría revisó sus sistemas y dice que no encontró ninguna intrusión.",
+    "alcance": [
+      "41,4 millones",
+      "de personas, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "Minuto30",
+        "https://www.minuto30.com/registraduria-venta-datos-colombianos/1727970/"
+      ],
+      [
+        "Publimetro",
+        "https://www.publimetro.co/noticias/2026/11/05/denuncian-hackeo-a-la-registraduria-estarian-vendiendo-fotos-y-huellas-de-41-millones-de-colombianos/"
+      ],
+      [
+        "El Diario",
+        "https://www.eldiario.com.co/noticias/registraduria-descarto-hackeo-de-sus-bases-de-datos-tras-alerta-por-presunta-filtracion-de-informacion-de-414-millones-de-colombianos/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/11/dicen-vender-414-millones-de-datos-casi-el-mismo-numero-del-censo-electoral/"
+      ]
+    ]
+  },
+  {
+    "id": "funcion-publica-sigep",
+    "fecha": "2026-11-04",
+    "empresa": "Función Pública",
+    "icono": "funcionpublica",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Hojas de vida del Estado",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "lo niega la entidad",
+    "texto": "En un foro publicaron un archivo atribuido al SIGEP, el sistema de hojas de vida del Estado. MuchoHacker contó casi un millón de personas. La entidad, la DIJIN y ColCERT lo revisaron y dicen que no hay evidencia de una filtración y que los datos tienen inconsistencias.",
+    "fuentes": [
+      [
+        "Función Pública",
+        "https://www.funcionpublica.gov.co/-/gobierno-nacional-descarta-tras-verificaciones-tecnicas-evidencia-de-filtracion-de-informacion-en-los-sistemas-de-funcion-publica"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/11/filtran-datos-de-casi-un-millon-de-personas-registradas-en-el-sigep-el-sistema-de-hojas-de-vida-del-estado/"
+      ]
+    ]
+  },
+  {
+    "id": "pico-y-placa-solidario",
+    "fecha": "2026-11-03",
+    "empresa": "Pico y Placa Solidario",
+    "icono": "bogota",
+    "sector": "Transporte",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Plataforma de pago del permiso",
+    "ataque": "Sin precisar",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "La Secretaría de Movilidad confirmó un ataque a la plataforma donde se paga el permiso para circular con restricción. Dice que lo contuvo y que solo afectó ese sistema. Pide pagar únicamente en su página oficial.",
+    "fuentes": [
+      [
+        "El Tiempo",
+        "https://www.eltiempo.com/bogota/alerta-para-conductores-en-bogota-plataforma-de-pico-y-placa-solidario-sufrio-ataque-informatico-y-estas-son-las-recomendaciones-para-evitar-riesgos-3598301"
+      ],
+      [
+        "Colombia.com",
+        "https://www.colombia.com/tecnologia/noticias/ciberataque-al-pico-y-placa-solidario-que-recomienda-bogota-610512"
+      ]
+    ]
+  },
+  {
+    "id": "puerto-salgar",
+    "fecha": "2026-10-22",
+    "empresa": "Alcaldía de Puerto Salgar",
+    "icono": "puertosalgar",
+    "sector": "Gobierno",
+    "ciudad": "Puerto Salgar",
+    "datos": "Por confirmar",
+    "sistema": "Cuentas bancarias del municipio",
+    "ataque": "Transferencias no autorizadas",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Sacaron dinero de las cuentas del municipio con transferencias electrónicas. La Alcaldía denunció ante la Fiscalía y les pide el reintegro a Bancolombia y Davivienda. No dijo cuánto fue.",
+    "fuentes": [
+      [
+        "AC Noticias",
+        "https://acnoticias.co/alcaldia-puerto-salgar-denuncia-robo-electronico-cuentas-municipales/"
+      ],
+      [
+        "El Dorado Radio",
+        "https://eldoradoradio.cundinamarca.gov.co/noticias/puerto-salgar-denuncia-robo-electronico-en-sus-cuentas-municipales/"
+      ]
+    ]
+  },
+  {
+    "id": "nueva-eps",
+    "fecha": "2026-10-04",
+    "empresa": "Nueva EPS",
+    "icono": "nuevaeps",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Datos de salud y contacto",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Alguien dice tener los datos de 11,2 millones de afiliados y publicó los de tres regiones. MuchoHacker los comparó con las cifras oficiales de afiliación. Nueva EPS investiga y dice que no ha encontrado un acceso no autorizado a sus bases.",
+    "alcance": [
+      "95.703",
+      "afiliados publicados, según MuchoHacker"
+    ],
+    "fuentes": [
+      [
+        "El Espectador",
+        "https://www.elespectador.com/salud/no-hay-evidencia-de-acceso-no-autorizado-nueva-eps-sobre-supuesta-filtracion-de-datos/"
+      ],
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/colombia/hackers-tienen-datos-de-112-millones-de-afiliados-de-nueva-eps-esto-es-lo-que-se-sabe-KG42009120"
+      ],
+      [
+        "El Heraldo",
+        "https://www.elheraldo.co/colombia/2026/10/07/nueva-eps-investiga-presunta-filtracion-de-datos-de-millones-de-afiliados/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/10/actor-de-filtracion-de-nueva-eps-dice-que-entro-por-un-contratista/"
+      ]
+    ]
+  },
+  {
+    "id": "debora-arango",
+    "fecha": "2026-10-04",
+    "empresa": "Tecnológico de Artes Débora Arango",
+    "icono": "deboraarango",
+    "sector": "Educación",
+    "ciudad": "Envigado",
+    "datos": "Cuentas de los empleados",
+    "ataque": "Cambio de cuentas de pago",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Cambiaron las cédulas y las cuentas de diez trabajadores en el pago de la nómina, y después salieron otras dos transferencias. El rector lo contó en el Concejo y lo investiga la Fiscalía.",
+    "alcance": [
+      "$657 millones",
+      "en movimientos no autorizados"
+    ],
+    "ocurrio": "Mediados de septiembre de 2026",
+    "fuentes": [
+      [
+        "El Envigadeño",
+        "https://elenvigadeno.com.co/fraude-informatico-afecto-nomina-en-el-tecnologico-de-artes-debora-arango/"
+      ],
+      [
+        "Minuto30",
+        "https://www.minuto30.com/amp/alerta-en-envigado-tecnologico-debora-arango-reporta-movimientos-no-autorizados-por-mas-de-657-millones/1721375/"
+      ],
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/antioquia/robos-universidades-publicas-envigado-CM42398291"
+      ]
+    ]
+  },
+  {
+    "id": "banco-de-valledupar",
+    "fecha": "2026-09-30",
+    "empresa": "Un banco de Valledupar",
+    "icono": null,
+    "sector": "Banca",
+    "ciudad": "Valledupar",
+    "datos": "Datos de 19 clientes",
+    "ataque": "Acceso de una persona de adentro",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Un trabajador habría usado sus permisos para suplantar clientes y mover su dinero. La Fiscalía judicializó a tres personas y no dice cuál es el banco.",
+    "alcance": [
+      "$870 millones",
+      "de 19 clientes, según la Fiscalía"
+    ],
+    "ocurrio": "Abril a agosto de 2024",
+    "fuentes": [
+      [
+        "Publimetro",
+        "https://www.publimetro.co/noticias/2026/09/30/se-infiltro-en-un-banco-para-robar-datos-y-defraudo-mas-de-870-millones-era-toda-una-red-criminal/"
+      ]
+    ]
+  },
+  {
+    "id": "icetex-proveedor",
+    "fecha": "2026-09-19",
+    "empresa": "Icetex",
+    "icono": "icetex",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "Ninguno, según la entidad",
+    "sistema": "Servicios en línea",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Un incidente en un proveedor externo dejó varios servicios sin funcionar. Icetex dice que los datos de sus usuarios no fueron vulnerados ni expuestos. No dijo cuál fue el proveedor.",
+    "ocurrio": "16 sep",
+    "fuentes": [
+      [
+        "Blu Radio",
+        "https://www.bluradio.com/nacion/icetex-reporta-incidente-de-seguridad-varios-de-sus-servicios-fueron-afectados-so35"
+      ],
+      [
+        "Vanguardia",
+        "https://www.vanguardia.com/colombia/2026/09/19/icetex-reporta-problemas-en-varios-servicios-tras-incidente-de-seguridad/"
+      ]
+    ]
+  },
+  {
+    "id": "metro-de-medellin",
+    "fecha": "2026-09-17",
+    "empresa": "Metro de Medellín",
+    "icono": null,
+    "sector": "Transporte",
+    "ciudad": "Medellín",
+    "datos": "Ninguno reportado",
+    "sistema": "Cuenta de X",
+    "ataque": "Robo de una cuenta en redes",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Tomaron su cuenta de X en la madrugada para anunciar criptomonedas. La empresa la recuperó y dice que no se afectó ningún otro sistema.",
+    "fuentes": [
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/09/17/hackearon-a-la-empresa-metro-de-medellin-la-compania-envio-un-mensaje-a-la-ciudadania-tras-la-afectacion-a-su-cuenta-en-x/"
+      ],
+      [
+        "El Tiempo",
+        "https://www.eltiempo.com/colombia/medellin/hackearon-la-cuenta-del-metro-de-medellin-para-difundir-un-falso-anuncio-de-criptomonedas-esto-dijo-la-empresa-3586755"
+      ],
+      [
+        "Noticias RCN",
+        "https://www.noticiasrcn.com/colombia/metro-de-medellin-denuncia-hackeo-de-su-cuenta-en-x-1061898"
+      ]
+    ]
+  },
+  {
+    "id": "alcaldia-de-cali",
+    "fecha": "2026-09-10",
+    "empresa": "Alcaldía de Cali",
+    "icono": "cali",
+    "sector": "Gobierno",
+    "ciudad": "Cali",
+    "datos": "Comparendos y declaraciones",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "en investigación",
+    "texto": "Pusieron a la venta miles de documentos, sobre todo comparendos con cédula, dirección y teléfono. La Alcaldía confirmó que investiga y que avisó a la SIC y a ColCERT, pero dice que no tiene evidencia de una intrusión.",
+    "alcance": [
+      "623.086",
+      "archivos, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/09/alcaldia-de-cali-confirma-que-investiga-una-presunta-filtracion-de-datos-pero-dice-no-tener-evidencia-de-una-intrusion/"
+      ],
+      [
+        "MuchoHacker, los documentos",
+        "https://muchohacker.lol/2026/09/filtracion-expone-comparendos-y-datos-tributarios-de-mas-de-medio-millon-de-calenos/"
+      ]
+    ]
+  },
+  {
+    "id": "gobernacion-cordoba",
+    "fecha": "2026-08-31",
+    "empresa": "Gobernación de Córdoba",
+    "icono": "cordoba",
+    "sector": "Gobierno",
+    "ciudad": "Montería",
+    "datos": "Por confirmar",
+    "sistema": "Portal de impuestos",
+    "ataque": "Sin precisar",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Un ataque tumbó los sistemas de Rentas Departamentales, entre ellos el portal para pagar impuestos. Al confirmarlo, la Gobernación todavía no sabía por dónde entraron.",
+    "fuentes": [
+      [
+        "La Razón",
+        "https://larazon.co/ataque-cibernetico-afecta-los-sistemas-de-rentas-departamentales-de-cordoba/"
+      ],
+      [
+        "El Heraldo",
+        "https://www.elheraldo.co/colombia/2026/09/01/activan-plan-de-contingencia-en-la-gobernacion-de-cordoba-tras-ataque-cibernetico-a-la-infraestructura-tecnologica/"
+      ],
+      [
+        "GS Noticias",
+        "https://gsnoticias.com/portal-de-rentas-de-cordoba-sigue-fuera-de-servicio/"
+      ]
+    ]
+  },
+  {
+    "id": "ministerio-de-justicia",
+    "fecha": "2026-08-03",
+    "empresa": "Ministerio de Justicia",
+    "icono": "minjusticia",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Servidores y servicios",
+    "ataque": "Ransomware",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Un ransomware comprometió parte de su infraestructura y dejó servicios sin funcionar. ColCERT revisó el centro de datos y aseguró la evidencia. El ministerio pidió a la Fiscalía y a la Policía que investiguen.",
+    "ocurrio": "2 ago",
+    "fuentes": [
+      [
+        "Ministerio de Justicia",
+        "https://www.minjusticia.gov.co/Sala-de-prensa/Paginas/Actualizacion-sobre-el-ataque-cibernetico.aspx"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/08/03/ataque-cibernetico-contra-el-ministerio-de-justicia-se-reportan-fallas-en-algunos-servicios/"
+      ],
+      [
+        "El Tiempo",
+        "https://www.eltiempo.com/justicia/servicios/el-ministerio-de-justicia-sufrio-un-ciberataque-con-un-virus-tipo-ransomware-que-afecto-parte-de-su-infraestructura-y-servicios-tecnologicos-3575862"
+      ]
+    ]
+  },
+  {
+    "id": "fiscalia-consultas",
+    "fecha": "2026-08-02",
+    "empresa": "Fiscalía General",
+    "icono": "fiscalia",
+    "sector": "Justicia",
+    "ciudad": "Bogotá",
+    "datos": "Expedientes reservados",
+    "ataque": "Acceso de una persona de adentro",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Un investigador del CTI habría entrado 16 veces a un caso que no era suyo y descargado ocho archivos reservados. La propia Fiscalía lo judicializó.",
+    "alcance": [
+      "8",
+      "archivos descargados"
+    ],
+    "ocurrio": "26 de febrero de 2026",
+    "fuentes": [
+      [
+        "Vanguardia",
+        "https://www.vanguardia.com/colombia/2026/08/02/judicializan-a-funcionario-del-cti-que-habria-realizado-consultas-ilicitas/"
+      ],
+      [
+        "Noticias RCN",
+        "https://www.noticiasrcn.com/colombia/judicializan-a-funcionario-del-cti-por-acceder-a-informacion-reservada-1046426"
+      ]
+    ]
+  },
+  {
+    "id": "ecopetrol",
+    "fecha": "2026-07-17",
+    "empresa": "Ecopetrol",
+    "icono": "ecopetrol",
+    "sector": "Energía",
+    "ciudad": "Bogotá",
+    "datos": "Archivos internos",
+    "ataque": "Robo y extorsión",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Entraron al almacenamiento en la nube de unas 15 empresas del grupo y se llevaron información de cerca de 3.300 cuentas. La empresa bloqueó un intento de ransomware y denunció la extorsión. Después publicaron archivos; Ecopetrol dice que podrían incluir datos personales.",
+    "alcance": [
+      "3.300",
+      "cuentas de usuario"
+    ],
+    "quien": "The Gentlemen",
+    "fuentes": [
+      [
+        "El Espectador",
+        "https://www.elespectador.com/economia/empresas/ecopetrol-confirma-ataque-digital-con-acceso-a-3300-cuentas/"
+      ],
+      [
+        "Portafolio",
+        "https://www.portafolio.co/economia/gobierno/ecopetrol-confirma-ciberataque-acceso-ilegal-comprometio-informacion-de-3-300-cuentas-de-usuario-498476"
+      ],
+      [
+        "La República",
+        "https://www.larepublica.co/economia/ecopetrol-activo-nuevos-protocolos-para-retirar-informacion-filtrada-tras-ciberataque-4445067"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/07/29/ecopetrol-activo-protocolo-por-ciberataque-esta-coordinando-con-la-fiscalia-y-el-mintic-el-retiro-de-archivos-filtrados/"
+      ]
+    ]
+  },
+  {
+    "id": "movilidad-bogota",
+    "fecha": "2026-06-30",
+    "empresa": "Secretaría de Movilidad de Bogotá",
+    "icono": "bogota",
+    "sector": "Transporte",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, comparendos y vehículo",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Copiaron una base histórica que administraba un proveedor. Movilidad lo confirmó el 7 de julio y luego identificó a ETB como ese proveedor. La muestra que revisó MuchoHacker une nombres, cédulas, comparendos y vehículos.",
+    "alcance": [
+      "1.646.554",
+      "personas, estima la entidad"
+    ],
+    "fuentes": [
+      [
+        "Secretaría de Movilidad",
+        "https://www.movilidadbogota.gov.co/noticias/comunicado-la-opinion-publica-3"
+      ],
+      [
+        "El Espectador",
+        "https://www.elespectador.com/bogota/hackers-roban-datos-de-conductores-en-bogota-movilidad-confirma-exfiltracion/"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/07/07/hubo-filtracion-de-datos-sensibles-por-un-fallo-de-seguridad-en-un-proveedor-confirmo-la-secretaria-de-movilidad-de-bogota/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/07/etb-administraba-la-plataforma-vulnerada-y-movilidad-cifra-en-16-millones-de-bogotanos-los-afectados/"
+      ]
+    ]
+  },
+  {
+    "id": "semana",
+    "fecha": "2026-06-25",
+    "empresa": "Semana",
+    "icono": "semana",
+    "sector": "Medios",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Sistemas internos",
+    "ataque": "Sin precisar",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "La revista confirmó que comprometieron algunos de sus sistemas dos días antes de la segunda vuelta presidencial. Avisó a las autoridades y pidió desconfiar de mensajes en su nombre.",
+    "ocurrio": "19 jun",
+    "fuentes": [
+      [
+        "Semana",
+        "https://www.semana.com/nacion/articulo/comunicado-de-semana/202640/"
+      ],
+      [
+        "Publimetro",
+        "https://www.publimetro.co/entretenimiento/2026/06/26/revista-semana-revelo-que-sufrio-delicado-ataque-antes-de-las-elecciones-presidenciales/"
+      ]
+    ]
+  },
+  {
+    "id": "masivian",
+    "fecha": "2026-06-25",
+    "empresa": "Masivian",
+    "icono": null,
+    "sector": "Telecomunicaciones",
+    "ciudad": "Colombia",
+    "datos": "Por confirmar",
+    "sistema": "Plataforma de mensajes",
+    "ataque": "Sin precisar",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "La empresa de mensajes de texto para compañías tuvo un incidente que afectó a clientes y sistemas en Colombia. Lo informó su casa matriz, Route Mobile, a la bolsa de India.",
+    "fuentes": [
+      [
+        "Route Mobile, aviso a la bolsa (PDF)",
+        "https://www.bseindia.com/xml-data/corpfiling/AttachHis/76d68879-3a7a-4573-900f-2497fe290b12.pdf"
+      ]
+    ]
+  },
+  {
+    "id": "saludtools",
+    "fecha": "2026-06-23",
+    "empresa": "SaludTools",
+    "icono": "saludtools",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Historias clínicas y fotos",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Pusieron a la venta historias clínicas y fotos de pacientes que atribuyen a esta plataforma para médicos. MuchoHacker revisó 433 documentos, pero no pudo comprobar que todos vinieran de ahí.",
+    "alcance": [
+      "433",
+      "documentos en la muestra"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/06/cuerpos-desnudos-e-historias-clinicas-a-la-venta-filtracion-que-expone-a-pacientes-colombianos/"
+      ]
+    ]
+  },
+  {
+    "id": "libreta-militar",
+    "fecha": "2026-06-09",
+    "empresa": "Libreta Militar Digital",
+    "icono": "ejercito",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Sitio de pruebas de reclutamiento",
+    "ataque": "Página alterada",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Alguien cambió el contenido de un sitio de pruebas del Ejército y quedó a la vista la documentación de un sistema con datos de reclutas. No se sabe si ese sitio tenía datos reales.",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/06/intervinieron-subdominio-del-ejercito-y-quedo-expuesta-api-de-reclutas/"
+      ]
+    ]
+  },
+  {
+    "id": "colegios-de-bogota",
+    "fecha": "2026-06-05",
+    "empresa": "Secretaría de Educación de Bogotá",
+    "icono": "educacionbogota",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "Documento y nacimiento de menores",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron los datos de 20 colegios públicos: documento, fecha de nacimiento y curso de los estudiantes, y dirección y teléfono de los docentes. La Secretaría no respondió a MuchoHacker.",
+    "alcance": [
+      "27.408",
+      "estudiantes y 1.178 docentes"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/06/filtracion-expone-datos-de-27-408-estudiantes-y-1-178-docentes-de-colegios-publicos-de-bogota/"
+      ]
+    ]
+  },
+  {
+    "id": "defensores-de-la-patria",
+    "fecha": "2026-05-31",
+    "empresa": "Defensores de la Patria",
+    "icono": null,
+    "sector": "Política",
+    "ciudad": "Colombia",
+    "datos": "Nombre, cédula y contacto",
+    "ataque": "Base de datos sin protección",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Una alianza de medios encontró abierta en internet la base de simpatizantes de esta campaña presidencial. En junio, MuchoHacker reportó que una copia circulaba en Telegram. Los medios buscaron a la campaña antes de publicar y no obtuvieron respuesta. La base también tiene registros falsos.",
+    "alcance": [
+      "1,4 millones",
+      "de registros"
+    ],
+    "fuentes": [
+      [
+        "Vorágine",
+        "https://voragine.co/historias/investigacion/en-campana-de-de-la-espriella-hay-miles-de-funcionarios-inscritos-incluyendo-policias-activos/"
+      ],
+      [
+        "Cuestión Pública",
+        "https://cuestionpublica.com/en-la-campana-de-abelardo-de-la-espriella-hay-miles-de-funcionarios-publicos-inscritos-incluyendo-policias-activos/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/06/filtracion-confirmada-expone-datos-de-14-millones-de-colombianos-de-la-plataforma-de-defensores-de-la-patria/"
+      ]
+    ]
+  },
+  {
+    "id": "epm-solati",
+    "fecha": "2026-05-29",
+    "empresa": "EPM y CHEC",
+    "icono": "epm",
+    "sector": "Energía",
+    "ciudad": "Medellín y Manizales",
+    "datos": "Datos de cartera",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "medio",
+    "estado": "confirmado",
+    "texto": "Atacaron a Solati, la empresa que les maneja la cartera, y publicaron parte de la información. El contratista dice que son datos personales no sensibles. EPM asegura que sus propios sistemas no fueron vulnerados.",
+    "fuentes": [
+      [
+        "EPM",
+        "https://www.epm.com.co/institucional/sala-de-prensa/noticias-y-novedades/incidente-ciberseguridad-contratista-solati-cartera-epm/"
+      ],
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/antioquia/ciberataque-cartera-epm-hidroelectrica-de-caldas-seguridad-informatica-GH37126716"
+      ],
+      [
+        "Blu Radio",
+        "https://www.bluradio.com/regiones/antioquia/contratista-de-epm-fue-victima-de-ciberataque-extrajeron-datos-personales-no-sensibles-rg10"
+      ]
+    ]
+  },
+  {
+    "id": "asopagos",
+    "fecha": "2026-05-29",
+    "empresa": "Asopagos",
+    "icono": "asopagos",
+    "sector": "Pagos",
+    "ciudad": "Bogotá",
+    "datos": "Documento, contacto y aportes",
+    "ataque": "Robo y extorsión",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Un grupo publicó lo que describe como una copia de los sistemas de este operador de aportes a la seguridad social. MuchoHacker revisó capturas con datos de afiliados y empresas hasta mayo de 2026. La empresa no respondió.",
+    "alcance": [
+      "4,98 millones",
+      "de registros, según el atacante"
+    ],
+    "quien": "Everest",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/05/ataque-a-operador-pila-habria-expuesto-casi-5-millones-de-personas/"
+      ],
+      [
+        "DeXpose",
+        "https://www.dexpose.io/everest-ransomware-group-strikes-asopagos-s-a-in-colombia/"
+      ]
+    ]
+  },
+  {
+    "id": "subsidios-prosperidad-social",
+    "fecha": "2026-05-28",
+    "empresa": "Prosperidad Social",
+    "icono": null,
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Pago de subsidios",
+    "ataque": "Desvío de pagos",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Desviaron subsidios de adultos mayores, Jóvenes en Acción y víctimas del conflicto. La Policía y la Fiscalía capturaron a 11 personas en Medellín, Barranquilla y Montería.",
+    "alcance": [
+      "$3.000 millones",
+      "en subsidios, según las autoridades"
+    ],
+    "fuentes": [
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/antioquia/red-hackers-captura-robo-subsidios-estafa-digital-PN37092368"
+      ]
+    ]
+  },
+  {
+    "id": "presidencia-mapas",
+    "fecha": "2026-05-19",
+    "empresa": "Presidencia de la República",
+    "icono": null,
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Mapas del conflicto armado",
+    "ataque": "Servidor sin contraseña",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Un servidor de mapas estuvo abierto en internet al menos siete meses, según el analista que lo encontró. MuchoHacker comprobó que no pedía contraseña y que mostraba mapas militares.",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/05/la-presidencia-expone-datos-sensibles-del-conflicto-armado/"
+      ]
+    ]
+  },
+  {
+    "id": "movi-global",
+    "fecha": "2026-05-13",
+    "empresa": "Movi Global",
+    "icono": "moviglobal",
+    "sector": "Comercio",
+    "ciudad": "Sin precisar",
+    "datos": "Contacto, compras y pagos",
+    "ataque": "Extorsión",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Los clientes recibieron, desde el correo de la propia tienda, una amenaza de publicar sus datos si la empresa no pagaba. La empresa no se había pronunciado.",
+    "alcance": [
+      "100.000",
+      "registros, según el atacante"
+    ],
+    "quien": "LAPSU$ TEAM",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/05/lapsu-team-amenaza-con-publicar-datos-de-clientes-de-movi-global/"
+      ]
+    ]
+  },
+  {
+    "id": "nequi-cuenta-de-x",
+    "fecha": "2026-05-13",
+    "empresa": "Nequi",
+    "icono": "nequi",
+    "sector": "Pagos",
+    "ciudad": "Medellín",
+    "datos": "Ninguno reportado",
+    "sistema": "Cuenta de X",
+    "ataque": "Robo de una cuenta en redes",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Tomaron su cuenta de X para promover criptomonedas. Nequi la recuperó y dice que no se afectaron el dinero ni los datos de sus clientes.",
+    "fuentes": [
+      [
+        "Portafolio",
+        "https://www.portafolio.co/tecnologia/hackeo-de-la-cuenta-de-x-de-nequi-la-historia-de-lo-que-sucedio-y-lo-que-se-sabe-493960"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/05/13/nequi-fue-victima-de-hackeo-en-su-cuenta-de-x-usuarios-alertaron-sobre-publicaciones-de-criptomonedas/"
+      ],
+      [
+        "La República",
+        "https://www.larepublica.co/finanzas/cuenta-de-nequi-en-x-habria-sido-hackeada-con-publicaciones-sobre-criptomonedas-4391921"
+      ]
+    ]
+  },
+  {
+    "id": "nap-colombia",
+    "fecha": "2026-05-08",
+    "empresa": "NAP Colombia",
+    "icono": "nap",
+    "sector": "Telecomunicaciones",
+    "ciudad": "Bogotá",
+    "datos": "No se reportaron",
+    "sistema": "Página web",
+    "ataque": "Página alterada",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "La página del punto donde se cruza el tráfico de internet del país apareció llena de artículos de apuestas. Es la página informativa; no hay reportes de que se afectara el servicio.",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/05/ciberataque-a-nap-colombia-el-nodo-de-internet-publica-apuestas/"
+      ]
+    ]
+  },
+  {
+    "id": "universidad-del-cauca",
+    "fecha": "2026-05-07",
+    "empresa": "Universidad del Cauca",
+    "icono": "unicauca",
+    "sector": "Educación",
+    "ciudad": "Popayán",
+    "datos": "Identificación, dirección y teléfono",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron cuatro archivos con datos de estudiantes, graduados y administrativos. MuchoHacker los revisó y dice que son consistentes, aunque no pudo comprobarlos todos. La universidad no respondió.",
+    "alcance": [
+      "3.737",
+      "personas en los archivos"
+    ],
+    "ocurrio": "1 may, cuando los publicaron",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/05/universidad-del-cauca-sufre-filtracion-masiva-de-datos/"
+      ]
+    ]
+  },
+  {
+    "id": "enviaseo",
+    "fecha": "2026-05-04",
+    "empresa": "Enviaseo",
+    "icono": null,
+    "sector": "Servicios",
+    "ciudad": "Envigado",
+    "datos": "Por confirmar",
+    "sistema": "Archivos de sus servidores",
+    "ataque": "Ransomware",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "La gerencia contó al Concejo que un ransomware cifró archivos en sus servidores. Cree que entraron con un correo engañoso.",
+    "ocurrio": "19 mar",
+    "fuentes": [
+      [
+        "El Envigadeño",
+        "https://elenvigadeno.com.co/enviaseo-reporto-crecimiento-en-2025-y-alerta-por-ciberataque-reciente/"
+      ]
+    ]
+  },
+  {
+    "id": "dale",
+    "fecha": "2026-04-14",
+    "empresa": "Dale",
+    "icono": "dale",
+    "sector": "Pagos",
+    "ciudad": "Bogotá",
+    "datos": "Ubicación y datos de vendedores",
+    "ataque": "Filtración",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "lo niega la entidad",
+    "texto": "Pusieron a la venta registros de visitas a comercios, con coordenadas y datos de los agentes de campo. Dale respondió que su plataforma está segura y que no hay una exposición directa de sus datos.",
+    "alcance": [
+      "5.800",
+      "registros en la muestra"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/venden-en-foro-datos-operativos-que-pertenecerian-a-la-billetera-dale-del-grupo-aval/"
+      ]
+    ]
+  },
+  {
+    "id": "sufi",
+    "fecha": "2026-04-10",
+    "empresa": "Sufi",
+    "icono": "sufi",
+    "sector": "Banca",
+    "ciudad": "Medellín",
+    "datos": "Cédula, nombre y ubicación",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Circulan archivos con visitas a clientes y gestión comercial en puntos de venta de motos. MuchoHacker revisó una parte y avisó a la entidad y a su contratista antes de publicar.",
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/nyxargroup-amplia-su-ofensiva-sufi-y-serfinanza-las-nuevas-victimas-confirmadas/"
+      ]
+    ]
+  },
+  {
+    "id": "bancolombia-foro",
+    "fecha": "2026-04-09",
+    "empresa": "Bancolombia",
+    "icono": "bancolombia",
+    "sector": "Banca",
+    "ciudad": "Medellín",
+    "datos": "Nombre, ubicación y seguros",
+    "ataque": "Filtración",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron en un foro capturas de un sistema interno y archivos con nombres de clientes y asesores. Los investigadores de Cybernews vieron la muestra, pero no pudieron comprobar de dónde salió.",
+    "fuentes": [
+      [
+        "Cybernews",
+        "https://cybernews.com/es/noticias/hackers-aseguran-haber-vulnerado-grandes-bancos-colombianos-y-filtran-datos-de-clientes/"
+      ],
+      [
+        "Mallory",
+        "https://mallory.ai/stories/019d7444-f1de-7888-9428-c95c15513c96"
+      ]
+    ]
+  },
+  {
+    "id": "banco-de-bogota-foro",
+    "fecha": "2026-04-09",
+    "empresa": "Banco de Bogotá",
+    "icono": "bancodebogota",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Nombre, dirección y teléfono",
+    "ataque": "Filtración",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "El mismo atacante publicó en un foro una muestra con datos de clientes. Los investigadores de Cybernews la vieron, pero no pudieron comprobar de dónde salió.",
+    "alcance": [
+      "Cerca de 30",
+      "registros en la muestra"
+    ],
+    "fuentes": [
+      [
+        "Cybernews",
+        "https://cybernews.com/es/noticias/hackers-aseguran-haber-vulnerado-grandes-bancos-colombianos-y-filtran-datos-de-clientes/"
+      ],
+      [
+        "Mallory",
+        "https://mallory.ai/stories/019d7444-f1de-7888-9428-c95c15513c96"
+      ]
+    ]
+  },
+  {
+    "id": "cancilleria-pasaportes",
+    "fecha": "2026-04-08",
+    "empresa": "Cancillería",
+    "icono": "cancilleria",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Ninguno, según la entidad",
+    "sistema": "Sistema de pasaportes",
+    "ataque": "Sin precisar",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "confirmado",
+    "texto": "Suspendió la expedición de pasaportes por fallas en su sistema de trámites. Con ColCERT identificó a un atacante en parte de su infraestructura. Dice que la información de los ciudadanos no se comprometió.",
+    "fuentes": [
+      [
+        "Blu Radio",
+        "https://www.bluradio.com/nacion/falla-en-pasaportes-hoy-cancilleria-confirma-amenaza-cibernetica-en-sus-sistemas-rg10"
+      ],
+      [
+        "El País",
+        "https://www.elpais.com.co/colombia/cancilleria-identifica-una-amenaza-cibernetica-como-causante-de-las-fallas-en-sus-servicios-digitales-0842.html"
+      ],
+      [
+        "Vanguardia",
+        "https://www.vanguardia.com/colombia/2026/04/09/amenaza-cibernetica-paraliza-el-sistema-de-pasaportes-y-genera-caos-nacional/"
+      ]
+    ]
+  },
+  {
+    "id": "serfinanza",
+    "fecha": "2026-04-07",
+    "empresa": "Banco Serfinanza",
+    "icono": null,
+    "sector": "Banca",
+    "ciudad": "Barranquilla",
+    "datos": "Cédula, contacto y deudas",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Sus datos estaban en Emergia, la empresa de cobranza del caso de BBVA. MuchoHacker revisó los archivos: son de marzo de 2026 y traen acuerdos de pago y llamadas transcritas.",
+    "alcance": [
+      "61.888",
+      "clientes, según MuchoHacker"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/datos-de-clientes-de-12-entidades-financieras-en-riesgo-por-brecha-en-emergia/"
+      ],
+      [
+        "MuchoHacker, Serfinanza",
+        "https://muchohacker.lol/2026/04/nyxargroup-amplia-su-ofensiva-sufi-y-serfinanza-las-nuevas-victimas-confirmadas/"
+      ]
+    ]
+  },
+  {
+    "id": "banco-agrario",
+    "fecha": "2026-04-07",
+    "empresa": "Banco Agrario",
+    "icono": "bancoagrario",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, contacto y deudas",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Circulan datos de cobranza de 2022 que tenía Emergia, su proveedor de entonces. El banco dice que no vulneraron sus sistemas y que los archivos no traen información financiera; MuchoHacker revisó una muestra y vio saldos y días de mora.",
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/datos-de-clientes-de-12-entidades-financieras-en-riesgo-por-brecha-en-emergia/"
+      ]
+    ]
+  },
+  {
+    "id": "av-villas",
+    "fecha": "2026-04-07",
+    "empresa": "Banco AV Villas",
+    "icono": "avvillas",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, teléfono y producto",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Sus datos estaban en Emergia, la empresa de cobranza del caso de BBVA. MuchoHacker revisó un archivo de 2020, publicado sin contraseña.",
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/datos-de-clientes-de-12-entidades-financieras-en-riesgo-por-brecha-en-emergia/"
+      ]
+    ]
+  },
+  {
+    "id": "finandina",
+    "fecha": "2026-04-07",
+    "empresa": "Banco Finandina",
+    "icono": "finandina",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, producto y deuda",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Sus datos estaban en Emergia, la empresa de cobranza del caso de BBVA. La muestra que vio MuchoHacker es de 2016. El banco no respondió.",
+    "alcance": [
+      "1 millón",
+      "de registros, según el atacante"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/datos-de-clientes-de-12-entidades-financieras-en-riesgo-por-brecha-en-emergia/"
+      ]
+    ]
+  },
+  {
+    "id": "addi",
+    "fecha": "2026-04-01",
+    "empresa": "Addi",
+    "icono": "addi",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, ingresos e historial de crédito",
+    "ataque": "Robo y extorsión",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Addi avisó a sus clientes de un acceso no autorizado y de que sus datos podían estar comprometidos. Un grupo publicó después una copia. Have I Been Pwned encontró en ella 34 millones de correos distintos, además de cédulas, ingresos y datos de crédito.",
+    "alcance": [
+      "34 millones",
+      "de correos, según Have I Been Pwned"
+    ],
+    "quien": "ShinyHunters",
+    "ocurrio": "25 mar",
+    "fuentes": [
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/negocios/addi-ciberataque-hackeo-datos-filtracion-datos-usuarios-BB35164432"
+      ],
+      [
+        "Have I Been Pwned",
+        "https://haveibeenpwned.com/Breach/ADDI"
+      ]
+    ]
+  },
+  {
+    "id": "hospital-universitario-del-valle",
+    "fecha": "2026-04-01",
+    "empresa": "Hospital Universitario del Valle",
+    "icono": "huv",
+    "sector": "Salud",
+    "ciudad": "Cali",
+    "datos": "Exámenes y diagnósticos",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron, sin contraseña, imágenes diagnósticas e informes médicos con nombre y documento de los pacientes. MuchoHacker revisó los archivos. El hospital y ColCERT no habían respondido.",
+    "alcance": [
+      "260.000",
+      "registros, según el atacante"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/roban-y-filtran-imagenes-medicas-y-diagnosticos-de-pacientes-del-hospital-universitario-del-valle-evaristo-garcia/"
+      ]
+    ]
+  },
+  {
+    "id": "banco-falabella",
+    "fecha": "2026-03-31",
+    "empresa": "Banco Falabella",
+    "icono": "falabella",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, contacto y deudas",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Pusieron a la venta, con una muestra, datos de cobranza de sus clientes que habrían salido de Emergia. No encontramos respuesta del banco.",
+    "alcance": [
+      "3 millones",
+      "de registros, según el vendedor"
+    ],
+    "fuentes": [
+      [
+        "Pluralidad Z",
+        "https://pluralidadz.com/economia/banco-falabella-colombia-habria-sufrido-filtracion-de-mas-de-3-millones-de-registros-de-clientes/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/04/datos-de-clientes-de-12-entidades-financieras-en-riesgo-por-brecha-en-emergia/"
+      ]
+    ]
+  },
+  {
+    "id": "alcaldia-de-medellin",
+    "fecha": "2026-03-28",
+    "empresa": "Alcaldía de Medellín",
+    "icono": "medellin",
+    "sector": "Gobierno",
+    "ciudad": "Medellín",
+    "datos": "Por confirmar",
+    "sistema": "Correspondencia del Distrito",
+    "ataque": "Filtración",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "lo niega la entidad",
+    "texto": "En un foro publicaron archivos atribuidos al sistema de correspondencia del Distrito. La Alcaldía revisó sus equipos y dijo que no había un ataque en curso ni evidencia de plataformas comprometidas.",
+    "fuentes": [
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/medellin/alcaldia-medellin-desmiente-ataque-cibernetico-pagina-web-HF35032261"
+      ],
+      [
+        "El Tiempo",
+        "https://www.eltiempo.com/colombia/medellin/alcaldia-de-medellin-descarta-hackeo-contra-su-portal-oficial-no-existe-ningun-ciberataque-ni-hay-evidencia-de-plataformas-comprometidas-3543748"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/medellin-gov-co-publican-archivos-de-gestion-interna-del-distrito/"
+      ]
+    ]
+  },
+  {
+    "id": "supersalud",
+    "fecha": "2026-03-27",
+    "empresa": "Supersalud",
+    "icono": "supersalud",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Datos de salud",
+    "ataque": "Acceso no autorizado",
+    "riesgo": "muy alto",
+    "estado": "confirmado",
+    "texto": "Descargaron el 1,6 % de los documentos de Superargo, donde se guardan las quejas y denuncias de los pacientes. La entidad lo calificó como un incidente de alta criticidad y reconoce que hay datos personales y sensibles.",
+    "fuentes": [
+      [
+        "El Colombiano",
+        "https://www.elcolombiano.com/colombia/salud/supersalud-ciberataque-alta-criticidad-datos-que-quedaron-expuestos-OB35160538"
+      ],
+      [
+        "ConsultorSalud",
+        "https://consultorsalud.com/ciberataque-supersalud-16-bodega-documental/"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/03/31/superintendencia-de-salud-anuncio-medidas-legales-contra-responsables-de-ciberataques-contra-la-entidad/"
+      ]
+    ]
+  },
+  {
+    "id": "nu-colombia",
+    "fecha": "2026-03-27",
+    "empresa": "Nu Colombia",
+    "icono": "nu",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, teléfono y montos en mora",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Un proveedor de cobranza reportó un incidente en su plataforma. Nu lo confirmó y dice que nadie entró a sus propios sistemas. Los datos expuestos son los que describen los reportes que cita Forbes.",
+    "alcance": [
+      "30.000",
+      "registros, según el atacante"
+    ],
+    "fuentes": [
+      [
+        "Forbes Colombia",
+        "https://forbes.co/2026/03/27/tecnologia/proveedor-de-nu-colombia-sufrio-filtracion-de-datos-que-habria-expuesto-informacion-de-mas-de-30-000-clientes/"
+      ],
+      [
+        "La República",
+        "https://www.larepublica.co/finanzas/reportaron-hackeo-y-filtracion-de-proveedor-de-bases-de-datos-de-nubank-4359762"
+      ],
+      [
+        "Portafolio",
+        "https://www.portafolio.co/economia/ciberataque-a-proveedor-externo-habria-expuesto-datos-de-clientes-de-bbva-y-nu-colombia-490994"
+      ]
+    ]
+  },
+  {
+    "id": "claro",
+    "fecha": "2026-03-25",
+    "empresa": "Claro",
+    "icono": "claro",
+    "sector": "Telecomunicaciones",
+    "ciudad": "Bogotá",
+    "datos": "Datos laborales y de contacto",
+    "ataque": "Panel sin contraseña",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Un investigador encontró abierto un panel con información de la red comercial. Claro confirmó que recibió el reporte y que lo analizaba. No hay evidencia de que alguien se llevara los datos.",
+    "alcance": [
+      "585.151",
+      "registros a la vista"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/claro-colombia-falla-expone-datos-de-585-000-registros/"
+      ]
+    ]
+  },
+  {
+    "id": "bbva-colombia",
+    "fecha": "2026-03-24",
+    "empresa": "BBVA Colombia",
+    "icono": "bbva",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Nombre, cédula y teléfono",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Entraron a la plataforma de un proveedor que le hace la cobranza. El banco confirmó qué datos salieron y dice que no hay claves ni información de depósitos. MuchoHacker identifica al proveedor como Emergia.",
+    "alcance": [
+      "1.722.645",
+      "registros, según MuchoHacker"
+    ],
+    "fuentes": [
+      [
+        "Pulzo",
+        "https://www.pulzo.com/economia/bbva-sufrio-filtracion-datos-colombia-dice-clientes-que-ocurrio-PP5114717"
+      ],
+      [
+        "Infobae",
+        "https://www.infobae.com/colombia/2026/03/24/revelaron-presunta-filtracion-de-mas-de-1000-datos-de-clientes-de-reconocido-banco-en-colombia/"
+      ],
+      [
+        "Portafolio",
+        "https://www.portafolio.co/economia/ciberataque-a-proveedor-externo-habria-expuesto-datos-de-clientes-de-bbva-y-nu-colombia-490994"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/brecha-en-emergia-expone-datos-de-clientes-bbva-colombia-1-722-645-de-registros-en-linea-y-con-acceso-publico/"
+      ]
+    ]
+  },
+  {
+    "id": "entidades-de-salud-nyxar",
+    "fecha": "2026-03-18",
+    "empresa": "Clínica Panamericana, Colsubsidio y otras cinco",
+    "icono": null,
+    "sector": "Salud",
+    "ciudad": "Varias ciudades",
+    "datos": "Citas médicas y cédula",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Un grupo puso a la venta bases de siete entidades de salud. MuchoHacker comprobó muestras de cinco, entre ellas el Hospital de Moniquirá y Coopsana IPS. Las entidades no lo han confirmado.",
+    "alcance": [
+      "4,6 millones",
+      "de registros, según el atacante"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/datos-medicos-de-46-millones-de-colombianos-a-la-venta/"
+      ]
+    ]
+  },
+  {
+    "id": "ministerio-de-salud",
+    "fecha": "2026-03-16",
+    "empresa": "Ministerio de Salud",
+    "icono": "minsalud",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Nombre, cédula y EPS",
+    "ataque": "Página sin contraseña",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Una página del ministerio entregaba el nombre, la cédula y la EPS de los afiliados sin pedir clave. MuchoHacker lo comprobó y le avisó antes de publicar. El ministerio no respondió.",
+    "quien": "Iron Atlas New Generation",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/ataque-al-minsalud-deja-expuestos-datos-de-afiliados-y-su-infraestructura-tecnica/"
+      ]
+    ]
+  },
+  {
+    "id": "medihelp-e-incodol",
+    "fecha": "2026-03-09",
+    "empresa": "Medihelp e Instituto Colombiano del Dolor",
+    "icono": null,
+    "sector": "Salud",
+    "ciudad": "Cartagena y Medellín",
+    "datos": "Historias clínicas",
+    "ataque": "Filtración",
+    "riesgo": "muy alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron historias clínicas de la clínica de Cartagena y pusieron a la venta los datos de pacientes del instituto de Medellín. MuchoHacker comprobó muestras de ambas. Ninguna respondió.",
+    "alcance": [
+      "2.690",
+      "registros en la muestra de Medihelp"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/historias-clinicas-y-datos-de-pacientes-colombianos-expuestos-en-ataques-a-dos-entidades-de-salud/"
+      ]
+    ]
+  },
+  {
+    "id": "alcaldia-de-bucaramanga",
+    "fecha": "2026-03-09",
+    "empresa": "Alcaldía de Bucaramanga",
+    "icono": "bucaramanga",
+    "sector": "Gobierno",
+    "ciudad": "Bucaramanga",
+    "datos": "Cédula y procesos policivos",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron 70 GB de documentos del área metropolitana. En los cinco archivos que revisó MuchoHacker hay nombres, cédulas y quejas de ciudadanos. La Alcaldía no respondió.",
+    "alcance": [
+      "70 GB",
+      "de documentos"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/ciberatantes-roban-70-gigas-de-documentos-internos-que-pertenecen-a-la-alcaldia-de-bucaramanga/"
+      ]
+    ]
+  },
+  {
+    "id": "dian-citas",
+    "fecha": "2026-03-04",
+    "empresa": "DIAN",
+    "icono": "dian",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Nombre, cédula y contacto",
+    "ataque": "Ataque a un proveedor",
+    "riesgo": "alto",
+    "estado": "confirmado",
+    "texto": "Accedieron a los datos de quienes pidieron cita, en un sistema hecho por CIEL Ingeniería. La DIAN denunció un intento de extorsión y dice que la información tributaria no se tocó. El atacante asegura tener 18 millones de registros.",
+    "alcance": [
+      "1 millón",
+      "de registros publicados"
+    ],
+    "fuentes": [
+      [
+        "DIAN, comunicado 034",
+        "https://www.dian.gov.co/Prensa/Paginas/NG-Comunicado-de-Prensa-034-2026.aspx"
+      ],
+      [
+        "Forbes Colombia",
+        "https://forbes.co/2026/03/07/tecnologia/dian-confirma-ciberataque-a-sistema-de-citas-y-denuncia-extorsion/"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/arcraidersplayer-roba-y-publica-datos-de-la-dian-mas-de-1-millon-de-ciudadanos-en-riesgo/"
+      ]
+    ]
+  },
+  {
+    "id": "fondo-nacional-del-ahorro",
+    "fecha": "2026-03-03",
+    "empresa": "Fondo Nacional del Ahorro",
+    "icono": "fna",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Por confirmar",
+    "sistema": "Sistemas internos",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Alguien dijo haber entrado a sus sistemas y publicó una muestra con un documento interno. MuchoHacker revisó el material y avisó a la entidad. No encontramos un pronunciamiento del Fondo.",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/03/presunto-ataque-al-fondo-nacional-del-ahorro-app-movil-y-documento-confidencial-circulan-publicamente-actor-muestra-acceso-a-sistemas-privados-y-credenciales-como-prueba/"
+      ],
+      [
+        "Pulzo",
+        "https://www.pulzo.com/tecnologia/ciberataques-dian-fna-preocupan-usuarios-por-datos-filtrados-PP5077222"
+      ]
+    ]
+  },
+  {
+    "id": "ventanilla-de-comercio-exterior",
+    "fecha": "2026-02-27",
+    "empresa": "Ventanilla Única de Comercio Exterior",
+    "icono": null,
+    "sector": "Comercio",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, teléfono y dirección",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron los datos de representantes legales de empresas que importan y exportan, muchos con la dirección de su casa. El Ministerio de Comercio no respondió.",
+    "alcance": [
+      "11.266",
+      "representantes legales"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/filtran-datos-de-11-266-representantes-legales-de-companias-colombianas-que-habrian-sido-extraidas-de-la-ventanilla-unica-de-comercio-exterior/"
+      ]
+    ]
+  },
+  {
+    "id": "universidad-nacional-fotos",
+    "fecha": "2026-02-26",
+    "empresa": "Universidad Nacional de Colombia",
+    "icono": "unal",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "Fotos de la comunidad",
+    "ataque": "Filtración",
+    "riesgo": "medio",
+    "porConfirmar": true,
+    "estado": "lo niega la entidad",
+    "texto": "Un grupo publicó miles de fotos de rostros que atribuye a la universidad, y MuchoHacker reconoció en una a un exrector. La universidad dice que no tiene evidencia de una intrusión ni de una filtración.",
+    "alcance": [
+      "115.056",
+      "fotos, según MuchoHacker"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/filtracion-de-datos-en-la-unal-hallamos-foto-del-exrector-munera-en-lote-de-imagenes-filtradas/"
+      ]
+    ]
+  },
+  {
+    "id": "unipaz",
+    "fecha": "2026-02-26",
+    "empresa": "Unipaz",
+    "icono": "unipaz",
+    "sector": "Educación",
+    "ciudad": "Barrancabermeja",
+    "datos": "Identificación, nombre y correo",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron en un foro datos de sus estudiantes junto con los de otras universidades. MuchoHacker revisó una parte de los archivos.",
+    "alcance": [
+      "8.634",
+      "registros de estudiantes"
+    ],
+    "quien": "NyxarGroup",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/nyxargroup-expone-millones-de-registros-de-universidades-y-una-alcaldia-en-foro-clandestino/"
+      ]
+    ]
+  },
+  {
+    "id": "laika",
+    "fecha": "2026-02-23",
+    "empresa": "Laika",
+    "icono": "laika",
+    "sector": "Comercio",
+    "ciudad": "Bogotá",
+    "datos": "Nombre, dirección y contacto",
+    "ataque": "Robo y extorsión",
+    "riesgo": "medio",
+    "estado": "confirmado",
+    "texto": "La tienda de mascotas confirmó el acceso a una base de usuarios y se negó a pagar la extorsión. También salieron los primeros y los últimos números de algunas tarjetas, que no alcanzan para comprar. No hubo acceso a contraseñas, según la empresa.",
+    "alcance": [
+      "2,7 millones",
+      "de usuarios, según el atacante"
+    ],
+    "fuentes": [
+      [
+        "Laika",
+        "https://es.linkedin.com/posts/laika-app_decimos-no-a-la-delincuencia-y-seguimos-trabajando-activity-7431799751047782400-ZbSX"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/laika-confirma-ataque-cibernetico-y-revela-que-esta-siendo-extorsionada-piden-a-usuarios-cambios-de-contrasenas/"
+      ]
+    ]
+  },
+  {
+    "id": "icfes",
+    "fecha": "2026-02-11",
+    "empresa": "Icfes",
+    "icono": "icfes",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "Identificación, contacto y dirección",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron un archivo con datos de personas que presentaron pruebas, sobre todo de 2021. MuchoHacker lo analizó y dice que es auténtico. El Icfes no respondió.",
+    "alcance": [
+      "1.783.152",
+      "personas, según MuchoHacker"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/1-7-millones-afectados-por-filtracion-de-datos-educativos-del-icfes/"
+      ]
+    ]
+  },
+  {
+    "id": "inter-rapidisimo",
+    "fecha": "2026-02-11",
+    "empresa": "Inter Rapidísimo",
+    "icono": "inter",
+    "sector": "Transporte",
+    "ciudad": "Bogotá",
+    "datos": "Identificación y claves cifradas",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron una base atribuida a la empresa de mensajería, con teléfonos, ubicaciones y contraseñas cifradas. MuchoHacker revisó una muestra y le avisó a la empresa.",
+    "alcance": [
+      "661.000",
+      "clientes, según el atacante"
+    ],
+    "quien": "Typical_Idiot",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/inter-rapidisimo-nueva-filtracion-expone-datos-de-661-mil-clientes-en-foro-cibercriminal/"
+      ]
+    ]
+  },
+  {
+    "id": "pedagogica-e-icfes",
+    "fecha": "2026-02-09",
+    "empresa": "Universidad Pedagógica e Icfes",
+    "icono": "upn",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "No se reportaron",
+    "sistema": "Páginas internas",
+    "ataque": "Página alterada",
+    "riesgo": "bajo",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Cambiaron el contenido de dos páginas internas para publicar un mensaje firmado como Anonymous. Una estuvo así unas seis horas.",
+    "quien": "Anonymous",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/02/realizan-defacement-en-paginas-de-universidad-pedagogica-y-el-icfes-para-compatir-archivos-de-epstein/"
+      ]
+    ]
+  },
+  {
+    "id": "secretaria-de-salud-de-bogota",
+    "fecha": "2026-01-27",
+    "empresa": "Secretaría de Salud de Bogotá",
+    "icono": "bogota",
+    "sector": "Salud",
+    "ciudad": "Bogotá",
+    "datos": "Identificación, contacto y etnia",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Circulan bases de personas capacitadas en el sistema de urgencias, con 1.876 menores de edad, según MuchoHacker. La Secretaría habló de un riesgo de fuga de información y tomó medidas, pero no confirmó que hubiera ocurrido.",
+    "alcance": [
+      "64.826",
+      "personas, según MuchoHacker"
+    ],
+    "fuentes": [
+      [
+        "Secretaría de Salud",
+        "https://www.saludcapital.gov.co/Paginas2/Noticia_Portal_Detalle.aspx?IP=2667"
+      ],
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/01/secretaria-de-salud-responde-sobre-filtracion-de-64-826-registros/"
+      ]
+    ]
+  },
+  {
+    "id": "gobernacion-de-narino",
+    "fecha": "2026-01-17",
+    "empresa": "Gobernación de Nariño",
+    "icono": "narino",
+    "sector": "Gobierno",
+    "ciudad": "Pasto",
+    "datos": "Cédula, vehículo e impuestos",
+    "ataque": "Falla en el sistema",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Una falla en el sistema de impuestos habría dejado ver datos de los contribuyentes. MuchoHacker comprobó que la muestra tiene información real.",
+    "alcance": [
+      "202",
+      "personas en la muestra"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/01/vulnerabilidad-en-sistema-tributario-de-narino-expone-datos-de-ciudadanos/"
+      ]
+    ]
+  },
+  {
+    "id": "servicio-publico-de-empleo",
+    "fecha": "2026-01-08",
+    "empresa": "Servicio Público de Empleo",
+    "icono": "spe",
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Hojas de vida",
+    "ataque": "Filtración",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Publicaron mil hojas de vida con cédula, contacto y referencias, como prueba de un robo mayor. MuchoHacker analizó los documentos.",
+    "alcance": [
+      "1.000",
+      "hojas de vida publicadas"
+    ],
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/01/ataque-digital-al-servicio-publico-de-empleo-exponen-datos-privados-de-ciudadanos-en-foros-de-criminalidad/"
+      ]
+    ]
+  },
+  {
+    "id": "serlefin",
+    "fecha": "2026-01-02",
+    "empresa": "Serlefin",
+    "icono": "serlefin",
+    "sector": "Banca",
+    "ciudad": "Bogotá",
+    "datos": "Cédula, claves y llamadas",
+    "ataque": "Robo y extorsión",
+    "riesgo": "alto",
+    "porConfirmar": true,
+    "estado": "sin confirmar",
+    "texto": "Tras un intento de extorsión a esta empresa de cobranza, publicaron documentos, grabaciones de llamadas y claves de clientes de bancos. MuchoHacker comprobó muestras; las entidades no quisieron comentar.",
+    "alcance": [
+      "1,5 millones",
+      "de clientes, según el atacante"
+    ],
+    "ocurrio": "Desde el 18 dic 2025",
+    "fuentes": [
+      [
+        "MuchoHacker",
+        "https://muchohacker.lol/2026/01/atacantes-afirman-haber-publicado-datos-de-1-5-millones-de-clientes-bancarios-colombianos-entidades-afectadas-guardan-silencio/"
+      ]
+    ]
+  }
+]

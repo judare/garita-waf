@@ -1,0 +1,47 @@
+[
+  {
+    "id": "dane",
+    "fecha": "2021-11-12",
+    "empresa": "DANE",
+    "icono": null,
+    "sector": "Gobierno",
+    "ciudad": "Bogotá",
+    "datos": "Ninguno reportado",
+    "sistema": "Bases de datos estadísticas",
+    "ataque": "Borrado de información",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Entraron con un usuario falso y borraron sistemas y bases de datos. La entidad denunció ante la Fiscalía y dice que no se llevaron información.",
+    "ocurrio": "9 de noviembre de 2021",
+    "fuentes": [
+      [
+        "El Heraldo",
+        "https://www.elheraldo.co/economia/2021/11/12/dane-ciberataque-borro-bases-de-datos-con-informacion-confidencial-864749/"
+      ],
+      [
+        "Asuntos Legales",
+        "https://www.asuntoslegales.com.co/actualidad/dane-e-invima-sostienen-que-hackeo-a-sus-paginas-web-no-afecto-informacion-privilegiada-3315738"
+      ]
+    ]
+  },
+  {
+    "id": "universidad-el-bosque",
+    "fecha": "2021-07-01",
+    "empresa": "Universidad El Bosque",
+    "icono": "elbosque",
+    "sector": "Educación",
+    "ciudad": "Bogotá",
+    "datos": "Ninguno reportado",
+    "sistema": "Plataformas de la universidad",
+    "ataque": "Sin precisar",
+    "riesgo": "bajo",
+    "estado": "confirmado",
+    "texto": "Atacaron sus plataformas digitales. Dos días después dijo que había recuperado el control.",
+    "fuentes": [
+      [
+        "Impacto TIC",
+        "https://impactotic.co/micrositios-tic/ciberataque-a-la-u-del-bosque-una-senal-de-alerta-para-el-sector-educativo/"
+      ]
+    ]
+  }
+]

@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { bancos } from './src/brechas/bancos'
+import { breaches } from './src/brechas/page'
 import { build, links, RIVALS, type Lang } from './src/vs/pages'
 
 const FLAGS = join(dirname(createRequire(import.meta.url).resolve('flag-icons/package.json')), 'flags/4x3')
@@ -32,6 +34,25 @@ const versus = (): Plugin => ({
   },
 })
 
+/** `/brechas` y `/brechas/bancos`: el molde es `brechas.html` y los datos están en `brechas/`, en la raíz del repo. */
+const registry = (): Plugin => ({
+  name: 'brechas',
+  configureServer(server) {
+    server.middlewares.use(async (req, res, next) => {
+      const path = req.url?.split('?')[0]
+      if (path !== '/brechas' && path !== '/brechas/bancos') return next()
+      const page = (path === '/brechas' ? breaches : bancos)(readFileSync('brechas.html', 'utf8'), './src/brechas/colombia.webp').replaceAll('="./', '="/')
+      res.setHeader('content-type', 'text/html').end(await server.transformIndexHtml(req.url!, page))
+    })
+  },
+  writeBundle({ dir }) {
+    const file = join(dir!, 'brechas.html')
+    const shell = readFileSync(file, 'utf8')
+    writeFileSync(join(dir!, 'bancos.html'), bancos(shell))
+    writeFileSync(file, breaches(shell))
+  },
+})
+
 /** El build queda en archivos de nombre fijo (el mapa aparte): Rust los mete en el binario (`src/cloud/files.rs`). */
 export default defineConfig(({ mode }) => ({
   base: './',
@@ -39,6 +60,7 @@ export default defineConfig(({ mode }) => ({
     react(),
     tailwindcss(),
     versus(),
+    registry(),
     {
       name: 'banderas',
       generateBundle() {
@@ -60,7 +82,7 @@ export default defineConfig(({ mode }) => ({
     modulePreload: false,
     chunkSizeWarningLimit: 1200,
     rolldownOptions: {
-      input: { app: 'index.html', landing: 'landing.html', 'landing-en': 'landing-en.html', vs: 'vs.html' },
+      input: { app: 'index.html', landing: 'landing.html', 'landing-en': 'landing-en.html', vs: 'vs.html', brechas: 'brechas.html' },
       output: {
         entryFileNames: '[name].js',
         chunkFileNames: '[name].js',
