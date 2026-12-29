@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { bancos } from './src/brechas/bancos'
 import { breaches } from './src/brechas/page'
+import { phishing } from './src/brechas/phishing'
 import { build, links, RIVALS, type Lang } from './src/vs/pages'
 
 const FLAGS = join(dirname(createRequire(import.meta.url).resolve('flag-icons/package.json')), 'flags/4x3')
@@ -34,14 +35,15 @@ const versus = (): Plugin => ({
   },
 })
 
-/** `/brechas` y `/brechas/bancos`: el molde es `brechas.html` y los datos están en `brechas/`, en la raíz del repo. */
+/** `/brechas` y sus subpáginas: el molde es `brechas.html` y los datos están en `brechas/`, en la raíz del repo. */
 const registry = (): Plugin => ({
   name: 'brechas',
   configureServer(server) {
     server.middlewares.use(async (req, res, next) => {
       const path = req.url?.split('?')[0]
-      if (path !== '/brechas' && path !== '/brechas/bancos') return next()
-      const page = (path === '/brechas' ? breaches : bancos)(readFileSync('brechas.html', 'utf8'), './src/brechas/colombia.webp').replaceAll('="./', '="/')
+      const make = { '/brechas': breaches, '/brechas/bancos': bancos, '/brechas/phishing': phishing }[path ?? '']
+      if (!make) return next()
+      const page = make(readFileSync('brechas.html', 'utf8'), './src/brechas/colombia.webp').replaceAll('="./', '="/')
       res.setHeader('content-type', 'text/html').end(await server.transformIndexHtml(req.url!, page))
     })
   },
@@ -49,6 +51,7 @@ const registry = (): Plugin => ({
     const file = join(dir!, 'brechas.html')
     const shell = readFileSync(file, 'utf8')
     writeFileSync(join(dir!, 'bancos.html'), bancos(shell))
+    writeFileSync(join(dir!, 'phishing.html'), phishing(shell))
     writeFileSync(file, breaches(shell))
   },
 })

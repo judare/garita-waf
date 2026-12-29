@@ -1,7 +1,6 @@
 import { ALL, chart, columns, heights, RECENT, SINCE, within } from './cols'
-import { all, one } from './dom'
-
-const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+import { all, one, plain } from './dom'
+import { sheet } from './sheet'
 
 /** La lista de `/brechas`: sus filtros, la gráfica y la hoja de cada caso. */
 export function incidents() {
@@ -62,36 +61,6 @@ export function incidents() {
   one('button', none).addEventListener('click', () => (now.years === ALL ? reset(ALL) : go(ALL)))
   go(RECENT)
 
-  // La hoja de un caso, como las del panel. Cada uno tiene su dirección: `/brechas#addi`
-  const sheet = one<HTMLDialogElement>('.side'), copy = one('.copy', sheet), body = one('.inside', sheet)
-  let at: Case | undefined
-  const near = (by: number) => { const list = cases.filter((c) => !c.e.hidden), i = list.indexOf(at!); return i < 0 ? undefined : list[i + by] }
-  function show(c: Case) {
-    at = c
-    one('.face', sheet).replaceChildren(one('.fav', c.e).cloneNode(true))
-    one('h2', sheet).textContent = one('.firm b', c.e).textContent
-    one('header p', sheet).textContent = one('.firm small', c.e).textContent
-    body.replaceChildren(...[...one('.more', c.e).children].map((n) => n.cloneNode(true)))
-    body.scrollTop = 0
-    copy.textContent = 'Copiar enlace'
-    all<HTMLButtonElement>('.step', sheet).forEach((b) => (b.disabled = !near(+b.dataset.by!)))
-    history.replaceState(null, '', `#${c.e.id}`)
-    if (!sheet.open) { sheet.showModal(); sheet.focus() }
-  }
-  for (const c of cases) one('.row', c.e).addEventListener('click', () => show(c))
-  all<HTMLButtonElement>('.step', sheet).forEach((b) => b.addEventListener('click', () => { const c = near(+b.dataset.by!); if (c) { show(c); c.e.scrollIntoView({ block: 'nearest' }) } }))
-  one('.x', sheet).addEventListener('click', () => sheet.close())
-  sheet.addEventListener('click', (e) => e.target === sheet && sheet.close())
-  sheet.addEventListener('close', () => { history.replaceState(null, '', location.pathname); one('.row', at!.e).focus({ preventScroll: true }) })
-  copy.addEventListener('click', () => navigator.clipboard.writeText(location.href).then(() => (copy.textContent = 'Copiado'), () => (copy.textContent = 'No se pudo copiar')))
-
-  function open() {
-    const c = cases.find(({ e }) => e.id === location.hash.slice(1))
-    if (!c) return
-    if (c.e.hidden) reset(+c.date.slice(0, 4) < SINCE ? c.date.slice(0, 4) : RECENT)
-    show(c)
-  }
+  const show = sheet(cases, (c) => reset(+c.date.slice(0, 4) < SINCE ? c.date.slice(0, 4) : RECENT))
   all('.tag').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); const c = cases.find(({ e }) => `#${e.id}` === a.getAttribute('href')); if (c) show(c) }))
-  addEventListener('hashchange', open)
-  open()
 }

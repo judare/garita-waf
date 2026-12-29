@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { count, lines } from './claims'
 import { FULL, MONTHS } from './cols'
+import { crimes } from './crimes'
+import { baits } from './phishing'
 import { cover, FOLDER, head, icon, link, paint } from './shell'
 
 /** `/brechas/bancos`: lo que la gente les reclama a los bancos. Los datos los baja `brechas/quejas.mjs`. */
@@ -91,13 +93,14 @@ export function bancos(shell: string, globeAt = './colombia.webp') {
   const d = read(), secs = pace(d), year = d.meses.at(-1)!.slice(0, 4), total = count(inYear(d, d.entidades[0]!.quejas))
   const title = 'Reclamos a los bancos en Colombia'
   const about = `Cada ${secs} segundos alguien en Colombia reclama una transacción que no reconoce. Por banco, por mes, por producto y por departamento.`
-  const body = `${cover('', `<p class="back"><a href="./brechas">‹ Brechas en Colombia</a></p><h1>Cada ${secs} segundos.</h1><p class="sub">Alguien en Colombia reclama una transacción que no reconoce.</p>
+  const body = `${cover(crimes(), `<p class="back"><a href="./brechas">‹ Brechas en Colombia</a></p><h1>Cada ${secs} segundos.</h1><p class="sub">Alguien en Colombia reclama una transacción que no reconoce.</p>
 <p class="by"><b class="since" data-pace="${secs}">0</b> desde que entraste, al ritmo de ${year}</p>`)}
 <main><div class="w">${products(d)}
 ${claimed(d)}
 ${outages(d)}
 ${map(d)}
+${baits()}
 <div class="note"><p>Son ${total} quejas en ${d.dias} días de ${year}, ${until(d)}. ${missing(d)}</p><p>Una queja no prueba un fraude ni una brecha. ¿Hay un error? ${link('https://github.com/judare/garita-waf/issues', 'Escríbenos')}.</p></div></div></main>
-<footer class="w"><div><a href="./">Inicio</a><a href="./brechas">Brechas</a><a href="https://github.com/judare/garita-waf">GitHub</a></div><p>Los nombres y logos son de sus dueños. Mapa: Natural Earth, © OpenFreeMap © OpenStreetMap.</p></footer>`
+<footer class="w"><div><a href="./">Inicio</a><a href="./brechas">Brechas</a><a href="./brechas/phishing">Phishing</a><a href="https://github.com/judare/garita-waf">GitHub</a></div><p>Los nombres y logos son de sus dueños. Mapa: Natural Earth.</p></footer>`
   return paint(shell, head('/brechas/bancos', title, about), body, globeAt)
 }

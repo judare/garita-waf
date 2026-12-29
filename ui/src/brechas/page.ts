@@ -2,7 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { teaser } from './bancos'
 import { ALL, chart, FULL, MONTHS, RECENT, SINCE, within } from './cols'
-import { cover, FOLDER, head, icon, link, paint, safe } from './shell'
+import { baits } from './phishing'
+import { cover, FOLDER, head, icon, link, paint, safe, SHEET } from './shell'
 
 /** Un caso de `brechas/<año>.json`. Cómo se llena: `docs/brechas.md`. */
 type Breach = {
@@ -124,7 +125,7 @@ function globe(all: Breach[]) {
     return `<path pathLength="1" d="M${a} ${c}Q${(a + x) / 2} ${Math.min(c, y) - 5} ${x} ${y}"/>`
   })
   const tags = last.map((b, i) => `<a class="tag t${i}" href="#${b.id}"><img src="${icon(b.icono!)}" alt="">${safe(b.empresa.split(' y ')[0]!)}<small>${day(b)} ${MONTHS[month(b)]}</small></a>`)
-  return `<svg viewBox="0 0 100 100" aria-hidden="true">${ways.join('')}${dots.join('')}</svg>${tags.join('')}`
+  return `<div class="globe"><img src="./src/brechas/colombia.webp" alt="" width="1700" height="1700"><svg viewBox="0 0 100 100" aria-hidden="true">${ways.join('')}${dots.join('')}</svg>${tags.join('')}</div>`
 }
 
 /** `brechas.html` es el molde; los casos salen de `brechas/`, un archivo por año. */
@@ -143,12 +144,13 @@ export function breaches(shell: string, globeAt = './colombia.webp') {
 <div class="year">${chart(RECENT, all.map((b) => ({ date: b.fecha, sure: b.estado === 'confirmado' })))}</div><p class="legend"><i class="sure"></i>Confirmado<i class="open"></i>Por confirmar<span class="past" hidden>De antes de ${SINCE}, solo los más conocidos</span></p></section>
 <section class="card state"><h2>Cifras oficiales</h2><p>De 2026. No dicen a quién le pasó.</p><dl><div><dt>Incidentes que atendió ColCERT</dt><dd>677</dd></div><div><dt>Con acceso a información sin permiso</dt><dd>117</dd></div><div><dt>Denuncias por entrar a un sistema sin permiso</dt><dd>17.086</dd></div><div><dt>Denuncias por violación de datos personales</dt><dd>10.217</dd></div></dl><p class="from">${link('https://www.datos.gov.co/d/agi2-ekag', 'ColCERT, al 3 dic')}${link('https://www.datos.gov.co/d/4v6r-wu98', 'MinDefensa, al 30 nov')}</p></section></div>
 ${teaser()}
+${baits()}
 <div class="bar"><h2>Casos</h2><span class="count" aria-live="polite">${all.length}</span><button type="button" class="clear" hidden></button><label class="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg><input type="search" placeholder="Buscar" aria-label="Buscar empresa, sector o dato" autocomplete="off"></label>
 <div class="seg state-seg" role="group" aria-label="Estado"><button type="button" data-sure="*" aria-pressed="true">Todos</button><button type="button" data-sure="1" aria-pressed="false">Confirmados</button><button type="button" data-sure="0" aria-pressed="false">Por confirmar</button></div></div>
 <ul class="rows">${every.map(row).join('\n')}</ul><p class="none" hidden>Nada con ese filtro. <button type="button"></button></p>
 <section class="crit"><h2>Cómo estimamos el riesgo</h2><ul>${RISKS.map(([r, why]) => `<li><p class="lvl">${level(r)}</p><p>${why}</p></li>`).join('')}<li><p class="lvl"><i class="maybe"></i>Por confirmar</p><p>El nivel es nuestro cálculo: la entidad no lo ha reconocido o no se sabe qué salió.</p></li></ul>
 <div class="note"><p>Es una orientación nuestra, no una valoración oficial. La idea y los criterios de riesgo son de ${credit}.</p><p>Lo confirmado lo reconoce la entidad o una autoridad. Lo demás lo contó al menos un medio que revisó una muestra, y puede resultar falso. En Colombia también existe ${link('https://brechas.co/', 'brechas.co')}, que usamos para cotejar.</p><p>¿Falta un caso, hay un error o eres la entidad? ${link('https://github.com/judare/garita-waf/issues', 'Escríbenos')}.</p></div></section></div></main>
 <footer class="w"><div><a href="./">Inicio</a><a href="https://github.com/judare/garita-waf">GitHub</a><span>Último caso: ${day(last)} de ${FULL[month(last)]} de ${year(last)}</span></div><p>Los nombres y logos son de sus dueños y solo identifican cada caso. Mapa: © OpenFreeMap © OpenStreetMap.</p></footer>
-<dialog class="side" tabindex="-1" aria-labelledby="quien"><header><span class="face"></span><div><h2 id="quien"></h2><p></p></div><button type="button" class="x" aria-label="Cerrar"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8"/></svg></button></header><div class="inside"></div><footer><button type="button" class="copy">Copiar enlace</button><button type="button" class="step" data-by="-1" aria-label="Caso anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button><button type="button" class="step" data-by="1" aria-label="Caso siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></footer></dialog>`
+${SHEET}`
   return paint(shell, head('/brechas', title, about), body, globeAt)
 }

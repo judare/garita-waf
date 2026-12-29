@@ -4,9 +4,11 @@ import './colombia.webp'
 import { banks } from './banks'
 import { incidents } from './cases'
 import { one } from './dom'
+import { phish } from './phish'
 
 if (localStorage.getItem('garita.token')) one('.in').textContent = 'Ir al panel'
 if (document.querySelector('.claims')) banks()
+else if (document.querySelector('.lures')) phish()
 else incidents()
 
 // Lo que se explica al pasar el mouse o tocar: en la capa de encima, para que nada lo corte

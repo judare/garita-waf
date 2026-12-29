@@ -3,7 +3,7 @@
 
 use super::{
     Cloud, chat,
-    files::{BANKS, BREACHES, FILES, FLAGS, HTML, LANDING, LANDING_EN, VERSUS},
+    files::{BANKS, BREACHES, FILES, FLAGS, HTML, LANDING, LANDING_EN, PHISHING, VERSUS},
     hub::{Failed, Line},
     lessons::Input,
     mail, mfa,
@@ -242,6 +242,7 @@ impl Server {
             (&Method::GET, "/en") if landing => page(LANDING_EN, base),
             (&Method::GET, "/brechas") if landing => page(BREACHES, base),
             (&Method::GET, "/brechas/bancos") if landing => page(BANKS, base),
+            (&Method::GET, "/brechas/phishing") if landing => page(PHISHING, base),
             (&Method::GET, p) if landing && versus(p).is_some() => {
                 page(versus(p).unwrap_or_default(), base)
             }
@@ -339,6 +340,7 @@ impl Server {
                         || path == "/en"
                         || path == "/brechas"
                         || path == "/brechas/bancos"
+                        || path == "/brechas/phishing"
                         || path.starts_with("/og-")
                         || versus(&path).is_some())
                 {
@@ -1135,6 +1137,10 @@ mod tests {
         );
         assert!(BREACHES.contains("./brechas/bancos\"") && BANKS.contains("./brechas\""));
         assert!(BANKS.contains("class=\"card where\"") && !BANKS.contains("<!--body-->"));
+        let to = "./brechas/phishing\"";
+        assert!(BREACHES.contains(to) && BANKS.contains(to) && !PHISHING.contains("<!--body-->"));
+        // ninguna dirección falsa va completa
+        assert!(PHISHING.contains("negui[.]com[.]co") && !PHISHING.contains("negui.com.co"));
         assert!(LANDING.contains("./brechas\"") && LANDING_EN.contains("./brechas\""));
     }
 

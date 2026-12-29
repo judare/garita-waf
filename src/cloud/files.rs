@@ -121,6 +121,8 @@ pub const FILES: [(&str, &str, &[u8]); 26] = [
 pub const BREACHES: &str = include_str!("../../ui/dist/brechas.html");
 /// Lo que la gente les reclama a los bancos (`brechas/quejas.json`)
 pub const BANKS: &str = include_str!("../../ui/dist/bancos.html");
+/// Páginas falsas que copian a marcas en Colombia (`brechas/phishing.json`)
+pub const PHISHING: &str = include_str!("../../ui/dist/phishing.html");
 /// Garita y otro WAF, uno por página: `aws-waf.html` y `aws-waf-en.html` (`ui/src/vs/pages.ts`)
 pub static VERSUS: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist/vs");
 /// Banderas del paquete `flag-icons` (MIT): `/flags/co.svg`

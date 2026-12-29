@@ -1,5 +1,5 @@
-// Baja de los datos abiertos de la Superfinanciera las quejas que muestra `/brechas/bancos`: transacciones no reconocidas y fallas de los canales.
-// node brechas/quejas.mjs  → escribe brechas/quejas.json, que `/brechas/bancos` lee al compilar
+// Baja de los datos abiertos de la Superfinanciera las quejas que muestra `/brechas/bancos`: transacciones no reconocidas y fallas de los canales. Y de MinDefensa, los delitos informáticos denunciados.
+// node brechas/quejas.mjs  → escribe brechas/quejas.json y brechas/delitos.json, que `/brechas/bancos` lee al compilar
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -12,8 +12,9 @@ const BANKS = {
 /** Las que tienen quejas por fallas todos los meses; una con muy pocas da saltos que no dicen nada */
 const FAILS = { '1-7': BANKS['1-7'], '1-39': BANKS['1-39'], '1-42': ['Scotiabank Colpatria', 'colpatria'], '1-13': BANKS['1-13'], '1-6': ['Itaú', 'itau'], '1-54': ['Banco Coomeva', 'coomeva'], '1-2': ['Banco Popular', 'popular'], '1-30': BANKS['1-30'] }
 const PRODUCTS = [['Cuenta de ahorro', /^Cuenta de ahorro/], ['Tarjeta de crédito', /^Tarjetas de crédito/], ['Billetera o depósito de bajo monto', /^Depósitos de bajo monto/]]
-const ask = async (query) => {
-  const res = await fetch(`https://www.datos.gov.co/resource/xyy7-rn7p.json?$query=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(90_000) })
+const CRIMES = [['Robo por medios informáticos', '269I'], ['Entrar a un sistema sin permiso', '269A'], ['Uso ilegal de datos personales', '269F'], ['Transferencias sin permiso', '269J'], ['Páginas falsas para robar datos', '269G']]
+const ask = async (query, from = 'xyy7-rn7p') => {
+  const res = await fetch(`https://www.datos.gov.co/resource/${from}.json?$query=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(90_000) })
   if (!res.ok) throw new Error(`datos.gov.co respondió ${res.status}`)
   return res.json()
 }
@@ -44,10 +45,22 @@ const fallas = Object.entries(FAILS).map(([id, [nombre, icono]]) => ({ nombre, i
 // «ARCHIPIÉLAGO DE SAN ANDRÉS…» y «BOGOTÁ, D.C.» se llaman distinto en `departamentos.json`
 const flat = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 const places = Object.keys(JSON.parse(readFileSync(join(import.meta.dirname, 'departamentos.json'), 'utf8')))
-const place = (d) => places.find((p) => flat(d).replace(/^archipielago de /, '').split(',')[0] === flat(p).split(' y ')[0])
+const place = (d) => places.find((p) => flat(d).replace(/^archipielago de /, '').replace(/ (d\.? ?c\.?|islas)$/, '').split(',')[0].split(' y ')[0].trim() === flat(p).split(' y ')[0])
 const lost = [...new Set(wallets.map((r) => r.d).filter((d) => d && !place(d)))]
 if (lost.length) throw new Error(`Departamento sin forma: ${lost.join('; ')}`)
+const crimes = await ask(`select date_trunc_ym(fecha_hecho) as f, departamento as d, descripcion_conducta as t, sum(cantidad) as n where fecha_hecho >= '${year}-01-01' group by f, d, t limit 50000`, '4v6r-wu98')
+const strange = [...new Set(crimes.map((r) => r.d).filter((d) => d && !place(d)))]
+if (strange.length) throw new Error(`Departamento sin forma: ${strange.join('; ')}`)
+const perMonth = Object.entries(Object.groupBy(crimes, (r) => r.f.slice(0, 7))).map(([m, l]) => [m, l.reduce(add, 0)])
+const half = perMonth.map((m) => m[1]).sort((a, b) => a - b)[perMonth.length >> 1] / 2, full = perMonth.filter((m) => m[1] > half).map((m) => m[0]).sort()
+const kept = crimes.filter((r) => full.includes(r.f.slice(0, 7)))
+const delitos = CRIMES.map(([nombre, art]) => {
+  const mine = kept.filter((r) => r.t.includes(art))
+  return { nombre, total: mine.reduce(add, 0), donde: Object.fromEntries(places.map((p) => [p, mine.filter((r) => r.d && place(r.d) === p).reduce(add, 0)]).filter((e) => e[1])) }
+})
 const mapa = Object.fromEntries(places.map((p) => [p, wallets.filter((r) => mineNow(r) && r.d && place(r.d) === p).reduce(add, 0)]))
 const lines = (l) => `[\n    ${l.map((v) => JSON.stringify(v)).join(',\n    ')}\n  ]`
 writeFileSync(join(import.meta.dirname, 'quejas.json'), `{\n  "meses": ${JSON.stringify(months)},\n  "dias": ${dias},\n  "entidades": ${lines(entidades)},\n  "productos": ${lines(productos)},\n  "fallas": ${lines(fallas)},\n  "mapa": ${JSON.stringify(mapa)}\n}\n`)
+writeFileSync(join(import.meta.dirname, 'delitos.json'), `{\n  "hasta": "${full.at(-1)}",\n  "total": ${kept.reduce(add, 0)},\n  "delitos": ${lines(delitos)}\n}\n`)
+console.log(`Delitos: a ${full.at(-1)}`)
 console.log(`${months[0]} a ${months.at(-1)}, sin dato: ${months.filter((m) => !whole.includes(m)).join(', ') || 'ninguno'}`)
