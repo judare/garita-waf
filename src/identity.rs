@@ -123,6 +123,8 @@ pub struct Limits {
     pub requests: Cap,
     /// Ataques en una hora con que se bloquea la IP
     pub attacks: Cap,
+    /// Una integración: manda varias a la vez donde la ruta lo permite, y no espera después de la respuesta
+    pub parallel: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -369,6 +371,7 @@ fn parse(answer: &[u8]) -> Result<(Session, u64), String> {
         limits: Limits {
             requests: Cap::read(&a["limits"]["requestsPerMinute"]),
             attacks: Cap::read(&a["limits"]["attacksBeforeBlock"]),
+            parallel: a["limits"]["parallel"] == true,
         },
         shown,
         fields,
@@ -675,6 +678,9 @@ mod tests {
         let own = br#"{"found":true,"userId":1,"limits":{"requestsPerMinute":false,"attacksBeforeBlock":2}}"#;
         let limits = parse(own).unwrap().0.account().unwrap().limits;
         assert_eq!((limits.requests, limits.attacks), (Cap::Never, Cap::At(2)));
+        assert!(!limits.parallel);
+        let many = parse(br#"{"found":true,"userId":1,"limits":{"parallel":true}}"#).unwrap();
+        assert!(many.0.account().unwrap().limits.parallel);
         for wrong in ["0", "-1", "true", "\"9\"", "null", "{}"] {
             assert_eq!(
                 Cap::read(&serde_json::from_str(wrong).unwrap()),

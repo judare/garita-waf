@@ -34,7 +34,7 @@ const special = (s: RouteSettings, groups: Group[]) =>
     s.off && tr('Apagada', 'Off'),
     s.access === 'open' && tr('Abierta a todo internet', 'Open to the whole internet'),
     s.access === 'trusted' && tr(`Solo entra ${groups.filter((g) => s.groups.includes(g.id)).map((g) => g.name).join(', ') || 'confianza total'}`, `Only ${groups.filter((g) => s.groups.includes(g.id)).map((g) => g.name).join(', ') || 'fully trusted'}`),
-    s.single && tr('Una a la vez por usuario', 'One at a time per user'),
+    s.single && (s.parallel ? tr('Una a la vez, menos integraciones', 'One at a time, except integrations') : tr('Una a la vez', 'One at a time')),
     s.limit && tr(`${number(s.limit)} por minuto`, `${number(s.limit)} per minute`),
     s.max_mb && tr(`Hasta ${number(s.max_mb)} MB`, `Up to ${number(s.max_mb)} MB`),
     s.mode && tr(`Dirección: ${MODES.find(([m]) => m === s.mode)?.[1].toLowerCase()}`, `URL: ${MODES.find(([m]) => m === s.mode)?.[1].toLowerCase()}`),
@@ -611,10 +611,10 @@ function Editor(p: {
               )}
               {p.project.identity && methodOf(r.route) !== 'GET' && (
                 <Row
-                  label={tr('Una a la vez por usuario', 'One at a time per user')}
+                  label={tr('Una a la vez', 'One at a time')}
                   hint={!s.single && singleAbove ? tr(`Ya lo exige ${nameOf(singleAbove)}`, `Already enforced by ${nameOf(singleAbove)}`) : tr('Como diga Reglas › Solicitudes a la vez', 'As set in Rules › Simultaneous requests')}
                 >
-                  <Switch label={tr('Una a la vez por usuario', 'One at a time per user')} on={s.single} onChange={(single) => set({ single })} />
+                  <Switch label={tr('Una a la vez', 'One at a time')} on={s.single} onChange={(single) => set({ single })} />
                 </Row>
               )}
               <Row label={tr('Ataques en la dirección', 'Attacks in the URL')}>

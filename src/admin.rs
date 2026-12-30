@@ -22,7 +22,7 @@ use crate::{
     stats::{Find, Perf, among, route_of},
     store::{
         AccountBlock, AccountTrust, Action, AppSettings, Block, Code, Custom, DAY, Event, Group,
-        HOUR, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, kind_name, now,
+        HOUR, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, Turns, kind_name, now,
     },
 };
 use http_body_util::{BodyExt, Limited};
@@ -65,7 +65,7 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 29] = [
+const EDITS: [&str; 30] = [
     "block",
     "block-account",
     "clear-honeypot",
@@ -91,6 +91,7 @@ const EDITS: [&str; 29] = [
     "set-rule",
     "set-secret",
     "set-traps",
+    "set-turns",
     "trust",
     "trust-account",
     "unblock",
@@ -259,6 +260,8 @@ struct SetCustom {
     #[serde(default)]
     conditions: Value,
     mode: Mode,
+    /// Sin él, queda como estaba
+    trusted: Option<bool>,
     /// De qué solicitud del honeypot salió: así Garita aprende la regla
     #[serde(default)]
     from: Option<FromHoneypot>,
@@ -353,6 +356,12 @@ struct SetMember {
 struct Remove {
     app: String,
     id: String,
+}
+#[derive(Deserialize)]
+struct SetTurns {
+    app: String,
+    #[serde(flatten)]
+    turns: Turns,
 }
 #[derive(Deserialize)]
 struct SetTraps {
@@ -668,7 +677,7 @@ impl Admin {
             "set-custom" | "remove-custom" => match own.custom.iter().find(|c| c.id == id) {
                 Some(c) => {
                     target.clone_from(&c.name);
-                    json!({ "name": c.name, "mode": c.mode, "code": c.code })
+                    json!({ "name": c.name, "mode": c.mode, "code": c.code, "for_trusted": c.trusted })
                 }
                 None => {
                     target.clear();
@@ -731,6 +740,10 @@ impl Admin {
             }
             "set-normal" => json!({ "normal": own.normal.contains(id) }),
             "set-traps" => json!({ "traps": own.traps }),
+            "set-turns" => {
+                target = rules::RACE.into();
+                json!({ "turn_by": own.turns.by, "shared": own.turns.shared, "linger": own.turns.linger })
+            }
             "set-honeypot" => json!({ "routes": own.honeypot }),
             "clear-honeypot" => json!({ "visits": self.engine.honeypot.count(app) }),
             "set-route" => {
@@ -1018,6 +1031,17 @@ impl Admin {
                 Ok(json!({}))
             }
             "set-traps" => self.set_traps(read(body)?),
+            "set-turns" => {
+                let SetTurns { app, turns } = read(body)?;
+                self.known(&app)?;
+                if turns.linger >= Turns::MOST {
+                    return Err(BAD);
+                }
+                let mut store = self.engine.store();
+                store.state.apps.entry(app).or_default().turns = turns;
+                store.touch();
+                Ok(json!({}))
+            }
             "honeypot" => self.honeypot(read(body)?),
             "honeypot-visit" => {
                 let input: OneVisit = read(body)?;
@@ -1943,12 +1967,15 @@ impl Admin {
             return Err((StatusCode::BAD_REQUEST, "Ya hay demasiadas reglas"));
         }
         let (id, code) = (input.id.unwrap_or_else(crate::random::<4>), input.code);
+        let old = own.custom.iter().find(|c| c.id == id);
+        let trusted = input.trusted.unwrap_or(old.is_some_and(|c| c.trusted));
         let rule = Custom {
             id: id.clone(),
             name,
             code: code.clone(),
             conditions: input.conditions,
             mode: input.mode,
+            trusted,
             at: now(),
         };
         match own.custom.iter_mut().find(|c| c.id == id) {
@@ -2616,7 +2643,7 @@ impl Admin {
         let custom: Vec<_> = settings
             .custom
             .iter()
-            .map(|c| json!({ "id": c.id, "name": c.name, "code": c.code, "conditions": c.conditions, "mode": c.mode, "count": seen.get(c.name.as_str()).copied().unwrap_or(0), "failing": self.engine.scripts.failure(&c.id) }))
+            .map(|c| json!({ "id": c.id, "name": c.name, "code": c.code, "conditions": c.conditions, "mode": c.mode, "trusted": c.trusted, "count": seen.get(c.name.as_str()).copied().unwrap_or(0), "failing": self.engine.scripts.failure(&c.id) }))
             .collect();
         let strikes = |id: &str| {
             rules::amount_of(id).map(|a| {
@@ -2630,7 +2657,7 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "code": self.engine.hooks.functions(app), "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "turns": settings.turns, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "code": self.engine.hooks.functions(app), "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
     }
 }
 

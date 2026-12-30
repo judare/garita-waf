@@ -25,12 +25,13 @@ use crate::{
     stats::{Done, Seen, Stats, clip, device_of, route_of},
     store::{
         self, Access, AccountBlock, Action, AppSettings, Block, DAY, Event, HOUR, MINUTE, Store,
-        now,
+        Turns, now,
     },
     tools::Scene,
 };
 use hyper::HeaderMap;
 use ipnet::IpNet;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -45,8 +46,6 @@ const EVENTS_PER_MINUTE: u32 = 20;
 /// Cuántas, y lo de las demás que cuentan algo: `rules::AMOUNTS`.
 /// En 20 días de tráfico real ninguna persona llegó ahí; a una app que falla le pasa siempre en las mismas rutas.
 const WANDER_WINDOW: u64 = 5 * MINUTE;
-/// Quien corta antes de la respuesta no suelta el turno: la app puede seguir trabajando.
-const ABANDONED: u64 = 10_000;
 /// Las IP que se recuerdan de cada proyecto para saber si está caído.
 const MAX_HEALTH: usize = 5_000;
 /// Las últimas IP de una cuenta que se recuerdan, o más si su regla cuenta más.
@@ -96,8 +95,8 @@ struct Memory {
     tokens: HashMap<(String, IpNet), (u64, HashSet<u64>)>,
     /// (proyecto, usuario) → de dónde ha llegado en la última hora
     places: HashMap<(String, String), Vec<Seat>>,
-    /// (proyecto, usuario, ruta) → hasta cuándo está ocupada; `u64::MAX` = hasta que responda la app
-    turns: HashMap<(String, String, String), u64>,
+    /// (proyecto, usuario o cliente, ruta) → quién tiene el turno; sin ruta, vale en todas
+    turns: HashMap<TurnKey, Held>,
     /// Consultas de nginx de este minuto: al pasar a `index.html` repite la misma
     asked: HashMap<String, Verdict>,
     /// Las que rechazó `consult` y nginx todavía no trae de vuelta (`refused`)
@@ -338,6 +337,7 @@ struct Special {
     body: Option<Mode>,
     skip: Vec<String>,
     single: bool,
+    parallel: bool,
     max_mb: Option<u32>,
 }
 
@@ -395,6 +395,7 @@ fn special(own: &AppSettings, r: &Request) -> Special {
         }
         all.off |= s.off;
         all.single |= s.single;
+        all.parallel |= s.parallel;
         all.max_mb = s.max_mb.or(all.max_mb);
         all.mode = s.mode.or(all.mode);
         all.body = s.body.or(all.body);
@@ -499,26 +500,53 @@ pub struct Entered {
     pub count: Option<u32>,
 }
 
-/// El turno de una cuenta en una ruta: se suelta cuando la app responde.
+/// Donde quedan los turnos mientras se le pasa el puesto a otro.
+const TURNS: &str = "turns.json";
+
+fn left_turns(dir: &std::path::Path) -> HashMap<TurnKey, Held> {
+    let path = dir.join(TURNS);
+    let read = std::fs::read(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    let turns: Option<Vec<(TurnKey, Held)>> =
+        read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    turns.unwrap_or_default().into_iter().collect()
+}
+
+type TurnKey = (String, String, String);
+
+/// Quién tiene un turno.
+#[derive(Clone, Serialize, Deserialize)]
+struct Held {
+    /// Para que el que ya venció no suelte el del siguiente
+    id: String,
+    since: u64,
+    until: u64,
+    route: String,
+    ip: IpAddr,
+}
+
+/// El turno de una cuenta. Si no se suelta (la app no respondió, o quien pedía cortó: puede seguir trabajando), vence
+/// solo a los `Turns::MOST` segundos de tomado.
+#[must_use]
 pub struct Turn {
     engine: Arc<Engine>,
-    key: (String, String, String),
-    answered: bool,
+    key: TurnKey,
+    id: String,
+    /// Lo que sigue ocupado después de responder, en milisegundos
+    linger: u64,
 }
 
 impl Turn {
-    pub fn release(mut self) {
-        self.answered = true;
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
+    /// `done` = la app la atendió. Si no, repetirla no hace daño y no hay que esperar.
+    pub fn release(self, done: bool) {
         let mut memory = lock(&self.engine.memory);
-        if self.answered {
+        let Some(held) = memory.turns.get_mut(&self.key).filter(|h| h.id == self.id) else {
+            return;
+        };
+        if done && self.linger > 0 {
+            held.until = now() + self.linger;
+        } else {
             memory.turns.remove(&self.key);
-        } else if let Some(until) = memory.turns.get_mut(&self.key) {
-            *until = now() + ABANDONED;
         }
     }
 }
@@ -556,6 +584,10 @@ impl Engine {
         }
         let ids = config.apps.iter().map(|a| a.id.as_str());
         let secrets = Arc::new(Secrets::open(&config.data_dir, ids));
+        let memory = Memory {
+            turns: left_turns(&config.data_dir),
+            ..Memory::default()
+        };
         Self {
             scripts,
             hooks,
@@ -572,7 +604,7 @@ impl Engine {
             config,
             builtin,
             store: Mutex::new(store),
-            memory: Mutex::default(),
+            memory: Mutex::new(memory),
             stats: Mutex::new(stats),
             behavior: Mutex::new(behavior),
         }
@@ -1230,7 +1262,7 @@ impl Engine {
         // las propias que no miran el cuerpo; en un sitio estático el cuerpo no llega: van todas
         let early = r.app.upstream.is_some().then_some(false);
         let custom = timed(rules::CUSTOM, || {
-            self.custom(r, client, &policy, early, None, count)
+            self.custom(r, client, &policy, early, None, false, count)
         });
         if let Some(found) = custom {
             if found.stopped {
@@ -1503,48 +1535,102 @@ impl Engine {
         })
     }
 
-    /// Justo antes de pasarla a la app: ¿este usuario tiene otra igual en curso, desde donde sea? Solo cuenta lo que
-    /// cambia datos, y cada ruta aparte: una página pide varias cosas a la vez.
+    /// Justo antes de pasarla a la app: ¿hay otra en curso del mismo usuario o cliente (`Turns`), desde donde sea? Solo
+    /// cuenta lo que cambia datos. También para los de confianza: esto pone orden, no desconfía de nadie.
     pub fn turn(self: &Arc<Self>, r: &Request) -> Result<Option<Turn>, (Verdict, Seen)> {
         let _meter = self.costs.start(&r.app.id, false);
         timed(rules::RACE, || self.take_turn(r))
     }
 
+    /// Al que sigue (`handoff.rs`) se le dejan los turnos: lo que está en curso lo termina este, y mientras tanto no
+    /// puede entrar otra. Los que este suelte ya no los ve: vencen solos.
+    pub fn leave_turns(&self) -> std::io::Result<()> {
+        let turns: Vec<_> = lock(&self.memory).turns.clone().into_iter().collect();
+        store::replace(
+            &self.config.data_dir.join(TURNS),
+            &serde_json::to_vec(&turns)?,
+        )
+    }
+
     fn take_turn(self: &Arc<Self>, r: &Request) -> Result<Option<Turn>, (Verdict, Seen)> {
-        let user = r.session.account().and_then(|a| a.who.user_id.clone());
-        let Some(user) = user.filter(|_| !["GET", "HEAD", "OPTIONS"].contains(&r.method)) else {
+        if ["GET", "HEAD", "OPTIONS"].contains(&r.method) {
+            return Ok(None);
+        }
+        let Some(account) = r.session.account() else {
             return Ok(None);
         };
         let policy = self.policy(r);
-        let client = ip::client_net(r.ip);
         // nunca en todas: solo en las rutas que alguien eligió
-        let mode = if policy.route.single {
+        let parallel = account.limits.parallel;
+        let mode = if policy.route.single && !(policy.route.parallel && parallel) {
             policy.rule(rules::RACE, rules::IDENTITY)
         } else {
             Mode::Off
         };
-        if [policy.project, mode].contains(&Mode::Off) || self.is_friend(r, &client) {
+        if [policy.project, mode].contains(&Mode::Off) {
             return Ok(None);
         }
-        let route = route_of(r.method, r.uri).to_ascii_lowercase();
-        let route = route.trim_end_matches('/').to_string();
-        let key = (r.app.id.clone(), user, route);
-        {
+        let turns = {
+            let store = self.store();
+            let own = store.state.apps.get(&r.app.id);
+            own.map(|o| o.turns).unwrap_or_default()
+        };
+        // sin cliente no hay a quién más juntar
+        let owner = match (turns.by, &account.who.customer_id, &account.who.user_id) {
+            (Reach::Customer, Some(id), _) => format!("customer {id}"),
+            (_, _, Some(id)) => format!("user {id}"),
+            _ => return Ok(None),
+        };
+        let route = route_of(r.method, r.uri);
+        let place = if turns.shared {
+            String::new()
+        } else {
+            let route = route.to_ascii_lowercase();
+            route.trim_end_matches('/').to_string()
+        };
+        let key = (r.app.id.clone(), owner, place);
+        let at = now();
+        let busy = {
             let mut memory = lock(&self.memory);
-            let at = now();
-            if memory.turns.get(&key).is_none_or(|until| *until <= at) {
-                memory.turns.insert(key.clone(), u64::MAX);
-                return Ok(Some(Turn {
-                    engine: self.clone(),
-                    key,
-                    answered: false,
-                }));
+            match memory.turns.get(&key).filter(|h| h.until > at) {
+                Some(held) => held.clone(),
+                None => {
+                    let id = crate::random::<8>();
+                    let held = Held {
+                        id: id.clone(),
+                        since: at,
+                        until: at + u64::from(Turns::MOST) * 1000,
+                        route,
+                        ip: r.ip,
+                    };
+                    memory.turns.insert(key.clone(), held);
+                    return Ok(Some(Turn {
+                        engine: self.clone(),
+                        key,
+                        id,
+                        // una integración manda la siguiente apenas le responden
+                        linger: if parallel {
+                            0
+                        } else {
+                            u64::from(turns.linger) * 1000
+                        },
+                    }));
+                }
             }
-        }
+        };
         let act = mode.when(policy.project.stops());
         let deny = act.stops();
         let (id, kind) = (rules::RACE, rules::IDENTITY);
-        self.from(r, client, id, kind, "account", "", act);
+        // cuál la tenía ocupada: un doble toque es la misma ruta; dos cosas distintas, no
+        let mut sample = format!(
+            "{} · {} s",
+            clip(&busy.route, 120),
+            (at - busy.since) / 1000
+        );
+        if !r.app.private {
+            sample.push_str(&format!(" · {}", busy.ip));
+        }
+        self.from(r, ip::client_net(r.ip), id, kind, "account", &sample, act);
         if deny {
             let mut store = self.store();
             let hour = store.state.traffic.entry(now() / HOUR).or_default();
@@ -1676,6 +1762,7 @@ impl Engine {
         policy: &Policy,
         which: Option<bool>,
         body: Option<&[u8]>,
+        friend: bool,
         requests: u32,
     ) -> Option<Seen> {
         let set = self.scripts.of(&r.app.id)?;
@@ -1688,11 +1775,14 @@ impl Engine {
         request["body"] = json!(body.map(String::from_utf8_lossy));
         request["requests"] = json!(requests);
         let mut seen = None;
-        for said in self.scripts.run(self.scene(r), &set, which, &request) {
+        for said in self
+            .scripts
+            .run(self.scene(r), &set, which, friend, &request)
+        {
             let stopped = said.act != Act::Log && policy.project.stops();
             let action = match said.act {
                 _ if !stopped => Action::Monitored,
-                Act::Ban => Action::Blocked,
+                Act::Ban if !friend => Action::Blocked,
                 _ => Action::Denied,
             };
             // el motivo puede traer lo que un proyecto privado no guarda
@@ -1775,17 +1865,26 @@ impl Engine {
     /// Las reglas propias que miran el cuerpo, cuando ya llegó o se sabe que no se puede leer.
     pub fn check_custom(&self, r: &Request, body: Option<&[u8]>) -> Option<(Verdict, Seen)> {
         // casi nunca hay: sin ellas no se calcula nada
-        self.scripts.of(&r.app.id).filter(|s| s.any(true))?;
+        let set = self.scripts.of(&r.app.id).filter(|s| s.any(true))?;
         let _meter = self.costs.start(&r.app.id, false);
         let policy = self.policy(r);
         let client = ip::client_net(r.ip);
-        if policy.project == Mode::Off || self.is_friend(r, &client) {
+        let friend = self.is_friend(r, &client);
+        if policy.project == Mode::Off || friend && !set.for_friends() {
             return None;
         }
         let key = (r.app.id.clone(), client);
         let requests = lock(&self.memory).requests.get(&key).copied();
         let seen = timed(rules::CUSTOM, || {
-            self.custom(r, client, &policy, Some(true), body, requests.unwrap_or(0))
+            self.custom(
+                r,
+                client,
+                &policy,
+                Some(true),
+                body,
+                friend,
+                requests.unwrap_or(0),
+            )
         })?;
         self.found_late(&r.app.id, seen.stopped);
         let verdict = if seen.stopped {
@@ -2303,7 +2402,7 @@ impl Engine {
             memory.events.clear();
             memory.asked.clear();
             memory.refused.clear();
-            memory.turns.retain(|_, until| *until > now());
+            memory.turns.retain(|_, held| held.until > now());
             memory
                 .wander
                 .retain(|_, w| now() - w.since <= WANDER_WINDOW);
@@ -2712,7 +2811,11 @@ pub mod tests {
             }),
             block: None,
             limit: None,
-            limits: Limits { requests, attacks },
+            limits: Limits {
+                requests,
+                attacks,
+                ..Limits::default()
+            },
             shown: json!({}),
             fields: vec![],
         }))
@@ -3441,6 +3544,7 @@ pub mod tests {
             code: code.into(),
             conditions: Value::Null,
             mode: Mode::Block,
+            trusted: false,
             at: 0,
         };
         e.scripts.set("a", &[custom]);
@@ -3468,6 +3572,7 @@ pub mod tests {
             code: code.into(),
             conditions: Value::Null,
             mode,
+            trusted: false,
             at: 0,
         };
         let put = |list: Vec<store::Custom>| e.scripts.set("a", &list);
@@ -3515,6 +3620,23 @@ pub mod tests {
         );
         assert!(e.check_custom(&r, Some(b"{\"monto\":1}")).is_none());
         assert!(e.check_custom(&r, None).is_none());
+
+        // a los de confianza solo los detiene la que también es para ellos, y nunca los bloquea
+        let close = |trusted| store::Custom {
+            trusted,
+            ..custom("pausa", "return ban('pausa')", Mode::Block)
+        };
+        let friend = Request {
+            ip: "9.9.9.9".parse().unwrap(),
+            session: Session::None,
+            ..r
+        };
+        e.scripts.set("a", &[close(false)]);
+        assert!(e.check_custom(&friend, None).is_none());
+        e.scripts.set("a", &[close(true)]);
+        assert_eq!(e.check(&friend).0, Verdict::Pass);
+        assert_eq!(e.check_custom(&friend, None).unwrap().0, Verdict::Deny);
+        assert!(e.store().state.blocks.is_empty());
     }
 
     #[test]

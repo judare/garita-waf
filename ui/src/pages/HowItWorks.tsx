@@ -178,7 +178,7 @@ function stagesOf(p: Project, value: Rules): Stage[] {
         ...(p.body !== 'off' && inBody.length ? [{ icon: 'body', title: tr('Ataques en datos', 'Attacks in data'), about: tr('Formularios, JSON y texto, hasta 1 MB. Solo si trae algo.', 'Forms, JSON and text, up to 1 MB. Only when it brings something.'), chips: byKind(inBody, top), code: '403' }] : []),
         ...ruled(files, { icon: 'file', title: tr('Archivos', 'Files'), about: tr('Mira el nombre y el comienzo de cada uno mientras sube.', 'Looks at the name and the start of each one while it uploads.'), code: '403' }),
         ...mine(true),
-        ...ruled(value.single.length ? id('account-race') : [], { alone: true, icon: 'identity', title: tr('Una a la vez', 'One at a time'), sub: plural(value.single.length, tr('ruta', 'route'), tr('rutas', 'routes')), about: tr(`En ${plural(value.single.length, 'ruta', 'rutas')}: espera a que termine la anterior del mismo usuario.`, `On ${plural(value.single.length, 'route', 'routes')}: waits for the same user's previous one to finish.`), code: '429' }),
+        ...ruled(value.single.length ? id('account-race') : [], { alone: true, icon: 'identity', title: tr('Una a la vez', 'One at a time'), sub: plural(value.single.length, tr('ruta', 'route'), tr('rutas', 'routes')), about: tr(`En ${plural(value.single.length, 'ruta', 'rutas')}: no entra otra ${value.turns?.by === 'customer' ? 'del mismo cliente' : 'del mismo usuario'} hasta que termine la anterior.`, `On ${plural(value.single.length, 'route', 'routes')}: no other one from the same ${value.turns?.by === 'customer' ? 'customer' : 'user'} gets in until the previous one finishes.`), code: '429' }),
       ],
     })
   }

@@ -1013,7 +1013,7 @@ pub struct AccountRule {
     pub mode: Mode,
 }
 
-/// Un usuario con dos solicitudes iguales a la vez (condición de carrera).
+/// Dos solicitudes a la vez de un usuario o de un cliente (condición de carrera).
 pub const RACE: &str = "account-race";
 
 pub static ACCOUNTS: [AccountRule; 6] = [
@@ -1047,9 +1047,9 @@ pub static ACCOUNTS: [AccountRule; 6] = [
     },
     AccountRule {
         id: RACE,
-        needs: &["userId"],
+        needs: &["userId", "customerId"],
         about: "Solicitudes a la vez",
-        detail: "Condiciones de carrera: en las rutas que elijas, un usuario no puede mandar otra hasta que termine la anterior, desde cualquier IP",
+        detail: "Condiciones de carrera: en las rutas que elijas, un usuario o un cliente no puede mandar otra hasta que termine la anterior, desde cualquier IP",
         // solo vale en las rutas con `RouteSettings::single`
         mode: Mode::Off,
     },

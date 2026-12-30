@@ -86,7 +86,7 @@ It only works where the WAF is the proxy (`upstream`), not on a static site.
 | `riskReasons` | no | Why, in a few words |
 | `block` | no | The reason (text) or `true`: the WAF answers 403 |
 | `limitPerMinute` | no | Requests per minute for the whole customer (or the user, if there is no customer), adding up its IPs. Over it, 429 |
-| `limits` | no | Its own limits, instead of the project's. `{ "requestsPerMinute": 200, "attacksBeforeBlock": 2 }`; `false` removes the cap. What is missing stays as in the project |
+| `limits` | no | Its own limits, instead of the project's. `{ "requestsPerMinute": 200, "attacksBeforeBlock": 2 }`; `false` removes the cap. With `"parallel": true` it is an integration: see "Simultaneous requests". What is missing stays as in the project |
 | `ttlSeconds` | no | How long the answer lasts: 300 by default, 6 hours at most. A `found: false` lasts 1 minute at most |
 | `extra` | no | An object with whatever is specific to the project, only for rules |
 
@@ -122,7 +122,7 @@ The WAF answers 404 to anyone asking for that route from outside. The secret is 
 - `limits.requestsPerMinute` is counted per IP and, separately, adding up all of its customer's. Going over it is the "Flooding" rule: depending on its mode, it blocks for 24 hours or answers 429. `limitPerMinute` is something else: it only answers 429.
 - `limits.attacksBeforeBlock` is how many doubtful attacks in an hour block, in the body too. With `false` they are rejected, but neither the IP nor the account gets blocked for them: use it only with your own accounts.
 - The first request of each token waits for the answer: the route should take a few milliseconds.
-- With the project in `monitor`, everything about accounts only logs. None of it applies to trusted IPs.
+- With the project in `monitor`, everything about accounts only logs. None of it applies to trusted IPs, except "Simultaneous requests".
 - With `private = true` the account reaches the rules, but is neither kept nor shown.
 
 ## Rules that turn on by themselves
@@ -135,7 +135,7 @@ Each one shows up in Rules › Accounts once the app has sent the value it uses.
 | High risk | `risk: "high"` | Rejects |
 | One user in several countries | `userId` | Rejects if in the last hour they came from 2 countries or more. VPN and Tor do not count |
 | One user from many IPs | `userId` | Rejects over 10 IPs in an hour |
-| Simultaneous requests | `userId` | Only on the routes you choose: 429 to the second one until the app answers the first |
+| Simultaneous requests | `userId` or `customerId` | Only on the routes you choose: 429 to the second one until the app answers the first |
 | Trying tokens | nothing else | 20 different ones in `Authorization` that open no session and that your app answers with 401 or 403, in 5 minutes: no more get in until those end. The cookie and the URL do not count |
 
 On "Block", the IP is also kept out for 24 hours on that project, and its accounts with it (see below).
@@ -148,8 +148,12 @@ The numbers in these rules (countries, IPs, tokens) can be changed in Rules, nex
 
 Against race conditions: sending ten withdrawals at once so they all see the same balance. It comes off and applies to no route until you choose it in Rules › Accounts.
 
-- Counts per user and route, from any IP. Reading (`GET`) never waits.
-- The turn is released when the app starts answering. Whoever disconnects earlier loses it for 10 seconds: the app may still be working.
+- The turn belongs to one user on each route, from any IP. On that same sheet it can belong to **the whole customer**, and be **one for all** the chosen routes: that way a payment also makes a withdrawal wait. Reading (`GET`) never waits.
+- The turn is released when the app starts answering or, against double taps, the seconds you say after that. With a 503, or if the app does not answer, it is released at once: it was not served.
+- Whoever disconnects before the answer does not release it: the app may still be working. No turn lasts more than 60 seconds.
+- An integration (`limits.parallel: true`) does not wait those seconds. And on the routes marked "Except integrations" it sends several at once.
+- It applies to trusted IPs and accounts too.
+- It sends no alerts, unless "Scans too" is on: anyone double taps. Attacks shows which route held the turn.
 - Do not use it where your page sends several at once to the same route.
 - It helps, but does not replace the lock in your database: if the WAF does not know whose session it is, it does not apply.
 

@@ -55,7 +55,7 @@ To change the request or the response, and not just decide whether it gets in, t
 - 10 ms and 16 MB for all the rules of a request, 20,000 characters per rule and 50 rules per project.
 - If the rule fails or takes too long, **the request gets in** and the panel warns you. A rule never takes the site down.
 - A rule that mentions `body` or `data` runs once the body has arrived; the others, before. Do not mention them if you do not use them.
-- They do not run for trusted IPs, IPs already blocked, or routes that have "Custom rule" under Exceptions.
+- They do not run for trusted IPs or accounts, unless "Trusted ones too" is on (`trusted: true`), IPs already blocked, or routes that have "Custom rule" under Exceptions.
 - Avoid regular expressions with nested repetition, such as `(a+)+`.
 
 ## How to do it well

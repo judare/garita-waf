@@ -86,7 +86,7 @@ Solo sirve donde el WAF es el proxy (`upstream`), no en un sitio estático.
 | `riskReasons` | no | Por qué, en palabras cortas |
 | `block` | no | El motivo (texto) o `true`: el WAF responde 403 |
 | `limitPerMinute` | no | Solicitudes por minuto de todo el cliente (o del usuario, si no hay cliente), sumando sus IP. Al pasarlo, 429 |
-| `limits` | no | Sus propios límites, en vez de los del proyecto. `{ "requestsPerMinute": 200, "attacksBeforeBlock": 2 }`; `false` quita el tope. Lo que no venga queda como en el proyecto |
+| `limits` | no | Sus propios límites, en vez de los del proyecto. `{ "requestsPerMinute": 200, "attacksBeforeBlock": 2 }`; `false` quita el tope. Con `"parallel": true` es una integración: ver "Solicitudes a la vez". Lo que no venga queda como en el proyecto |
 | `ttlSeconds` | no | Cuánto vale la respuesta: 300 por defecto, máximo 6 horas. Un `found: false` vale a lo sumo 1 minuto |
 | `extra` | no | Un objeto con lo propio del proyecto, solo para las reglas |
 
@@ -122,7 +122,7 @@ El WAF responde 404 a quien pida esa ruta desde afuera. Aun así el secreto es n
 - `limits.requestsPerMinute` se cuenta por IP y, aparte, sumando todas las de su cliente. Pasarlo es la regla "Exceso": según su modo, bloquea por 24 horas o responde 429. `limitPerMinute` es otra cosa: solo responde 429.
 - `limits.attacksBeforeBlock` es cuántos ataques dudosos en una hora bloquean, también en el cuerpo. Con `false` se rechazan, pero ni la IP ni la cuenta quedan bloqueadas por ellos: úsalo solo con cuentas propias.
 - La primera solicitud de cada token espera la respuesta: la ruta debe tardar pocos milisegundos.
-- Con el proyecto en `monitor`, todo lo de cuentas solo registra. Nada de esto aplica a IP de confianza.
+- Con el proyecto en `monitor`, todo lo de cuentas solo registra. Nada de esto aplica a IP de confianza, salvo "Solicitudes a la vez".
 - Con `private = true` la cuenta llega a las reglas, pero no se guarda ni se muestra.
 
 ## Reglas que se prenden solas
@@ -135,7 +135,7 @@ En Reglas › Cuentas sale cada una cuando la app ya mandó el dato que usa. Emp
 | Riesgo alto | `risk: "high"` | Rechaza |
 | Un usuario en varios países | `userId` | Rechaza si en la última hora entró desde 2 países o más. No cuenta VPN ni Tor |
 | Un usuario desde muchas IP | `userId` | Rechaza si pasa de 10 IP en una hora |
-| Solicitudes a la vez | `userId` | Solo en las rutas que elijas: 429 a la segunda mientras la app no responda la primera |
+| Solicitudes a la vez | `userId` o `customerId` | Solo en las rutas que elijas: 429 a la segunda mientras la app no responda la primera |
 | Probar tokens | nada más | 20 distintos en `Authorization` que no abren sesión y a los que tu app responde 401 o 403, en 5 minutos: no pasa ninguno más hasta que terminen. La cookie y la dirección no cuentan |
 
 En "Bloquear", además, la IP queda por fuera 24 horas en ese proyecto, y con ella sus cuentas (ver abajo).
@@ -148,8 +148,12 @@ Los números de estas reglas (países, IP, tokens) se cambian en Reglas, al lado
 
 Contra condiciones de carrera: mandar diez retiros juntos para que todos vean el mismo saldo. Viene apagada y no vale en ninguna ruta hasta que la elijas en Reglas › Cuentas.
 
-- Cuenta por usuario y ruta, desde cualquier IP. Leer (`GET`) nunca espera.
-- El turno se suelta cuando la app empieza a responder. Quien corta antes lo pierde 10 segundos: la app puede seguir trabajando.
+- El turno es de un usuario en cada ruta, desde cualquier IP. En esa misma hoja puede ser de **todo el cliente**, y **uno solo para todas** las rutas elegidas: así un pago también hace esperar un retiro. Leer (`GET`) nunca espera.
+- El turno se suelta cuando la app empieza a responder o, contra el doble toque, los segundos que digas después. Con un 503, o si la app no contesta, se suelta de una: no la atendió.
+- Quien corta antes de la respuesta no lo suelta: la app puede seguir trabajando. Ningún turno dura más de 60 segundos.
+- Una integración (`limits.parallel: true`) no espera esos segundos. Y en las rutas marcadas "Menos integraciones" manda varias a la vez.
+- También vale para IP y cuentas de confianza.
+- No manda avisos, salvo con "También escaneos": un doble toque lo hace cualquiera. En Ataques queda cuál ruta tenía el turno.
 - No la pongas donde tu página pide varias a la vez a la misma ruta.
 - Es una ayuda, no reemplaza el candado en la base de datos: si el WAF no sabe de quién es la sesión, no la aplica.
 

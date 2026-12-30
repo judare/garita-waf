@@ -10,7 +10,7 @@ process.title = "garita-test-handoff";
 const WAF = process.argv[2];
 const dir = mkdtempSync(join(tmpdir(), "handoff-"));
 const config = join(dir, "waf.toml"), bin = join(dir, "bin"), called = join(dir, "systemctl.log");
-const write = (name, more = "") => writeFileSync(config, `proxy_listen="127.0.0.1:5890"\ncheck_listen="127.0.0.1:5891"\ndata_dir="${dir}/data"\nlists="${dir}"\n[[apps]]\nid="uno"\nname="${name}"\nhosts=["uno.co"${more}]\nupstream="127.0.0.1:5892"\n`);
+const write = (name, more = "") => writeFileSync(config, `proxy_listen="127.0.0.1:5890"\ncheck_listen="127.0.0.1:5891"\ndata_dir="${dir}/data"\nlists="${dir}"\n[[apps]]\nid="uno"\nname="${name}"\nhosts=["uno.co"${more}]\nupstream="127.0.0.1:5892"\n[apps.identity]\npath="/quien"\ntoken=["bearer"]\n`);
 write("Primero");
 mkdirSync(bin);
 writeFileSync(join(bin, "systemctl"), `#!/bin/sh\necho "$@" >> ${called}\n`);
@@ -25,6 +25,8 @@ const app = http.createServer(async (req, res) => {
     for (let i = 0; i < 15; i++) (res.write(`${i}\n`), await wait(200));
     return res.end();
   }
+  if (req.url === "/quien") return res.writeHead(200, { "content-type": "application/json" }).end('{"found":true,"userId":1}');
+  if (req.url === "/pago") await wait(2500);
   let size = 0;
   for await (const part of req) size += part.length;
   res.end(String(size));
@@ -36,9 +38,14 @@ app.on("upgrade", (_, socket) => {
 app.listen(5892, "127.0.0.1");
 
 let turn = 0;
-const once = (path, { body, host = "uno.co", ip = `7.0.0.${1 + (turn++ % 50)}` } = {}) =>
+const panel = (action, body) =>
+  new Promise((done, fail) => {
+    const headers = { host: "waf", "x-by": "prueba", "x-via": "cli", "x-client": "127.0.0.1" };
+    http.request({ socketPath: join(dir, "data/panel.sock"), path: `/${action}`, method: "POST", headers }, (res) => (res.resume(), done(res.statusCode))).on("error", fail).end(JSON.stringify({ app: "uno", ...body }));
+  });
+const once = (path, { body, token, host = "uno.co", ip = `7.0.0.${1 + (turn++ % 50)}` } = {}) =>
   new Promise((resolve, reject) => {
-    const headers = { host, "x-real-ip": ip, ...(body && { "content-type": "text/plain", "content-length": body.length }) };
+    const headers = { host, "x-real-ip": ip, ...(token && { authorization: `Bearer ${token}` }), ...(body && { "content-type": "text/plain", "content-length": body.length }) };
     const req = http.request({ host: "127.0.0.1", port: 5890, path, method: body ? "POST" : "GET", agent: false, headers }, async (res) => {
       let text = "";
       try {
@@ -104,6 +111,10 @@ try {
   socket.on("data", (d) => (echo += d)).on("error", () => {});
   socket.write("GET /ws HTTP/1.1\r\nHost: uno.co\r\nX-Real-IP: 7.0.0.2\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
   const long = once("/larga");
+  const settings = { limit: null, access: "all", off: false, groups: [], mode: null, body: null, skip: [], single: true };
+  await panel("set-route", { route: "POST /pago", settings });
+  await panel("set-rule", { id: "account-race", mode: "deny" });
+  const paying = once("/pago", { body: "1", token: "ana" });
   await wait(300);
   const before = await pids();
   write("Segundo", ',"dos.co"');
@@ -112,6 +123,9 @@ try {
   const after = await pids();
   ok("en ps se llama garita, el primero y el que sigue", (await Promise.all([first.pid, after[0]].map(named))).every((n) => n === `${join(bin, "garita")} ${config}`), await named(after[0]));
   ok("recibe otro proceso, y solo él", ready() === 2 && after.length === 1 && after[0] !== before[0], { before, after });
+  r = await once("/pago", { body: "1", token: "ana" });
+  ok("lo que está en curso con el de antes no deja entrar otra", r.status === 429, r.status);
+  ok("y termina bien", (await paying).status === 200);
   r = await once("/", { host: "dos.co" });
   ok("con la configuración nueva", r.status === 200, r);
   ok("sabe a quién se bloqueó", (await once("/", { ip: "31.0.0.1" })).status === 403);

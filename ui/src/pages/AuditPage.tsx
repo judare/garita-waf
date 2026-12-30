@@ -11,7 +11,7 @@ type Page = { entries: Audited[]; more: boolean; people: string[] }
 
 /** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
 const GROUPS: [string, string, string[]][] = [
-  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
+  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-turns', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
   ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account', 'import']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
   ['cases', tr('Casos', 'Cases'), ['set-case']],
@@ -22,6 +22,7 @@ const GROUPS: [string, string, string[]][] = [
 const FIELDS: Record<string, string> = {
   blocked: tr('Bloqueado', 'Blocked'),
   trusted: tr('De confianza', 'Trusted'),
+  for_trusted: tr('También a los de confianza', 'Trusted ones too'),
   until: tr('Hasta', 'Until'),
   rule: tr('Motivo', 'Reason'),
   note: tr('Nota', 'Note'),
@@ -57,6 +58,10 @@ const FIELDS: Record<string, string> = {
   groups: tr('Grupos', 'Groups'),
   skip: tr('No revisa', 'Skips'),
   single: tr('Una a la vez', 'One at a time'),
+  parallel: tr('Menos integraciones', 'Except integrations'),
+  turn_by: tr('Un turno por', 'One turn per'),
+  shared: tr('El mismo en todas las rutas', 'The same on every route'),
+  linger: tr('Segundos después de responder', 'Seconds after the answer'),
   closed: tr('Resuelto', 'Resolved'),
   cases: tr('Resueltos de esa IP', 'Resolved from that IP'),
 }
@@ -69,6 +74,7 @@ function show(field: string, v: unknown): string {
   if (v === false) return 'No'
   if (v === null || v === undefined || v === '') return field === 'limit' ? tr('El del proyecto', "The project's") : '—'
   if (Array.isArray(v)) return v.length ? v.map((x) => (field === 'countries' ? country(String(x)) : field === 'skip' ? kindName(String(x)) : String(x))).join(', ') : tr('Ninguno', 'None')
+  if (field === 'turn_by') return v === 'customer' ? tr('Cliente', 'Customer') : tr('Usuario', 'User')
   if (field === 'on_failure') return v === 'reject' ? tr('No pasa', 'Rejected') : tr('Pasa', 'Gets in')
   if (field === 'block_reach') return v === 'customer' ? tr('El cliente completo', 'The whole customer') : tr('Los usuarios de esa IP', 'The users on that IP')
   if (field === 'at') return fullDate(Number(v))
@@ -116,6 +122,8 @@ function done(e: Audited): string {
       return now('crowd') === '' ? tr('Sacó de su grupo a', 'Took out of its group') : now('crowd') ? tr('Movió de grupo a', 'Moved to another group') : tr('Dejó que la red decida el grupo de', 'Let the network decide the group of')
     case 'set-case':
       return now('closed') === true || Number(now('cases')) > 0 ? tr('Cerró el caso', 'Closed the case') : now('closed') === false || now('cases') === 0 ? tr('Abrió otra vez el caso', 'Reopened the case') : tr('Dejó una nota en', 'Left a note on')
+    case 'set-turns':
+      return tr('Cambió cómo se turnan', 'Changed how they take turns')
     case 'set-traps':
       return tr('Cambió las rutas trampa', 'Changed the trap paths')
     case 'set-honeypot':
@@ -275,7 +283,7 @@ function Entries({ app, several, find, setFind }: { app: string; several: boolea
   const target = (e: Audited) => {
     if (e.action === 'set-country') return country(e.target)
     if (e.action === 'set-network') return e.target.replace(/^isp:/, '')
-    if (e.action !== 'set-rule' && e.action !== 'set-amount') return e.target
+    if (!['set-rule', 'set-amount', 'set-turns'].includes(e.action)) return e.target
     const rule = rules?.rules.find((r) => r.id === e.target)
     return rule && rule.kind !== e.target ? (kindName(rule.kind) === rule.kind ? rule.about : `${kindName(rule.kind)}: ${rule.about}`) : ruleName(e.target)
   }

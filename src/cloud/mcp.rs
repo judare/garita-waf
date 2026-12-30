@@ -439,6 +439,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "name": text("Shown in Attacks"),
                 "code": text("Body of the JavaScript function (see rule_guide)"),
                 "mode": one_of(&MODES, "Default monitor"),
+                "trusted": flag("Runs for trusted IPs and accounts too: to really pause something"),
             }),
             &[],
         ),
@@ -455,6 +456,17 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             true,
             json!({ "traps": texts("/old/export, or /old/* for a folder") }),
             &["traps"],
+        ),
+        set(
+            "set_turns",
+            "How requests take turns on the routes with `single` (rule `account-race`). It replaces the three values.",
+            true,
+            json!({
+                "by": by(),
+                "shared": flag("One turn for all those routes together, instead of one on each"),
+                "linger": number("Seconds the turn stays taken after the app answers, against double taps. 0 to 59"),
+            }),
+            &["by"],
         ),
         set(
             "set_honeypot_routes",
@@ -492,7 +504,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "mode": one_of(&["block", "deny", "monitor", "off", "project"], "project = like the project"),
                 "body": one_of(&["block", "deny", "monitor", "off", "project"], "The same, for request bodies"),
                 "skip": texts("Kinds of rules not to check here"),
-                "single": flag("One request at a time per user"),
+                "single": flag("One request at a time, with the rule `account-race` on; set_turns says who waits for whom"),
+                "parallel": flag("With `single`: accounts the app answers with `limits.parallel` do not wait here"),
             }),
             &["route"],
         ),
@@ -868,6 +881,12 @@ impl Call<'_> {
                 self.ask("set-traps", json!({ "traps": args.get("traps") }))
                     .await
             }
+            "set_turns" => {
+                let linger = args.get("linger").as_u64().unwrap_or(0);
+                let body =
+                    json!({ "by": args.get("by"), "shared": args.yes("shared"), "linger": linger });
+                self.ask("set-turns", body).await
+            }
             "set_honeypot_routes" => {
                 self.ask("set-honeypot", json!({ "routes": args.get("routes") }))
                     .await
@@ -903,7 +922,7 @@ impl Call<'_> {
             "" => json!({ "mode": "monitor" }),
             id => self.mine("rules", "custom", id).await?,
         };
-        for name in ["name", "mode", "code"] {
+        for name in ["name", "mode", "code", "trusted"] {
             if let Some(value) = args.0.get(name) {
                 rule[name] = value.clone();
             }
@@ -913,7 +932,7 @@ impl Call<'_> {
             rule["conditions"] = Value::Null;
         }
         let mut body = json!({});
-        for name in ["id", "name", "mode", "code", "conditions"] {
+        for name in ["id", "name", "mode", "code", "conditions", "trusted"] {
             body[name] = rule[name].clone();
         }
         self.ask("set-custom", body).await
@@ -968,6 +987,7 @@ impl Call<'_> {
         }
         for name in [
             "limit", "max_mb", "off", "access", "groups", "mode", "body", "skip", "single",
+            "parallel",
         ] {
             if let Some(value) = args.0.get(name) {
                 let normal =

@@ -203,6 +203,9 @@ pub struct AppSettings {
     pub honeypot: Vec<String>,
     /// `POST /v1/auth/*` → lo especial de esa ruta
     pub routes: BTreeMap<String, RouteSettings>,
+    /// Cómo se turnan en las rutas con `RouteSettings::single`
+    #[serde(skip_serializing_if = "Turns::is_normal")]
+    pub turns: Turns,
     pub custom: Vec<Custom>,
     /// El código del proyecto (`hooks.rs`)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -221,6 +224,27 @@ pub struct AppSettings {
     pub fields: BTreeSet<String>,
 }
 
+/// La regla `rules::RACE`: quién espera a quién, y cuánto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Turns {
+    /// Un turno por usuario, o uno solo para toda la gente del cliente
+    pub by: Reach,
+    /// El mismo turno en todas las rutas elegidas, y no uno en cada una
+    pub shared: bool,
+    /// Segundos que sigue ocupado después de responder: contra el doble toque
+    pub linger: u32,
+}
+
+impl Turns {
+    /// Lo que puede durar un turno, responda o no la app, en segundos.
+    pub const MOST: u32 = 60;
+
+    fn is_normal(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Lo que el proyecto le hace a cada petición y a cada respuesta.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Code {
@@ -237,6 +261,9 @@ pub struct Custom {
     pub code: String,
     /// Las condiciones de donde el panel sacó el código; `null` si se escribió a mano
     pub conditions: serde_json::Value,
+    /// También a los de confianza: para pausar algo de verdad
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trusted: bool,
     pub mode: Mode,
     pub at: u64,
 }
@@ -268,8 +295,11 @@ pub struct RouteSettings {
     pub body: Option<Mode>,
     /// Lo que no se le revisa (`rules::skippable`)
     pub skip: Vec<String>,
-    /// Aquí vale la regla `rules::RACE`: una a la vez por usuario
+    /// Aquí vale la regla `rules::RACE`: una a la vez
     pub single: bool,
+    /// Menos para las cuentas que la app deja mandar varias (`limits.parallel`)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub parallel: bool,
     /// Lo que puede medir el cuerpo aquí, en MB. Con él vale siempre, esté como esté la regla `rules::SIZE`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_mb: Option<u32>,

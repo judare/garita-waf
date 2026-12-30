@@ -51,8 +51,10 @@ impl Settings {
             // cada uno sale una sola vez
             "fields" => true,
             "custom" | "behavior" => e.action != Action::Monitored,
+            // un doble toque lo hace cualquiera
             "identity" => {
-                e.rule == rules::TOKENS || (e.rule == rules::RACE && e.action != Action::Monitored)
+                e.rule == rules::TOKENS
+                    || (self.all && e.rule == rules::RACE && e.action != Action::Monitored)
             }
             "errors" => e.action == Action::Blocked,
             // de lo mucho que pasa ahí, solo lo que vale la pena

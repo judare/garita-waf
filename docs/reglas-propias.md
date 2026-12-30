@@ -55,7 +55,7 @@ Para cambiar la solicitud o la respuesta, y no solo decidir si entra, está el [
 - 10 ms y 16 MB para todas las reglas de una solicitud, 20.000 caracteres por regla y 50 reglas por proyecto.
 - Si la regla falla o se demora, **la solicitud pasa** y el panel avisa. Una regla nunca tumba el sitio.
 - Una regla que menciona `body` o `data` corre cuando ya llegó el cuerpo; las demás, antes. No los menciones si no los usas.
-- No corren para IP de confianza, IP ya bloqueadas, ni rutas que tengan "Regla propia" en "No revisar aquí".
+- No corren para IP ni cuentas de confianza, salvo con "También a los de confianza" (`trusted: true`), IP ya bloqueadas, ni rutas que tengan "Regla propia" en "No revisar aquí".
 - Evita expresiones regulares con repeticiones anidadas, como `(a+)+`.
 
 ## Cómo hacerla bien

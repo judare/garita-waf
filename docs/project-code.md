@@ -56,6 +56,7 @@ The same as in a rule (`method`, `url`, `path`, `query`, `headers`, `userAgent`,
 | | |
 | --- | --- |
 | `blocked-ip` | The IP is blocked |
+| `off` | The route is off (Routes) |
 | `blocked-account` | The user or customer is blocked |
 | `identity-failed` | Nobody could say whose session it is, and the project rejects in that case |
 | `code-failed` | `onRequest` failed, and the project rejects in that case |

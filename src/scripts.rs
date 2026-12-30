@@ -108,6 +108,8 @@ struct Rule {
     mode: Mode,
     /// Mira el cuerpo: solo se puede correr cuando ya llegó
     body: bool,
+    /// Vale también para los de confianza. Corre al final, como las que miran el cuerpo: antes, ellos no se revisan
+    trusted: bool,
 }
 
 /// Las reglas de un proyecto que no están apagadas.
@@ -121,6 +123,11 @@ impl Set {
     /// ¿Alguna mira el cuerpo (`true`) o no lo mira (`false`)?
     pub fn any(&self, body: bool) -> bool {
         self.rules.iter().any(|r| r.body == body)
+    }
+
+    /// ¿Alguna vale también para los de confianza?
+    pub fn for_friends(&self) -> bool {
+        self.rules.iter().any(|r| r.trusted)
     }
 }
 
@@ -344,7 +351,8 @@ impl Scripts {
                 name: c.name.clone(),
                 code: c.code.clone(),
                 mode: c.mode,
-                body: BODY.is_match(&c.code),
+                body: c.trusted || BODY.is_match(&c.code),
+                trusted: c.trusted,
             })
             .collect();
         let version = VERSION.fetch_add(1, Ordering::Relaxed);
@@ -366,11 +374,20 @@ impl Scripts {
         self.failing().remove(id);
     }
 
-    /// Corre las reglas que miran el cuerpo (`body = Some(true)`), las que no, o todas (`None`).
-    pub fn run(&self, scene: Scene, set: &Set, body: Option<bool>, request: &Value) -> Vec<Said> {
+    /// Corre las reglas que miran el cuerpo (`body = Some(true)`), las que no, o todas (`None`). A un amigo, solo las que
+    /// también son para él.
+    pub fn run(
+        &self,
+        scene: Scene,
+        set: &Set,
+        body: Option<bool>,
+        friend: bool,
+        request: &Value,
+    ) -> Vec<Said> {
         let app = &scene.app.clone();
         let wanted: Vec<usize> = (0..set.rules.len())
             .filter(|i| body.is_none_or(|b| set.rules[*i].body == b))
+            .filter(|i| !friend || set.rules[*i].trusted)
             .collect();
         if wanted.is_empty() {
             return vec![];
@@ -523,6 +540,7 @@ mod tests {
             code: code.into(),
             conditions: Value::Null,
             mode,
+            trusted: false,
             at: 0,
         };
         let run = |body| {
@@ -531,7 +549,7 @@ mod tests {
                 app: "a".into(),
                 ..Scene::default()
             };
-            s.run(scene, &set, body, &request("/", Some("{}")))
+            s.run(scene, &set, body, false, &request("/", Some("{}")))
         };
         s.set("a", &[rule("return block('uno')", Mode::Block)]);
         assert_eq!(run(Some(false))[0].reason, "uno");

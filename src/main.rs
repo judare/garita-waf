@@ -259,6 +259,9 @@ async fn serve(path: &str) -> Result<(), String> {
         }
         if why == Why::Hand {
             let path = path.to_string();
+            if let Err(e) = engine.leave_turns() {
+                eprintln!("{{\"level\":\"error\",\"msg\":\"no se pasaron los turnos: {e}\"}}");
+            }
             let given = match kept {
                 true => tokio::task::spawn_blocking(move || handoff::give(&path))
                     .await

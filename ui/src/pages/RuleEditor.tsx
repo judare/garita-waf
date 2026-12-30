@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import { canEdit, api, type Custom, type Fault, type Mode, type Trial } from '../api'
 import { ago, deviceName, number, plural } from '../format'
-import { act, Box, Countries, Field, Ip, Locked, MainButton, Mono, NameInput, Part, Segmented, Sheet, TextButton, TextMenu, toast } from '../kit'
+import { act, Box, Countries, Field, Hint, Ip, Locked, MainButton, Mono, NameInput, Part, Segmented, Sheet, Switch, TextButton, TextMenu, toast } from '../kit'
 import {
   ACCOUNT_STARTS,
   EMPTY,
@@ -65,6 +65,7 @@ export function RuleEditor(p: { app: string; fields: string[] | null; rule: Cust
   const [conditions, setConditions] = useState<Conditions>(rule?.conditions ?? p.start?.conditions ?? EMPTY)
   const [code, setCode] = useState(rule?.code ?? '')
   const [mode, setMode] = useState<Mode>(rule?.mode ?? (p.start ? 'monitor' : 'block'))
+  const [trusted, setTrusted] = useState(!!rule?.trusted)
   const [fault, setFault] = useState<Fault | null>(null)
   const [trial, setTrial] = useState<Trial | null>(null)
   const [busy, setBusy] = useState(false)
@@ -100,7 +101,7 @@ export function RuleEditor(p: { app: string; fields: string[] | null; rule: Cust
     setBusy(false)
   }
   const save = () =>
-    send('set-custom', { id: rule?.id, name, conditions: way === 'code' ? null : conditions, mode, from: p.start?.from }, () => {
+    send('set-custom', { id: rule?.id, name, conditions: way === 'code' ? null : conditions, mode, trusted, from: p.start?.from }, () => {
       toast(tr('Regla guardada', 'Rule saved'))
       p.onDone()
       p.onClose()
@@ -185,6 +186,12 @@ export function RuleEditor(p: { app: string; fields: string[] | null; rule: Cust
                 ? tr('Nunca rechaza: lo que encuentre queda en Ataques. Buena para empezar.', 'Never rejects: what it finds goes to Attacks. A good way to start.')
                 : tr('No se ejecuta.', 'Does not run.')}
           </p>
+          <Locked>
+            <div className="mt-2 flex items-center gap-1 px-1 text-[14px]">
+              <Switch on={trusted} onChange={setTrusted}>{tr('También a los de confianza', 'Trusted ones too')}</Switch>
+              <Hint label={tr('También a los de confianza', 'Trusted ones too')}>{tr('A ellos casi nada los detiene. Préndelo para pausar algo de verdad.', 'Almost nothing stops them. Turn it on to really pause something.')}</Hint>
+            </div>
+          </Locked>
         </Part>
       </div>
     </Sheet>

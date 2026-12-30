@@ -56,6 +56,7 @@ Lo mismo que en una regla (`method`, `url`, `path`, `query`, `headers`, `userAge
 | | |
 | --- | --- |
 | `blocked-ip` | La IP está bloqueada |
+| `off` | La ruta está apagada (Rutas) |
 | `blocked-account` | El usuario o el cliente está bloqueado |
 | `identity-failed` | No se supo de quién es la sesión, y el proyecto rechaza en ese caso |
 | `code-failed` | Falló `onRequest`, y el proyecto rechaza en ese caso |

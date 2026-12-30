@@ -395,14 +395,14 @@ impl Proxy {
             }
             Err((verdict, found)) => return End::waf(found, refuse(verdict, html)),
         };
-        let answered = || {
+        let answered = |done| {
             if let Some(turn) = turn {
-                turn.release();
+                turn.release(done);
             }
         };
 
         let Ok(target) = format!("http://{upstream}{uri}").parse::<Uri>() else {
-            answered();
+            answered(false);
             return End::plain(
                 seen,
                 full(StatusCode::BAD_REQUEST, "text/plain", "Bad request\n"),
@@ -434,17 +434,19 @@ impl Proxy {
                 }
             };
             if verdict != Verdict::Pass {
-                answered();
+                answered(false);
                 return self.turn_away(check, found, verdict, read.as_deref()).await;
             }
             seen = found;
         }
         let mut res = match sent {
             Ok(res) => {
-                answered();
+                // con 503 la app dice que no la atendió
+                answered(res.status() != StatusCode::SERVICE_UNAVAILABLE);
                 res
             }
             Err(err) => {
+                answered(false);
                 eprintln!(
                     "{{\"level\":\"error\",\"app\":\"{}\",\"msg\":\"upstream: {err}\"}}",
                     app.id

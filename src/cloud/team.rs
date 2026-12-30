@@ -90,7 +90,7 @@ const READS: [&str; 21] = [
     "traffic",
     "trusted",
 ];
-const EDITS: [&str; 28] = [
+const EDITS: [&str; 29] = [
     "block",
     "block-account",
     "clear-honeypot",
@@ -115,6 +115,7 @@ const EDITS: [&str; 28] = [
     "set-route",
     "set-rule",
     "set-traps",
+    "set-turns",
     "trust",
     "trust-account",
     // corre código en el servidor

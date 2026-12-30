@@ -136,6 +136,7 @@ const EN: Record<string, string> = {
   'Esa sugerencia ya no está': 'That suggestion is gone',
   'El servidor no la recibió: puede que ya haya una regla con ese nombre, o demasiadas': 'The server did not take it: there may already be a rule with that name, or too many',
   'Solicitudes a la vez': 'Simultaneous requests',
+  'Condiciones de carrera: en las rutas que elijas, un usuario o un cliente no puede mandar otra hasta que termine la anterior, desde cualquier IP': 'Race conditions: on the routes you choose, a user or a customer cannot send another one until the previous one finishes, from any IP',
   'Condiciones de carrera: en las rutas que elijas, un usuario no puede mandar otra hasta que termine la anterior, desde cualquier IP': 'Race conditions: on the routes you choose, a user cannot send another one until the previous one finishes, from any IP',
   'Ya hay demasiadas cuentas de confianza': 'There are already too many trusted accounts',
   'Probar tokens': 'Trying tokens',

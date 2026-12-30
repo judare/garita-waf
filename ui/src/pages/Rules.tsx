@@ -507,6 +507,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
       {single && (
         <Single
           app={app}
+          turns={value.turns}
           mode={rules.find((r) => r.id === 'account-race')?.mode ?? 'off'}
           onMode={(m) => void setRules(rules.filter((r) => r.id === 'account-race'), m)}
           onChange={() => void reload()}

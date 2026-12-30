@@ -20,6 +20,8 @@ const PEOPLE = {
   rica: { userId: 5, userName: "Rica", customerId: "c5", risk: "high", riskReasons: ["nueva"], staff: false },
   viajera: { userId: 6, customerId: "c6" },
   vieja: { userId: 4, customerId: "c4", block: "Cerrada", ttlSeconds: 1 },
+  caro: { userId: 11, customerId: "c1" },
+  robot: { userId: 12, customerId: "c12", limits: { parallel: true } },
   tope: { userId: 3, customerId: "c3", limitPerMinute: 3 },
 };
 async function whoIs(req, res) {
@@ -40,7 +42,7 @@ const app = http.createServer(async (req, res) => {
     return res.end();
   }
   if (req.url === "/interna/quien") return whoIs(req, res);
-  if (/^\/e(401|403|500)/.test(req.url)) {
+  if (/^\/e(401|403|500|503)/.test(req.url)) {
     for await (const _ of req);
     return res.writeHead(+req.url.slice(2, 5)).end();
   }
@@ -252,6 +254,33 @@ try {
       setTimeout(() => req.destroy(new Error("corta")), 100);
     });
     ok("cortar antes de la respuesta no suelta el turno", (await send("ana", "31.6.1.2")) === 429);
+    // un solo turno para todo el cliente, en todas las rutas elegidas
+    const turns = (set) => api("set-turns", { app: "who", by: "customer", shared: true, linger: 0, ...set }, token).then((x) => x.status);
+    const route = (path, set) => api("set-route", { app: "who", route: `POST ${path}`, settings: set && { ...one, ...set } }, token);
+    ok("turnos: lo que no sirve se rechaza", (await turns({ linger: 60 })) === 400 && (await turns({ by: "otro" })) === 400 && (await api("set-turns", { app: "no", by: "user" }, token)).status === 400);
+    ok("turnos: por cliente y para todas", (await turns({})) === 200 && JSON.stringify((await mineOf("rules", {})).turns) === '{"by":"customer","linger":0,"shared":true}');
+    await Promise.all([route("/pagar/a", {}), route("/pagar/b", { parallel: true }), route("/e503", {})]);
+    const now = (list) => Promise.all(list.map(([who, ip, path]) => send(who, ip, path)));
+    await Promise.all(["ana", "caro", "robot", "viajera"].map((who) => as(who, { ip: "31.6.3.1" })));
+    const mixed = await now([["ana", "31.6.3.1", "/pagar/a"], ["caro", "31.6.3.2", "/pagar/b"], ["caro", "31.6.3.3", "/pagar/a"], ["viajera", "31.6.3.1", "/pagar/a"]]);
+    ok("turnos: una sola del cliente, sea quien sea y donde sea", mixed.slice(0, 3).filter((x) => x === 200).length === 1 && mixed[3] === 200, String(mixed));
+    ok("turnos: Ataques dice cuál lo tenía", (await mineOf("events", { q: "caro" })).events.concat((await mineOf("events", {})).events).some((x) => x.rule === "account-race" && /^POST \/pagar\/[ab] · 0 s · 31\.6\.3\.\d$/.test(x.sample)));
+    await turns({ linger: 1 });
+    ok("turnos: sigue ocupado un rato después de responder", (await send("ana", "31.6.3.1", "/pagar/a")) === 200 && (await send("caro", "31.6.3.2", "/pagar/b")) === 429);
+    await new Promise((r) => setTimeout(r, 1050));
+    ok("turnos: y se libera", (await send("caro", "31.6.3.2", "/pagar/b")) === 200);
+    await new Promise((r) => setTimeout(r, 1050));
+    ok("turnos: con 503 se libera de una", (await send("ana", "31.6.3.1", "/e503")) === 503 && (await send("ana", "31.6.3.1", "/pagar/a")) === 200);
+    const robots = await now([["robot", "31.6.3.1", "/pagar/b"], ["robot", "31.6.3.2", "/pagar/b"], ["robot", "31.6.3.3", "/pagar/b"]]);
+    ok("turnos: una integración manda varias donde se puede", robots.every((x) => x === 200), String(robots));
+    const strict = await now([["robot", "31.6.3.1", "/pagar/a"], ["robot", "31.6.3.2", "/pagar/a"]]);
+    ok("turnos: donde no, de a una y sin la espera de después", String(strict.sort()) === "200,429" && (await send("robot", "31.6.3.2", "/pagar/a")) === 200, String(strict));
+    await api("trust-account", { app: "who", by: "customer", id: "c1", note: "" }, token);
+    await new Promise((r) => setTimeout(r, 1050));
+    ok("turnos: la confianza también espera", String((await now([["ana", "31.6.3.1", "/pagar/a"], ["caro", "31.6.3.2", "/pagar/a"]])).sort()) === "200,429");
+    await api("distrust-account", { app: "who", by: "customer", id: "c1" }, token);
+    await turns({ by: "user", shared: false });
+    await Promise.all(["/pagar/a", "/pagar/b", "/e503"].map((path) => route(path, null)));
     await api("set-route", { app: "who", route: "POST /pagar", settings: null }, token);
     ok("sin rutas elegidas no vale en ninguna", (await Promise.all([1, 2, 3].map((i) => send("viajera", `31.6.2.${i}`)))).every((x) => x === 200));
     await set("account-race", "off");
