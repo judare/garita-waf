@@ -44,7 +44,11 @@ Hay que usar `return`: `block('x')` sin `return` no hace nada. El motivo se ve e
 | `user` | objeto o `null` | La cuenta, si el proyecto tiene `[identity]` ([`identidad.md`](identidad.md)): `userId`, `userName`, `customerId`, `customerName` (los id, siempre texto), `role`, `staff`, `risk`, `riskReasons` y `extra`. Usa `request.user?.customerId`. Al "Probar" en el panel, sin `extra` |
 | `session` | texto o `null` | `'valid'`, `'invalid'` (el token no abre sesión), `'unknown'` (no se pudo preguntar) o `null` sin token |
 
-Es de solo lectura. Es JavaScript moderno (QuickJS), pero **no hay** `fetch`, `require`, `setTimeout`, `console`, archivos ni memoria entre solicitudes: cada una se decide sola. Fecha: `new Date()` (UTC).
+Es de solo lectura. Es JavaScript moderno (QuickJS), pero **no hay** `fetch`, `require`, `setTimeout`, `console`, ni archivos. Fecha: `new Date()` (UTC).
+
+Lo único que pasa de una solicitud a otra es `memory` (por IP, usuario, cliente o una llave tuya, siempre con vencimiento): `memory.ip.add('intentos', 1, 600).total`. Cómo se usa: [`codigo.md`](codigo.md#memory). "Probar" usa una memoria vacía, y no cambia la de verdad.
+
+Para cambiar la solicitud o la respuesta, y no solo decidir si entra, está el [código del proyecto](codigo.md).
 
 ## Límites
 

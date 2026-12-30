@@ -1424,7 +1424,7 @@ export const Locked = ({ children }: { children: ReactNode }) => (
   </fieldset>
 )
 
-export const Setting = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Setting = ({ label, children }: { label: ReactNode; children: ReactNode }) => (
   <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1 text-[14px]">
     <span className="text-ink-3">{label}</span>
     {children}

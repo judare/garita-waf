@@ -6,7 +6,7 @@ use crate::{
     accounts::By,
     activity::Audit,
     alerts::{self, News},
-    config::Mode,
+    config::{Failure, Mode, Reach},
     identity::Who,
     ip,
     rules::{self, Kind, Part},
@@ -130,7 +130,7 @@ impl AccountBlock {
         }
     }
 
-    fn is(&self, app: &str, by: By, id: &str) -> bool {
+    pub fn is(&self, app: &str, by: By, id: &str) -> bool {
         self.app == app && self.by == by && self.id == id
     }
 }
@@ -191,6 +191,8 @@ pub struct AppSettings {
     pub mode: Option<Mode>,
     pub body: Option<Mode>,
     pub flood_per_minute: Option<u32>,
+    pub on_failure: Option<Failure>,
+    pub block_reach: Option<Reach>,
     /// Reglas cambiadas; las demás, como en `rules::default_mode`
     pub rules: HashMap<String, Mode>,
     /// Desde cuánto actúan las de `rules::AMOUNTS`, si se cambió
@@ -202,6 +204,9 @@ pub struct AppSettings {
     /// `POST /v1/auth/*` → lo especial de esa ruta
     pub routes: BTreeMap<String, RouteSettings>,
     pub custom: Vec<Custom>,
+    /// El código del proyecto (`hooks.rs`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
     /// Países de la regla `rules::COUNTRY`: los que no entran o, con `countries_only`, los únicos que entran
     pub countries: Vec<String>,
     pub countries_only: bool,
@@ -214,6 +219,14 @@ pub struct AppSettings {
     pub moved: BTreeMap<String, String>,
     /// Qué datos de la cuenta ha mandado la app (`identity::Account::fields`)
     pub fields: BTreeSet<String>,
+}
+
+/// Lo que el proyecto le hace a cada petición y a cada respuesta.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Code {
+    pub text: String,
+    pub on: bool,
+    pub at: u64,
 }
 
 /// Una regla escrita en el panel (`scripts.rs`).
@@ -460,9 +473,20 @@ impl Store {
     }
 
     /// Deja por fuera la cuenta que usa una IP bloqueada, mientras dure ese bloqueo. Con su usuario si se sabe, y si no
-    /// con su cliente: por uno no cae toda una empresa.
-    pub fn shut_with(&mut self, app: &str, who: &Who, net: IpNet, until: Option<u64>) {
-        let known = [By::User, By::Customer]
+    /// con su cliente: por uno no cae toda una empresa, salvo que el proyecto lo pida.
+    pub fn shut_with(
+        &mut self,
+        app: &str,
+        who: &Who,
+        reach: Reach,
+        net: IpNet,
+        until: Option<u64>,
+    ) {
+        let order = match reach {
+            Reach::User => [By::User, By::Customer],
+            Reach::Customer => [By::Customer, By::User],
+        };
+        let known = order
             .into_iter()
             .find_map(|by| Some((by, by.id(who)?.clone())));
         let Some((by, id)) = known else { return };

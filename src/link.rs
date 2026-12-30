@@ -313,6 +313,8 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
                 let Message::Text(text) = message? else { continue };
                 match serde_json::from_str(&text) {
                     Ok(Order::Ask { id, action, body, client, by, via }) => {
+                        // lo que solo se hace en el servidor no se puede pedir desde el cloud
+                        let via = if via == "cli" { "panel".into() } else { via };
                         let author = Author { by, via, ip: client };
                         let (say, few, data) = (say.clone(), few.clone(), data.to_path_buf());
                         tokio::spawn(async move {

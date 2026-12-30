@@ -1,10 +1,12 @@
 //! Reglas propias en JavaScript (QuickJS). Cada una es el cuerpo de una función que recibe `request` y puede devolver
-//! `block("motivo")`, `ban("motivo")`, `log("motivo")` o `true` (= `block`). No ven red, disco ni otras peticiones, y
-//! tienen tope de tiempo y memoria: una que falla o se demora se anota y la petición sigue.
+//! `block("motivo")`, `ban("motivo")`, `log("motivo")` o `true` (= `block`). No ven red ni disco, y de otras peticiones
+//! solo lo que guardaron en `memory`. Tienen tope de tiempo y memoria: una que falla o se demora se anota y la petición
+//! sigue.
 
 use crate::{
     config::Mode,
     store::{Custom, now},
+    tools::{self, Scene},
 };
 use regex::Regex;
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Object, Persistent, Runtime};
@@ -197,6 +199,9 @@ fn compile<'js>(ctx: &Ctx<'js>, code: &str) -> Result<Function<'js>, Fault> {
 fn load(runtime: &Runtime, version: u64, codes: &[&str]) -> Result<Loaded, Fault> {
     let context = Context::full(runtime).map_err(|e| plain(e.to_string()))?;
     let (build, run, rules) = context.with(|ctx| {
+        let own: Object = tools::install(&ctx).catch(&ctx).map_err(fault)?;
+        let memory: Object = own.get("memory").catch(&ctx).map_err(fault)?;
+        (ctx.globals().set("memory", memory).catch(&ctx)).map_err(fault)?;
         let tools: Object = ctx.eval(PRELUDE).catch(&ctx).map_err(fault)?;
         let tool = |name: &str| -> Result<Kept, Fault> {
             let f: Function = tools.get(name).catch(&ctx).map_err(fault)?;
@@ -289,10 +294,24 @@ pub fn rehearse(
     let loaded = load(&runtime, 0, &[code])?;
     let end = Instant::now() + total;
     let mut out = Vec::with_capacity(requests.len());
+    // la suya, que se bota al terminar: probar no cambia lo que recuerda el proyecto
+    let memory = Arc::default();
     for request in requests {
         if Instant::now() > end {
             break;
         }
+        let id = |name: &str| match &request["user"][name] {
+            Value::Null => None,
+            Value::String(id) => Some(id.clone()),
+            id => Some(id.to_string()),
+        };
+        tools::enter(Scene {
+            ip: request["ip"].as_str().unwrap_or_default().into(),
+            user: id("userId"),
+            client: id("customerId"),
+            memory: Arc::clone(&memory),
+            ..Scene::default()
+        });
         DEADLINE.set(Some(Instant::now() + TIME));
         loaded.play(
             &request.to_string(),
@@ -304,6 +323,7 @@ pub fn rehearse(
         );
     }
     DEADLINE.set(None);
+    tools::leave();
     Ok(out)
 }
 
@@ -347,7 +367,8 @@ impl Scripts {
     }
 
     /// Corre las reglas que miran el cuerpo (`body = Some(true)`), las que no, o todas (`None`).
-    pub fn run(&self, app: &str, set: &Set, body: Option<bool>, request: &Value) -> Vec<Said> {
+    pub fn run(&self, scene: Scene, set: &Set, body: Option<bool>, request: &Value) -> Vec<Said> {
+        let app = &scene.app.clone();
         let wanted: Vec<usize> = (0..set.rules.len())
             .filter(|i| body.is_none_or(|b| set.rules[*i].body == b))
             .collect();
@@ -355,6 +376,7 @@ impl Scripts {
             return vec![];
         }
         let mut said = vec![];
+        tools::enter(scene);
         DEADLINE.set(Some(Instant::now() + TIME));
         let done = ENGINE.with_borrow_mut(|engine| {
             let js = match engine {
@@ -505,7 +527,11 @@ mod tests {
         };
         let run = |body| {
             let set = s.of("a").unwrap();
-            s.run("a", &set, body, &request("/", Some("{}")))
+            let scene = Scene {
+                app: "a".into(),
+                ..Scene::default()
+            };
+            s.run(scene, &set, body, &request("/", Some("{}")))
         };
         s.set("a", &[rule("return block('uno')", Mode::Block)]);
         assert_eq!(run(Some(false))[0].reason, "uno");

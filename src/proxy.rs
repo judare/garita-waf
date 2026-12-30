@@ -1,9 +1,10 @@
 //! El proxy: revisa, y lo que pasa sigue intacto hacia el `upstream` (streaming y WebSocket incluidos).
 
 use crate::{
+    around::{Around, End},
     body::{self, Format},
     config::App,
-    engine::{Engine, Request as Check, Screen, Verdict},
+    engine::{Engine, Entered, Request as Check, Screen, Verdict},
     files::Scanner,
     honeypot::{self, Caller},
     identity::{self, Session},
@@ -17,6 +18,7 @@ use hyper::{
     HeaderMap, Request, Response, StatusCode, Uri,
     body::{Body, Frame, Incoming},
     header::{self, HeaderName, HeaderValue},
+    http::request::Parts,
     upgrade,
 };
 use hyper_util::{
@@ -31,8 +33,8 @@ use std::{
 
 pub type Out = Response<BoxBody<Bytes, hyper::Error>>;
 /// El del cliente, o el nuestro cuando se corta a la mitad.
-type Fault = Box<dyn std::error::Error + Send + Sync>;
-type ReqBody = BoxBody<Bytes, Fault>;
+pub(crate) type Fault = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type ReqBody = BoxBody<Bytes, Fault>;
 
 pub struct Proxy {
     pub engine: Arc<Engine>,
@@ -58,7 +60,7 @@ pub fn full(status: StatusCode, content_type: &'static str, body: impl Into<Byte
     res
 }
 
-fn text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+pub(crate) fn text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
     headers
         .get(name)
         .and_then(|v| v.to_str().ok())
@@ -160,8 +162,9 @@ impl Proxy {
             session: Session::None,
         };
         let sent = taste(req.into_body()).await;
-        self.turn_away(&check, &seen, Verdict::Deny, Some(&sent))
+        self.turn_away(&check, seen, Verdict::Deny, Some(&sent))
             .await
+            .res
     }
 
     pub async fn handle(&self, mut req: Request<Incoming>, peer: IpAddr) -> Out {
@@ -189,6 +192,8 @@ impl Proxy {
         // la petición se va hacia la app; estos se quedan para las reglas propias
         let headers = req.headers().clone();
         let html = wants_html(&headers);
+        // los que dejó el código del proyecto
+        let opened;
         let mut check = Check {
             app,
             ip,
@@ -208,51 +213,97 @@ impl Proxy {
             check.session = self.engine.session(&check).await;
         }
         self.engine.weigh(&check).await;
-        let (verdict, mut seen) = self.engine.check(&check);
-        // anota y responde: toda petición de un proyecto termina aquí
-        let end = |seen: Seen, res: Out| {
-            let ms = started.elapsed().as_millis() as u64;
-            let sends = crate::stats::format_of(text(res.headers(), "content-type"));
-            self.engine
-                .done(&check, seen, Some(res.status().as_u16()), Some(ms), sends);
-            res
-        };
-        if verdict != Verdict::Pass {
-            if !self.engine.lures(app) {
-                return end(seen, refuse(verdict, html));
+        let mut around = Around::new(&self.engine, &check);
+        let Entered {
+            verdict,
+            mut seen,
+            count,
+        } = self.engine.enter(&check);
+        let end = 'end: {
+            if verdict != Verdict::Pass {
+                if !self.engine.lures(app) {
+                    break 'end End::waf(seen, refuse(verdict, html));
+                }
+                let sent = taste(req.into_body()).await;
+                break 'end self.turn_away(&check, seen, verdict, Some(&sent)).await;
             }
-            let sent = taste(req.into_body()).await;
-            let res = self.turn_away(&check, &seen, verdict, Some(&sent)).await;
-            return end(seen, res);
-        }
-        if private {
-            return end(seen, answer(StatusCode::NOT_FOUND, html));
-        }
+            let upgrading = req.headers().contains_key(header::UPGRADE)
+                && text(req.headers(), "connection")
+                    .to_ascii_lowercase()
+                    .contains("upgrade");
+            let downstream = upgrading.then(|| upgrade::on(&mut req));
+            let (mut parts, body) = req.into_parts();
+            let mut body: ReqBody = body.map_err(Into::into).boxed();
+            if let Some(around) = around.as_mut().filter(|_| !private) {
+                let open = around.before(&check, &mut parts, body, upgrading, html);
+                body = match open.await {
+                    Ok(body) => body,
+                    Err(end) => {
+                        around.cut(count.is_none(), &end.seen);
+                        break 'end end;
+                    }
+                };
+                opened = parts.headers.clone();
+                check.headers = Some(&opened);
+            }
+            if let Some(count) = count {
+                let (verdict, found) = self.engine.inspect(&check, seen, count);
+                if verdict != Verdict::Pass {
+                    if !self.engine.lures(app) {
+                        break 'end End::waf(found, refuse(verdict, html));
+                    }
+                    let sent = taste(body).await;
+                    break 'end self.turn_away(&check, found, verdict, Some(&sent)).await;
+                }
+                seen = found;
+            }
+            if private {
+                break 'end End::plain(seen, answer(StatusCode::NOT_FOUND, html));
+            }
+            self.forward(&check, upstream, parts, body, downstream, seen)
+                .await
+        };
+        // toda petición de un proyecto termina aquí
+        let sends = crate::stats::format_of(text(end.res.headers(), "content-type"));
+        let (seen, res) = match around {
+            Some(around) => around.after(&check, end, html).await,
+            None => (end.seen, end.res),
+        };
+        let ms = started.elapsed().as_millis() as u64;
+        self.engine
+            .done(&check, seen, Some(res.status().as_u16()), Some(ms), sends);
+        res
+    }
 
-        let upgrading = req.headers().contains_key(header::UPGRADE)
-            && text(req.headers(), "connection")
-                .to_ascii_lowercase()
-                .contains("upgrade");
-        let downstream = upgrading.then(|| upgrade::on(&mut req));
-        let upgrade_to = upgrading
-            .then(|| req.headers().get(header::UPGRADE).cloned())
+    /// Mira el cuerpo y manda la petición a la app.
+    async fn forward(
+        &self,
+        check: &Check<'_>,
+        upstream: &str,
+        mut parts: Parts,
+        body: ReqBody,
+        downstream: Option<upgrade::OnUpgrade>,
+        mut seen: Seen,
+    ) -> End {
+        let (app, uri) = (check.app, check.uri);
+        let html = wants_html(&parts.headers);
+        let upgrade_to = (downstream.is_some())
+            .then(|| parts.headers.get(header::UPGRADE).cloned())
             .flatten();
-
-        let (mut parts, body) = req.into_parts();
         let mut read = None;
         // ¿`read` es todo el cuerpo?
         let mut complete = false;
-        let screen = self.engine.screen(&check).map(Arc::new);
+        let screen = self.engine.screen(check).map(Arc::new);
         // el que dice cuánto mide se decide sin leerlo; el que viene en trozos se cuenta mientras pasa
         let most = screen.as_ref().and_then(|s| s.most());
         let told = body.size_hint().exact();
         if let (Some((mb, act)), Some(size)) = (most, told)
             && size > u64::from(mb) * MB
         {
-            let (verdict, found) = self.engine.too_big(&check, mb, act);
+            let (verdict, found) = self.engine.too_big(check, mb, act);
             if verdict != Verdict::Pass {
                 drain(body);
-                return end(found, refuse(verdict, html));
+                return End::waf(found, refuse(verdict, html));
             }
             seen = found;
         }
@@ -266,12 +317,10 @@ impl Proxy {
                 Ok((start, body)) => {
                     let text = reader.text(&start);
                     let form = matches!(reader.format, Format::Form);
-                    if let Some((verdict, found)) = self.engine.check_body(&check, &text, form) {
+                    if let Some((verdict, found)) = self.engine.check_body(check, &text, form) {
                         if verdict != Verdict::Pass {
                             drain(body);
-                            let res = self.turn_away(&check, &found, verdict, Some(&start));
-                            let res = res.await;
-                            return end(found, res);
+                            return self.turn_away(check, found, verdict, Some(&start)).await;
                         }
                         seen = found;
                     }
@@ -286,12 +335,10 @@ impl Proxy {
                         None => s.embedded(&text),
                     });
                     if let (Some(hit), Some(screen)) = (hit, &screen) {
-                        let (verdict, found) = self.engine.found(&check, screen, hit);
+                        let (verdict, found) = self.engine.found(check, screen, hit);
                         if verdict != Verdict::Pass {
                             drain(body);
-                            let res = self.turn_away(&check, &found, verdict, Some(&start));
-                            let res = res.await;
-                            return end(found, res);
+                            return self.turn_away(check, found, verdict, Some(&start)).await;
                         }
                         seen = found;
                     }
@@ -309,7 +356,7 @@ impl Proxy {
                     }
                 }
                 Err(_) => {
-                    return end(
+                    return End::plain(
                         seen,
                         full(StatusCode::BAD_REQUEST, "text/plain", "Bad request\n"),
                     );
@@ -320,36 +367,33 @@ impl Proxy {
                 let kind = kind.split(';').next().unwrap_or("").trim();
                 let about = text(&parts.headers, "content-disposition");
                 let scanner = Scanner::whole(about, kind);
-                let body = body.map_err(Into::into);
                 match &screen {
                     Some(screen) => {
                         Guard::new(body, Some(scanner), 0, limit, screen, &late).boxed()
                     }
-                    None => body.boxed(),
+                    None => body,
                 }
             }
-            _ => body.map_err(Into::into).boxed(),
+            _ => body,
         };
         if let Some((verdict, found)) = self.engine.check_custom(
-            &check,
+            check,
             read.as_deref().map(|b| &b[..b.len().min(CUSTOM_BODY)]),
         ) {
             if verdict != Verdict::Pass {
-                let res = self.turn_away(&check, &found, verdict, read.as_deref());
-                let res = res.await;
-                return end(found, res);
+                return self.turn_away(check, found, verdict, read.as_deref()).await;
             }
             seen = found;
         }
 
         // el último paso antes de la app: lo rechazado no ocupa el turno
-        let turn = match self.engine.turn(&check) {
+        let turn = match self.engine.turn(check) {
             Ok(turn) => turn,
             Err((Verdict::Pass, found)) => {
                 seen = found;
                 None
             }
-            Err((verdict, found)) => return end(found, refuse(verdict, html)),
+            Err((verdict, found)) => return End::waf(found, refuse(verdict, html)),
         };
         let answered = || {
             if let Some(turn) = turn {
@@ -359,7 +403,7 @@ impl Proxy {
 
         let Ok(target) = format!("http://{upstream}{uri}").parse::<Uri>() else {
             answered();
-            return end(
+            return End::plain(
                 seen,
                 full(StatusCode::BAD_REQUEST, "text/plain", "Bad request\n"),
             );
@@ -367,6 +411,11 @@ impl Proxy {
         parts.uri = target;
         parts.version = hyper::Version::HTTP_11;
         strip_hop(&mut parts.headers);
+        if app.sign
+            && let Some(secret) = self.engine.identities.secret(&app.id)
+        {
+            sign(&mut parts.headers, secret);
+        }
         if let Some(protocol) = &upgrade_to {
             parts
                 .headers
@@ -378,17 +427,15 @@ impl Proxy {
         let late = lock(&late).take();
         if let (Some(late), Some(screen)) = (late, &screen) {
             let (verdict, found) = match late {
-                Found::Hit(hit) => self.engine.found(&check, screen, hit),
+                Found::Hit(hit) => self.engine.found(check, screen, hit),
                 Found::Big => {
                     let (mb, act) = most.unwrap_or((0, crate::config::Mode::Monitor));
-                    self.engine.too_big(&check, mb, act)
+                    self.engine.too_big(check, mb, act)
                 }
             };
             if verdict != Verdict::Pass {
                 answered();
-                let res = self.turn_away(&check, &found, verdict, read.as_deref());
-                let res = res.await;
-                return end(found, res);
+                return self.turn_away(check, found, verdict, read.as_deref()).await;
             }
             seen = found;
         }
@@ -402,7 +449,7 @@ impl Proxy {
                     "{{\"level\":\"error\",\"app\":\"{}\",\"msg\":\"upstream: {err}\"}}",
                     app.id
                 );
-                return end(seen, answer(StatusCode::BAD_GATEWAY, html));
+                return End::named(seen, answer(StatusCode::BAD_GATEWAY, html), "upstream");
             }
         };
         if res.status() == StatusCode::SWITCHING_PROTOCOLS {
@@ -422,23 +469,27 @@ impl Proxy {
         } else {
             strip_hop(res.headers_mut());
         }
-        if let Some((verdict, found)) = self.engine.absent(&check, res.status().as_u16()) {
+        if let Some((verdict, found)) = self.engine.absent(check, res.status().as_u16()) {
             if verdict != Verdict::Pass {
-                return end(found, refuse(verdict, html));
+                return End::waf(found, refuse(verdict, html));
             }
             seen = found;
         }
-        self.engine.wandered(&check, res.status().as_u16());
+        self.engine.wandered(check, res.status().as_u16());
         self.engine
-            .answered(&check, res.status().as_u16(), read.as_deref());
+            .answered(check, res.status().as_u16(), read.as_deref());
         if let Some(body) = read.as_deref().filter(|_| complete)
             && let Some(found) = self
                 .engine
-                .fields(&check, &seen, res.status().as_u16(), body)
+                .fields(check, &seen, res.status().as_u16(), body)
         {
             seen = found;
         }
-        end(seen, res.map(|b| b.boxed()))
+        let res = res.map(|b| b.boxed());
+        if res.status() == StatusCode::SWITCHING_PROTOCOLS {
+            return End::raw(seen, res);
+        }
+        End::app(seen, res)
     }
 
     /// Rechaza: con la página de siempre o, si al proyecto le sirve y a la petición le toca, con el honeypot. A la app no
@@ -446,17 +497,17 @@ impl Proxy {
     async fn turn_away(
         &self,
         check: &Check<'_>,
-        seen: &Seen,
+        seen: Seen,
         verdict: Verdict,
         sent: Option<&[u8]>,
-    ) -> Out {
+    ) -> End {
         let no_headers = HeaderMap::new();
         let headers = check.headers.unwrap_or(&no_headers);
-        let honest = || refuse(verdict, wants_html(headers));
+        let honest = |seen| End::waf(seen, refuse(verdict, wants_html(headers)));
         let body = sent.map(|b| &b[..b.len().min(honeypot::BODY)]);
         let read = body.and_then(|b| Some(body::reader(headers)?.text(b)));
-        let Some(bite) = self.engine.lure(check, seen, read.as_deref()) else {
-            return honest();
+        let Some(bite) = self.engine.lure(check, &seen, read.as_deref()) else {
+            return honest(seen);
         };
         let net = ip::client_net(check.ip);
         let slot = self.engine.honeypot.slot(net);
@@ -477,9 +528,9 @@ impl Proxy {
         };
         let said = self.engine.honeypot.answer(&caller, &bite, slot.is_some());
         let Some(said) = said else {
-            return honest();
+            return honest(seen);
         };
-        self.engine.sprung(check, seen, said.key, said.new);
+        self.engine.sprung(check, &seen, said.key, said.new);
         if slot.is_some() && !said.wait.is_zero() {
             // al apagar no se espera a nadie
             let mut closed = crate::drain::watch();
@@ -494,12 +545,12 @@ impl Proxy {
         // que ninguna caché le muestre esto a otra persona, ni un buscador lo guarde
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));
-        res
+        End::raw(seen, res)
     }
 }
 
 /// El comienzo de lo que manda alguien a quien ya se rechazó, sin esperarlo mucho; lo demás se bota.
-async fn taste(mut body: Incoming) -> Bytes {
+async fn taste<B: Body<Data = Bytes> + Unpin + Send + 'static>(mut body: B) -> Bytes {
     let mut start = BytesMut::new();
     let read = async {
         while start.len() < honeypot::BODY {
@@ -524,7 +575,7 @@ async fn taste(mut body: Incoming) -> Bytes {
 const CUSTOM_BODY: usize = 64 * 1024;
 
 /// Lee el comienzo del cuerpo (hasta `MAX_BODY`) y devuelve uno que vuelve a empezar desde ahí, sin perder nada.
-async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), Fault> {
+async fn peek(mut body: ReqBody) -> Result<(Bytes, ReqBody), Fault> {
     // con el tamaño conocido se respeta: sin él el upstream recibiría `chunked`
     let exact = body.size_hint().exact();
     let mut start = BytesMut::new();
@@ -559,7 +610,7 @@ async fn peek(mut body: Incoming) -> Result<(Bytes, ReqBody), Fault> {
             return;
         }
         while let Some(frame) = body.frame().await {
-            if tx.send(frame.map_err(Into::into)).await.is_err() {
+            if tx.send(frame).await.is_err() {
                 return;
             }
         }
@@ -603,7 +654,7 @@ fn lock(late: &Late) -> std::sync::MutexGuard<'_, Option<Found>> {
 }
 
 /// Termina de recibir lo que ya se rechazó: si se corta a la mitad, quien sube ve un error de red y no la respuesta.
-fn drain<B: Body + Unpin + Send + 'static>(mut body: B)
+pub(crate) fn drain<B: Body + Unpin + Send + 'static>(mut body: B)
 where
     B::Data: Send,
 {
@@ -769,13 +820,28 @@ fn strip_hop(headers: &mut HeaderMap) {
     }
 }
 
+/// Así la app sabe que pasó por aquí: de afuera nadie puede traer un `x-waf-…`.
+fn sign(headers: &mut HeaderMap, secret: &str) {
+    let forged: Vec<HeaderName> = (headers.keys())
+        .filter(|name| name.as_str().starts_with("x-waf-"))
+        .cloned()
+        .collect();
+    for name in forged {
+        headers.remove(name);
+    }
+    if let Ok(mut secret) = HeaderValue::from_str(secret) {
+        secret.set_sensitive(true);
+        headers.insert(identity::SECRET_HEADER, secret);
+    }
+}
+
 /// ¿Es alguien navegando? Lo demás (la app, un programa) espera JSON.
 fn wants_html(headers: &HeaderMap) -> bool {
     text(headers, "accept").contains("text/html")
 }
 
 /// Lo que ve quien visita cuando no hay página que mostrar, sin decir qué hay detrás.
-fn answer(status: StatusCode, html: bool) -> Out {
+pub(crate) fn answer(status: StatusCode, html: bool) -> Out {
     let (code, title, message) = match status.as_u16() {
         503 => (
             "unavailable",
@@ -840,7 +906,7 @@ fn say(status: StatusCode, html: bool, code: &str, title: &str, message: &str) -
 
 fn refuse(verdict: Verdict, html: bool) -> Out {
     let status = match verdict {
-        Verdict::Off => StatusCode::SERVICE_UNAVAILABLE,
+        Verdict::Off | Verdict::Unsure => StatusCode::SERVICE_UNAVAILABLE,
         Verdict::Big => StatusCode::PAYLOAD_TOO_LARGE,
         Verdict::Slow | Verdict::Wait | Verdict::Busy => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::FORBIDDEN,

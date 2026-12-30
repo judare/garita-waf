@@ -51,6 +51,8 @@ setup() {
   "$new/waf" check /etc/waf/waf.toml
   if [ -f /opt/waf/waf ]; then cp -p /opt/waf/waf /opt/waf/waf.prev; fi
   install -m 755 "$new/waf" /opt/waf/waf.new && mv /opt/waf/waf.new /opt/waf/waf
+  local same= gone=
+  if cmp -s "$new/waf.service" /etc/systemd/system/waf.service && systemctl is-active --quiet waf; then same=1; fi
   install -m 644 "$new"/waf*.service "$new"/waf*.timer /etc/systemd/system/
   install -m 755 "$new/project.sh" /opt/waf/project.sh
   # `sudo garita update`. Si ya hay otro programa con ese nombre, se respeta
@@ -60,17 +62,24 @@ setup() {
   if [ ! -f /opt/waf/lists/tor.txt ] || [ ! -f /opt/waf/lists/vpn-icloud.txt ]; then systemctl start waf-lists || echo "Falta alguna lista de Tor o VPN: esa regla no hace nada (journalctl -u waf-lists)" >&2; fi
   if [ ! -f /opt/waf/city.mmdb ] || [ ! -f /opt/waf/asn.mmdb ]; then systemctl start waf-geo || echo "Sin bases de ubicación: faltan el mapa, los países o los proveedores" >&2; fi
   systemctl enable --quiet waf
-  # deja de recibir y espera a que termine lo abierto; mientras, nginx va directo a cada app
-  if systemctl is-active --quiet waf; then /opt/waf/waf drain || true; fi
-  systemctl restart waf || true
-  if ! healthy; then
+  # el que corre le pasa sus puertos al nuevo. Si cambió el servicio, deja de recibir y espera a que termine lo abierto;
+  # mientras, nginx va directo a cada app
+  if [ -n "$same" ]; then /opt/waf/waf restart || gone=1
+  else
+    if systemctl is-active --quiet waf; then /opt/waf/waf drain || true; fi
+    systemctl restart waf || true
+  fi
+  if [ -n "$gone" ] || ! healthy; then
     echo "El nuevo no arranca" >&2
     journalctl -u waf -n 15 --no-pager >&2 || true
     if [ -f /opt/waf/waf.prev ]; then
       cp -p /opt/waf/waf.prev /opt/waf/waf.new && mv /opt/waf/waf.new /opt/waf/waf
-      # tras varios arranques fallidos systemd no deja intentar otro
-      systemctl reset-failed waf 2>/dev/null || true
-      systemctl restart waf || true
+      # si no alcanzó a cambiar de proceso, el anterior nunca dejó de recibir
+      if [ -z "$gone" ] || ! healthy; then
+        # tras varios arranques fallidos systemd no deja intentar otro
+        systemctl reset-failed waf 2>/dev/null || true
+        systemctl restart waf || true
+      fi
       if healthy; then echo "Volvió el anterior" >&2; else echo "El anterior tampoco arranca: journalctl -u waf" >&2; fi
     fi
     exit 1

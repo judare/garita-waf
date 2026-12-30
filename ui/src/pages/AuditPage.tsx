@@ -12,11 +12,11 @@ type Page = { entries: Audited[]; more: boolean; people: string[] }
 /** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
 const GROUPS: [string, string, string[]][] = [
   ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
-  ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account']],
+  ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account', 'import']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
   ['cases', tr('Casos', 'Cases'), ['set-case']],
   ['routes', tr('Rutas', 'Routes'), ['set-route']],
-  ['settings', tr('Ajustes', 'Settings'), ['set-app', 'set-alerts']],
+  ['settings', tr('Ajustes', 'Settings'), ['set-app', 'set-alerts', 'set-code', 'set-secret', 'forget']],
 ]
 
 const FIELDS: Record<string, string> = {
@@ -25,6 +25,8 @@ const FIELDS: Record<string, string> = {
   until: tr('Hasta', 'Until'),
   rule: tr('Motivo', 'Reason'),
   note: tr('Nota', 'Note'),
+  blocks: tr('Bloqueos', 'Blocks'),
+  trusts: tr('De confianza', 'Trusted'),
   ips: tr('También sus IP', 'Its IPs too'),
   name: tr('Nombre', 'Name'),
   full: tr('Entra a todo', 'Full access'),
@@ -32,6 +34,12 @@ const FIELDS: Record<string, string> = {
   mode: tr('Modo', 'Mode'),
   body: tr('Datos enviados', 'Request bodies'),
   flood_per_minute: tr('Límite por minuto', 'Limit per minute'),
+  on_failure: tr('Si algo falla', 'If something fails'),
+  block_reach: tr('El bloqueo se lleva a', 'A block takes'),
+  on: tr('Prendido', 'On'),
+  set: tr('Puesto', 'Set'),
+  at: tr('Cambió', 'Changed'),
+  items: tr('Tenía', 'It had'),
   countries: tr('Países', 'Countries'),
   countries_only: tr('Solo entran esos', 'Only those get in'),
   out: tr('Por fuera', 'Left out'),
@@ -61,6 +69,9 @@ function show(field: string, v: unknown): string {
   if (v === false) return 'No'
   if (v === null || v === undefined || v === '') return field === 'limit' ? tr('El del proyecto', "The project's") : '—'
   if (Array.isArray(v)) return v.length ? v.map((x) => (field === 'countries' ? country(String(x)) : field === 'skip' ? kindName(String(x)) : String(x))).join(', ') : tr('Ninguno', 'None')
+  if (field === 'on_failure') return v === 'reject' ? tr('No pasa', 'Rejected') : tr('Pasa', 'Gets in')
+  if (field === 'block_reach') return v === 'customer' ? tr('El cliente completo', 'The whole customer') : tr('Los usuarios de esa IP', 'The users on that IP')
+  if (field === 'at') return fullDate(Number(v))
   if (field === 'until') return v === 'forever' ? tr('Para siempre', 'Forever') : fullDate(Number(v))
   if (field === 'mode' || field === 'body') return MODES.find(([m]) => m === (v as Mode))?.[1] ?? String(v)
   if (field === 'access') return v === 'open' ? tr('Todo internet', 'The whole internet') : v === 'all' ? tr('Todos', 'Everyone') : tr('Solo de confianza', 'Trusted only')
@@ -117,6 +128,14 @@ function done(e: Audited): string {
       return now('out') ? tr('Dejó por fuera a', 'Left out') : tr('Dejó entrar a', 'Let in')
     case 'set-route':
       return tr('Cambió la ruta', 'Changed the route')
+    case 'set-code':
+      return tr('Cambió el código del proyecto', "Changed the project's code")
+    case 'set-secret':
+      return now('set') === false ? tr('Quitó el secreto', 'Removed the secret') : tr('Puso el secreto', 'Set the secret')
+    case 'forget':
+      return tr('Olvidó lo de', 'Forgot')
+    case 'import':
+      return tr('Trajo de otro WAF bloqueos y confianza', 'Brought blocks and trust from another WAF')
     case 'set-alerts':
       return tr('Cambió los avisos', 'Changed the alerts')
     default:

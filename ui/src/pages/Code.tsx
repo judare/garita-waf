@@ -8,7 +8,7 @@ import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, pl
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Fault } from '../api'
-import { FIELDS, TOOLS, userFields } from '../ruleCode'
+import { FIELDS, HOOK_TOOLS, TOOLS, userFields } from '../ruleCode'
 import { tr } from '../lang'
 
 export type CodeApi = { insert: (text: string) => void }
@@ -53,7 +53,7 @@ const theme = EditorView.theme(
   { dark: true },
 )
 
-function complete(c: CompletionContext, fields: string[] | null) {
+function complete(c: CompletionContext, fields: string[] | null, whole = false) {
   const user = c.matchBefore(/request\.user\??\.[\w.]*/)
   if (user)
     return {
@@ -74,7 +74,7 @@ function complete(c: CompletionContext, fields: string[] | null) {
     from: word.from,
     options: [
       { label: 'request', detail: tr('la solicitud', 'the request'), type: 'variable' },
-      ...TOOLS.map((f) => ({ label: f.name, apply: `${f.name}('')`, detail: f.about, type: 'function' })),
+      ...(whole ? HOOK_TOOLS.map((f) => ({ label: f.name, detail: f.about, type: 'function' })) : TOOLS.map((f) => ({ label: f.name, apply: `${f.name}('')`, detail: f.about, type: 'function' }))),
       ...['const', 'if', 'else', 'return', 'for', 'of', 'true', 'false', 'null'].map((label) => ({ label, type: 'keyword' })),
     ],
     validFor: /^\w*$/,
@@ -82,7 +82,7 @@ function complete(c: CompletionContext, fields: string[] | null) {
 }
 
 /** JavaScript con colores, autocompletar y el error en su línea. */
-export default function Code(p: { fields: string[] | null; value: string; onChange: (code: string) => void; fault: Fault | null; ref?: Ref<CodeApi> }) {
+export default function Code(p: { fields: string[] | null; /** El del proyecto, no una regla */ whole?: boolean; value: string; onChange: (code: string) => void; fault: Fault | null; ref?: Ref<CodeApi> }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   const props = useRef(p)
@@ -107,11 +107,11 @@ export default function Code(p: { fields: string[] | null; value: string; onChan
           highlightActiveLine(),
           javascript(),
           syntaxHighlighting(colors),
-          autocompletion({ override: [(c) => complete(c, props.current.fields)], icons: false }),
-          placeholder(tr("if (request.country === 'RU') return block('No atendemos ahí')", "if (request.country === 'RU') return block('We do not operate there')")),
+          autocompletion({ override: [(c) => complete(c, props.current.fields, props.current.whole)], icons: false }),
+          placeholder(props.current.whole ? 'export function onRequest(request) {\n}' : tr("if (request.country === 'RU') return block('No atendemos ahí')", "if (request.country === 'RU') return block('We do not operate there')")),
           keymap.of([...closeBracketsKeymap, ...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': tr('Código de la regla', 'Rule code') }),
+          EditorView.contentAttributes.of({ 'aria-label': props.current.whole ? tr('Código del proyecto', 'Project code') : tr('Código de la regla', 'Rule code') }),
           EditorView.updateListener.of((u) => u.docChanged && props.current.onChange(u.state.doc.toString())),
           theme,
         ],

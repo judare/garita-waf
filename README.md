@@ -64,7 +64,8 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 - **Honeypot** (`src/honeypot.rs`, `src/decoy.rs`): off by default, per project. On a static site it needs `waf-errors.conf` and `waf-error-page.conf` from 1.11.1 on: `garita update` does not touch the ones you have, so copy them from `deploy/nginx` and reload nginx. When it is on, every blocked IP, whatever rule blocked it, every clear attack and every IP rejected for its reputation get made-up answers instead of a 403: a fake `.env`, a WordPress login, a database error, the output of a command that never ran. Nothing reaches the app, nothing they send is ever executed, and answers are slow on purpose (64 at once at most). They are the same for one visitor and different for everyone else. Its own tab shows what each one was after, step by step: paths, headers, bodies up to 64 KB, commands, uploads and passwords tried (masked), for 30 days, only on your server; from any request you can start a rule. The keys in those fake files are decoys: whoever uses one, from any IP, is blocked and you get an email. You can add routes of your own that the honeypot answers without blocking. Someone on a blocked IP who is not attacking sees a plain 503, and only the path is kept. **While it is on, that server tells the cloud about attacks no rule knew, and the rules you make from them**, without IPs, domains or keys.
 - **Suggested rules** (`src/cloud/lessons.rs`): with what honeypots tell, whoever is in `reviewers` of `garita.toml` writes and publishes a rule. The owner and admins of each project see it in Rules as a suggestion, with its code; it reaches the server only if they accept it, and starts by only logging.
 - **Bots** (`src/bots.rs`): automated browsers, anyone posing as Google or Bing (checked against their official ranges), crawlers and programs. By default it only logs. The doubtful is never blocked. A fully disguised automated browser does not show in the headers.
-- **Custom rules** (`src/scripts.rs`): with conditions or in JavaScript, with `request` (path, query, headers, body, country, VPN, Tor, bot) and `block`, `ban` and `log`. How to write them, for a person or an agent: [`docs/custom-rules.md`](docs/custom-rules.md). They run in QuickJS with no network or disk, with 10 ms and 16 MB per request; if one fails, the request passes and the panel says so.
+- **Custom rules** (`src/scripts.rs`): with conditions or in JavaScript, with `request` (path, query, headers, body, country, VPN, Tor, bot) and `block`, `ban` and `log`. How to write them, for a person or an agent: [`docs/custom-rules.md`](docs/custom-rules.md). They can remember things between requests with `memory`. They run in QuickJS with no network or disk, with 10 ms and 16 MB per request; if one fails, the request passes and the panel says so.
+- **Project code** (`src/hooks.rs`): optional, one per project. `onRequest` sees each request before it is checked, and `onResponse` each answer before it is sent; both can change it: open encrypted bodies, count attempts per IP, user or customer, answer on their own, or reshape the WAF's rejections. Bodies, encryption, secrets and memory are in Rust. Only the server's owner can change it, with two-step verification, and secrets never leave the server. If it fails, the project chooses whether the request passes or gets a 503: [`docs/project-code.md`](docs/project-code.md).
 - **Accounts** (`src/identity.rs`): optional. With `[identity]` in its file, the WAF asks a route of the app who each token belongs to: the customer, the user and their risk show in Stream, Attacks and Traffic, each account has its own page (IPs, routes, countries) and can be blocked whatever IP it uses. Depending on what the app sends, more rules turn on (high risk, two countries, many IPs) and so do conditions for custom rules. How to build that route: [`docs/identity.md`](docs/identity.md).
 - **One at a time** (`Engine::turn`): against race conditions. On the routes you choose, a user cannot send another request until the app answers the previous one, from any IP. Off by default.
 - **New fields** (`src/fields.rs`): it learns which fields each route receives, and their types, from JSON and forms. After 3 days and 100 requests with nothing new, it logs and alerts when one arrives that never had (`isAdmin` in `POST /profile`) or changes type. It never stops anything, and keeps names and types, not values. It needs to be the proxy.
@@ -91,6 +92,8 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 | `src/stats.rs` | Traffic, errors, routes and what is coming in (Stream) |
 | `src/activity.rs` | What an attacking IP had been doing |
 | `src/scripts.rs` | Custom rules in JavaScript |
+| `src/hooks.rs`, `src/around.rs`, `src/tools.rs` | The project's code: how it runs, when, and what it can use |
+| `src/memory.rs`, `src/secrets.rs` | What rules and code remember, and the secrets they use |
 | `src/identity.rs` | Asks the app who each session belongs to |
 | `src/accounts.rs` | What each account has done in 30 days |
 | `src/alerts.rs` | Which attacks to alert about |
@@ -132,9 +135,24 @@ sudo garita blocks                  # who is blocked, and until when
 sudo garita block 203.0.113.7 12h   # 30m, 12h, 7d or forever; 24h if not given
 sudo garita unblock 203.0.113.7
 sudo garita trust 203.0.113.7 office
+sudo garita import shop list.json   # blocks and trust from another WAF
 sudo garita mode shop monitor       # block, deny, monitor or off
+sudo garita script shop code.js     # the project's code; off removes it
+sudo garita secret set shop KEY     # a secret for that code
+sudo garita memory shop [text]      # what it remembers, and garita forget to delete it
 sudo garita logs -f
 sudo garita update
+```
+
+`garita import` keeps why, since when and until when. It can be repeated: what is already there stays, and what someone decided here wins. With one bad value nothing goes in. Times are in milliseconds; without `until`, it lasts until someone lifts it:
+
+```json
+{
+  "blocks": [{ "ip": "203.0.113.7", "kind": "sqli", "note": "why", "at": 1767225600000, "until": null }],
+  "trusted": [{ "ip": "198.51.100.0/24", "note": "office" }],
+  "accounts": [{ "by": "customer", "id": "7", "note": "fraud" }],
+  "trusted_accounts": [{ "by": "user", "id": "12", "name": "Ana" }]
+}
 ```
 
 `--app <id>` limits it to one project, and `--json` is for scripts. It goes through the same door as the panel (`<data_dir>/panel.sock`, only for root and the service's user).
@@ -172,6 +190,8 @@ cargo build --features cloud && node test/cloud.mjs target/debug/waf target/debu
 node test/mcp.mjs target/debug/waf target/debug/garita-cloud
 pnpm -C ui dev                                         # panel on :5190, against the cloud on :4510 or WAF_API in ui/.env.local
 node test/drain.mjs target/debug/waf                    # restarting without losing a request
+node test/handoff.mjs target/debug/waf                  # the same, without a backup in nginx
+node test/import.mjs target/debug/waf                   # blocks and trust from another WAF
 node test/blaze.mjs …; node test/comparison.mjs …       # how much it detects: docs/measurement.md
 node test/lang.mjs                                     # everything the server says has its English translation
 waf rule rule.js < cases.jsonl                         # a custom rule
@@ -181,7 +201,9 @@ WAF_SSH="ssh -i key.pem user@server" deploy/cloud/deploy.sh   # the cloud
 
 To build for the server from a Mac: `rustup target add x86_64-unknown-linux-musl` (and `aarch64-…` for ARM; it links with Rust's `rust-lld`) and `brew install zig` (it compiles the C parts: QuickJS and ring).
 
-`garita update`, `garita restart` and adding a project do not cut anyone off: the WAF stops accepting, nginx sends what is new straight to each app, and the WAF restarts once nothing is open. It waits up to 2 minutes, WebSockets included, and then cuts what is left; `--wait 10m` changes that and `--wait 0` skips it. **While it waits nothing is inspected, and what you closed to some groups is open**, as whenever the WAF is down. If nginx has no `backup` for some project, it restarts without waiting, because not accepting would take the site down.
+`garita restart` does not cut anyone off: a new process takes over the open ports and starts answering, and the old one leaves when it has nothing left, WebSockets included, 2 minutes at most. Nothing goes uninspected in between, and if the new one does not start, the old one stays. Updating and adding a project do the same.
+
+When that is not possible (the service file changed, or systemd does not allow it: it needs `NotifyAccess=main`, which the installer sets), it restarts the old way: the WAF stops accepting, nginx sends what is new straight to each app, and it restarts once nothing is open. It waits up to 2 minutes and then cuts what is left; `--wait 10m` changes that and `--wait 0` skips it. **While it waits nothing is inspected, and what you closed to some groups is open.** If nginx has no `backup` for some project, it restarts without waiting.
 
 To publish a version: push the tag and run `deploy/release.sh v1.2.3`. It builds the agent for x86_64 and ARM, and creates the release with what the installer downloads.
 

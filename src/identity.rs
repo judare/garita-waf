@@ -1,7 +1,8 @@
 //! De quién es cada sesión. Si el proyecto lo pide (`[identity]` en su archivo), el WAF le pregunta a su app con el token
 //! y la IP, y guarda la respuesta un rato. El contrato de esa ruta: `docs/identidad.md`.
 //!
-//! Nunca tumba nada: si la app no contesta, la petición sigue como si no se supiera de quién es.
+//! Si la app no contesta, la petición sigue como si no se supiera de quién es, salvo que el proyecto pida rechazarla
+//! (`Failure::Reject`).
 
 use crate::{
     config::{App, Config, Identity as Ask, TokenIn},
@@ -92,6 +93,38 @@ fn plain(text: &str) -> String {
     text.to_lowercase().chars().map(same).collect()
 }
 
+/// Un límite de esta cuenta, en vez del general del proyecto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Cap {
+    /// La app no dijo: vale el del proyecto
+    #[default]
+    General,
+    At(u32),
+    /// `false`: sin límite
+    Never,
+}
+
+impl Cap {
+    fn read(value: &Value) -> Self {
+        match value {
+            Value::Bool(false) => Self::Never,
+            _ => value
+                .as_u64()
+                .filter(|n| *n > 0)
+                .map_or(Self::General, |n| Self::At(n.min(u32::MAX.into()) as u32)),
+        }
+    }
+}
+
+/// `limits`, en la respuesta de la app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Peticiones por minuto: de cada IP y de todo el cliente, por aparte
+    pub requests: Cap,
+    /// Ataques en una hora con que se bloquea la IP
+    pub attacks: Cap,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Account {
     pub who: Arc<Who>,
@@ -99,6 +132,7 @@ pub struct Account {
     pub block: Option<String>,
     /// Peticiones por minuto de todo el cliente, desde cualquier IP
     pub limit: Option<u32>,
+    pub limits: Limits,
     /// `request.user` en las reglas propias
     pub shown: Value,
     /// Qué datos mandó la app: con ellos se sabe qué reglas y condiciones ofrecer (`extra.plan` es uno)
@@ -311,7 +345,7 @@ fn parse(answer: &[u8]) -> Result<(Session, u64), String> {
         more.filter(|(_, v)| said(v))
             .map(|(name, _)| format!("extra.{}", clip(name, 40))),
     );
-    for name in ["block", "limitPerMinute"] {
+    for name in ["block", "limitPerMinute", "limits"] {
         if !a[name].is_null() {
             fields.push(name.into());
         }
@@ -332,6 +366,10 @@ fn parse(answer: &[u8]) -> Result<(Session, u64), String> {
             .as_u64()
             .filter(|n| *n > 0)
             .map(|n| n.min(u32::MAX.into()) as u32),
+        limits: Limits {
+            requests: Cap::read(&a["limits"]["requestsPerMinute"]),
+            attacks: Cap::read(&a["limits"]["attacksBeforeBlock"]),
+        },
         shown,
         fields,
     };
@@ -353,7 +391,11 @@ fn keep(map: &mut HashMap<Key, Kept>, key: Key, kept: Kept) {
 impl Identities {
     pub fn new(config: &Config) -> Self {
         let mut secrets = HashMap::new();
-        for app in config.apps.iter().filter(|a| a.identity.is_some()) {
+        for app in config
+            .apps
+            .iter()
+            .filter(|a| a.identity.is_some() || a.sign)
+        {
             match secret(&config.data_dir, &app.id) {
                 Ok(secret) => {
                     secrets.insert(app.id.clone(), secret);
@@ -379,17 +421,24 @@ impl Identities {
         self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Con qué prueba el WAF que es él ante la app.
+    pub fn secret(&self, app: &str) -> Option<&str> {
+        self.secrets.get(app).map(String::as_str)
+    }
+
     pub fn health(&self, app: &str) -> Health {
         self.memory().health.get(app).cloned().unwrap_or_default()
     }
 
     /// De quién es la petición. `about` = lo que el WAF sabe de su IP, para la app; solo se calcula si hay que preguntar.
+    /// `strict` = quien no se sabe no pasa: ahí no sirve lo último que se supo, y se vuelve a preguntar cada vez.
     pub async fn of(
         self: &Arc<Self>,
         app: &App,
         ip: IpAddr,
         uri: &str,
         headers: &HeaderMap,
+        strict: bool,
         about: impl FnOnce() -> Value,
     ) -> Session {
         let (Some(ask), Some(upstream)) = (&app.identity, &app.upstream) else {
@@ -411,7 +460,7 @@ impl Identities {
             if !m.asking.contains_key(&key) {
                 let old = m.known.get(&key).map(|k| k.session.clone());
                 let health = m.health.entry(app.id.clone()).or_default();
-                if health.streak >= FAILURES {
+                if health.streak >= FAILURES && !strict {
                     if health.paused > at {
                         return old.unwrap_or(Session::Unknown);
                     }
@@ -440,7 +489,10 @@ impl Identities {
         let me = self.clone();
         let asked = tokio::spawn(async move {
             let kept = cell
-                .get_or_init(|| async { me.settle(key, me.ask(&question).await, &question.app) })
+                .get_or_init(|| async {
+                    let answer = me.ask(&question).await;
+                    me.settle(key, answer, &question.app, strict)
+                })
                 .await;
             kept.session.clone()
         });
@@ -477,7 +529,13 @@ impl Identities {
     }
 
     /// Anota la respuesta, o la falla.
-    fn settle(&self, key: Key, answer: Result<(Session, u64), String>, app: &str) -> Kept {
+    fn settle(
+        &self,
+        key: Key,
+        answer: Result<(Session, u64), String>,
+        app: &str,
+        strict: bool,
+    ) -> Kept {
         let mut m = self.memory();
         m.asking.remove(&key);
         let at = now();
@@ -501,6 +559,13 @@ impl Identities {
                     );
                 }
                 health.message = Some(message);
+                if strict {
+                    m.known.remove(&key);
+                    return Kept {
+                        session: Session::Unknown,
+                        until: at,
+                    };
+                }
                 // lo último que dijo la app vale más que no saber
                 let old = m.known.get(&key).map(|k| k.session.clone());
                 (old.unwrap_or(Session::Unknown), RETRY)
@@ -588,6 +653,7 @@ mod tests {
         assert_eq!(account.who.role, None);
         assert_eq!(account.block.as_deref(), Some("Mora"));
         assert_eq!(account.limit, Some(60));
+        assert_eq!(account.limits, Limits::default());
         assert_eq!(account.key(), "customer c1");
         assert_eq!(account.shown["extra"]["plan"], "pro");
         assert_eq!(account.shown["customerName"], "Tienda");
@@ -606,6 +672,15 @@ mod tests {
             parse(br#"{"found":false}"#),
             Ok((Session::Invalid, INVALID_TTL))
         );
+        let own = br#"{"found":true,"userId":1,"limits":{"requestsPerMinute":false,"attacksBeforeBlock":2}}"#;
+        let limits = parse(own).unwrap().0.account().unwrap().limits;
+        assert_eq!((limits.requests, limits.attacks), (Cap::Never, Cap::At(2)));
+        for wrong in ["0", "-1", "true", "\"9\"", "null", "{}"] {
+            assert_eq!(
+                Cap::read(&serde_json::from_str(wrong).unwrap()),
+                Cap::General
+            );
+        }
         for wrong in [&b"<html>"[..], b"{}", br#"{"found":true}"#] {
             assert!(parse(wrong).is_err());
         }

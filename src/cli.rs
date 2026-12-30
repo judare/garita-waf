@@ -30,19 +30,29 @@ Decidir quién entra
   garita unblock <ip>
   garita trust <ip> [nota]         entra sin revisión
   garita distrust <ip>
+  garita import <proyecto> <archivo>
+                                   trae de otro WAF los bloqueos y la confianza, con sus fechas; se puede repetir
 
 Proyectos y servicio
   garita mode <proyecto> <modo>    block, deny (rechaza sin bloquear la IP), monitor (solo anota) u off
+  garita script <proyecto> <archivo>
+                                   su código: onRequest y onResponse; off lo quita
+  garita secret set <proyecto> <NOMBRE>
+                                   un secreto para ese código; el valor se pega o llega por la entrada
+  garita secret list <proyecto>    solo los nombres
+  garita secret remove <proyecto> <NOMBRE>
+  garita memory <proyecto> [texto] lo que recuerda de cada IP, usuario, cliente o llave
+  garita forget <proyecto> <dueño> como sale en memory: ip 1.2.3.4, key celular 300
   garita project add <archivo>     agrega o cambia un proyecto; reinicia el WAF
   garita project remove <id>       lo quita; reinicia el WAF
   garita check                     revisa la configuración sin aplicarla
-  garita restart                   espera a que terminen las solicitudes y reinicia el WAF
+  garita restart                   reinicia el WAF sin cortarle a nadie
   garita update                    pasa a la última versión; espera igual antes de reiniciar
   garita version
 
 Opciones
-  --wait <cuánto>                  restart y update: lo que esperan, 2m si no se dice; al final
-                                   corta lo que quede. Mientras esperan, nada se revisa
+  --wait <cuánto>                  si no se pudo sin cortar: lo que esperan restart y update, 2m si
+                                   no se dice; al final corta lo que quede. Mientras, nada se revisa
   --app <proyecto>                 solo ese proyecto; si no, todos
   --json                           para scripts: status, attacks, blocks y trusted
   --config <archivo>               si no es /etc/waf/waf.toml";
@@ -257,7 +267,8 @@ async fn reply(config: &Config, action: &str, body: Value) -> Result<Value, Stri
 pub async fn command(args: &[&str]) -> Option<Result<(), String>> {
     let known = [
         "help", "--help", "-h", "status", "attacks", "blocks", "trusted", "logs", "block",
-        "unblock", "trust", "distrust", "mode", "project", "restart", "drain",
+        "unblock", "trust", "distrust", "mode", "project", "restart", "drain", "script", "secret",
+        "memory", "forget", "import",
     ];
     match args.first() {
         None => {}
@@ -342,6 +353,95 @@ async fn empty(options: &Options) -> Result<(), String> {
     }
 }
 
+/// El WAF le pasa sus puertos a uno nuevo. `false` = aquí no se puede, y toca como siempre.
+async fn handed(options: &Options) -> Result<bool, String> {
+    let path = options.config.as_deref().unwrap_or("/etc/waf/waf.toml");
+    let Ok(said) = reply(&Config::load(path)?, "handoff", json!({})).await else {
+        // apagado, o de antes de que supiera
+        return Ok(false);
+    };
+    if let Some(why) = said["failed"].as_str() {
+        return Err(format!(
+            "{why}: sigue el de antes, con lo de antes. Mira `garita logs`"
+        ));
+    }
+    if let Some(why) = said["unable"].as_str() {
+        println!("Sin pasar los puertos: {why}");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn told(said: Value, done: &str) -> Result<(), String> {
+    match said["why"].as_str() {
+        Some(why) => Err(why.into()),
+        None => {
+            println!("{done}");
+            Ok(())
+        }
+    }
+}
+
+/// El valor de un secreto: por la entrada, para que no quede en el historial de la terminal.
+fn secret() -> Result<String, String> {
+    use std::io::{IsTerminal, stdin};
+    let shown = stdin().is_terminal();
+    if shown {
+        eprintln!("Pega el valor y da Enter:");
+    }
+    let mut value = String::new();
+    let read = match shown {
+        true => {
+            let _ = run("stty", &["-echo"]);
+            let read = stdin().read_line(&mut value);
+            let _ = run("stty", &["echo"]);
+            read
+        }
+        false => std::io::Read::read_to_string(&mut stdin(), &mut value),
+    };
+    read.map_err(|e| e.to_string())?;
+    Ok(value.trim_end_matches(['\n', '\r']).into())
+}
+
+async fn script(config: &Config, app: &str, file: &str) -> Result<(), String> {
+    let code = match file {
+        "off" => String::new(),
+        file => std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?,
+    };
+    let body = json!({ "app": app, "code": code, "on": true });
+    let said = reply(config, "set-code", body).await?;
+    if let Some(why) = said["fault"]["message"].as_str() {
+        let line = said["fault"]["line"].as_u64();
+        let line = line.map_or(String::new(), |n| format!("línea {n}: "));
+        return Err(format!("No quedó puesto. {line}{why}"));
+    }
+    println!("{}", if code.is_empty() { "Quitado" } else { "Puesto" });
+    Ok(())
+}
+
+fn memory(waf: &Waf, said: &Value) -> Result<(), String> {
+    if waf.options.json {
+        println!("{}", said["owners"]);
+        return Ok(());
+    }
+    for shelf in said["owners"].as_array().into_iter().flatten() {
+        println!(
+            "{}",
+            clean(shelf["owner"].as_str().unwrap_or_default(), 200)
+        );
+        for item in shelf["items"].as_array().into_iter().flatten() {
+            let left = item["until"].as_u64().unwrap_or_default();
+            println!(
+                "  {}: {}, vence en {}",
+                clean(item["name"].as_str().unwrap_or_default(), 100),
+                clean(&item["value"].to_string(), 200),
+                span(left.saturating_sub(now()))
+            );
+        }
+    }
+    Ok(())
+}
+
 async fn work(args: &[&str]) -> Result<(), String> {
     if args
         .first()
@@ -367,6 +467,10 @@ async fn work(args: &[&str]) -> Result<(), String> {
             );
         }
         ["restart"] => {
+            if handed(&options).await? {
+                println!("Reiniciado, sin cortarle a nadie");
+                return Ok(());
+            }
             empty(&options).await?;
             run("systemctl", &["restart", "waf"])?;
             println!("Reiniciado");
@@ -405,6 +509,69 @@ async fn work(args: &[&str]) -> Result<(), String> {
         ["status"] => status(&waf).await,
         ["attacks"] => attacks(&waf, "").await,
         ["attacks", q] => attacks(&waf, q).await,
+        ["script", app, file] => {
+            real(app)?;
+            script(&waf.config, app, file).await
+        }
+        ["secret", "list", app] => {
+            real(app)?;
+            let said = reply(&waf.config, "code", json!({ "app": app })).await?;
+            for name in said["secrets"].as_array().into_iter().flatten() {
+                println!("{}", name.as_str().unwrap_or_default());
+            }
+            Ok(())
+        }
+        ["secret", "set", app, name] => {
+            real(app)?;
+            let value = secret()?;
+            let body = json!({ "app": app, "name": name, "value": value });
+            told(reply(&waf.config, "set-secret", body).await?, "Guardado")
+        }
+        ["secret", "remove", app, name] => {
+            real(app)?;
+            let body = json!({ "app": app, "name": name });
+            told(reply(&waf.config, "set-secret", body).await?, "Quitado")
+        }
+        ["memory", app, ref q @ ..] => {
+            real(app)?;
+            let body = json!({ "app": app, "q": q.join(" ") });
+            memory(&waf, &reply(&waf.config, "memory", body).await?)
+        }
+        ["forget", app, ref owner @ ..] if !owner.is_empty() => {
+            real(app)?;
+            let body = json!({ "app": app, "owner": owner.join(" ") });
+            let said = reply(&waf.config, "forget", body).await?;
+            if said["gone"] == 0 {
+                return Err("No hay nada guardado con ese dueño".into());
+            }
+            println!("Olvidado");
+            Ok(())
+        }
+        ["import", app, file] => {
+            real(app)?;
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let mut body: Value =
+                serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+            let fields = body.as_object_mut().ok_or(BAD)?;
+            fields.insert("app".into(), json!(app));
+            let said = reply(&waf.config, "import", body).await?;
+            if let Some(why) = said["failed"].as_str() {
+                return Err(format!("No se trajo nada. {why}"));
+            }
+            println!(
+                "Bloqueos: {} IP y {} cuentas\nDe confianza: {} IP y {} cuentas\nYa estaban: {}. Vencidos: {}",
+                said["blocks"],
+                said["accounts"],
+                said["trusted"],
+                said["trusted_accounts"],
+                said["kept"],
+                said["expired"]
+            );
+            for one in said["skipped"].as_array().into_iter().flatten() {
+                println!("Por fuera: {}", one.as_str().unwrap_or_default());
+            }
+            Ok(())
+        }
         ["blocks"] => blocks(&waf).await,
         ["trusted"] => trusted(&waf).await,
         ["block", ip] => block(&waf, ip, "24h").await,

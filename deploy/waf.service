@@ -4,6 +4,8 @@ After=network.target
 
 [Service]
 ExecStart=/opt/waf/waf /etc/waf/waf.toml
+# al reiniciar sin cortar, el viejo le dice a systemd cuál es el nuevo (`handoff.rs`)
+NotifyAccess=main
 Restart=always
 RestartSec=1
 # espera a que terminen las respuestas en curso (30 s en `main.rs`)

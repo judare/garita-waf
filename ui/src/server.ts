@@ -5,6 +5,10 @@ const EN: Record<string, string> = {
   // errores
   'Datos inválidos': 'Invalid data',
   'Inicia sesión': 'Sign in',
+  'Un sitio estático no puede': 'A static site cannot',
+  'El código es demasiado largo': 'The code is too long',
+  'Para cambiar el código activa primero la verificación en dos pasos': 'To change the code, turn on two-step verification first',
+  'Falta `export function onRequest` u `onResponse`': '`export function onRequest` or `onResponse` is missing',
   // equipo
   'Ese ataque ya no está': 'That attack is no longer there',
   'La foto debe ser PNG, JPG o WebP, de máximo 40 KB': 'The photo must be PNG, JPG or WebP, 40 KB at most',

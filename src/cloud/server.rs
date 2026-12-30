@@ -513,6 +513,13 @@ impl Server {
             via: via.into(),
             ip: client,
         };
+        // ese código ve cada solicitud en claro: con la clave sola no alcanza
+        if action == "set-code" && user.mfa.is_none() {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Para cambiar el código activa primero la verificación en dos pasos",
+            ));
+        }
         let mut mine = self.cloud.users.reach(&user.id).into_iter();
         let (agent, guest) = mine.find(|(a, _)| a.id == agent).ok_or(BAD)?;
         let safe = |b: u8| b.is_ascii_lowercase() || b == b'-';

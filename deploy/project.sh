@@ -40,21 +40,27 @@ if [ -f "$dropin" ]; then cp "$dropin" "$new/remotes.prev"; fi
 if [ -n "$remotes" ]; then
   { echo "[Service]"; echo "$remotes" | while read -r ip _; do echo "IPAddressAllow=$ip"; done | sort -u; } > "$new/remotes.conf"
 fi
+# un reinicio sin cortar no cambia lo que systemd ya le puso al servicio
+same=; if cmp -s "$new/remotes.conf" "$dropin" || { [ ! -e "$new/remotes.conf" ] && [ ! -e "$dropin" ]; }; then same=1; fi
 chmod 644 "$new"/apps/*.toml 2>/dev/null || true
 rm -rf /etc/waf/apps.prev && mv /etc/waf/apps /etc/waf/apps.prev && cp -r "$new/apps" /etc/waf/apps
 chown -R root:root /etc/waf/apps && chmod 755 /etc/waf/apps
 allow "$new/remotes.conf"
-/opt/waf/waf drain || true
-systemctl restart waf || true
-for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; if curl -fsS -m 2 http://127.0.0.1:4501/_waf_health >/dev/null 2>&1; then
+healthy() { curl -fsS -m 2 http://127.0.0.1:4501/_waf_health >/dev/null 2>&1; }
+gone=
+if [ -n "$same" ]; then /opt/waf/waf restart || gone=1
+else /opt/waf/waf drain || true; systemctl restart waf || true; fi
+if [ -z "$gone" ]; then for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; if healthy; then
   echo "Proyectos al día"
   if [ -n "$remotes" ]; then echo "$remotes" | while read -r ip port; do
     timeout 3 bash -c "exec 3<>/dev/tcp/$ip/$port" 2>/dev/null || echo "Ojo: este servidor no llega a $ip puerto $port (¿firewall?)" >&2
   done; fi
   exit 0
-fi; done
+fi; done; fi
 echo "El WAF no arranca: vuelve la config anterior" >&2
 rm -rf /etc/waf/apps && mv /etc/waf/apps.prev /etc/waf/apps && allow "$new/remotes.prev"
+# si no alcanzó a cambiar de proceso, el de antes sigue recibiendo con su config
+if [ -n "$gone" ] && healthy; then exit 1; fi
 # tras varios arranques fallidos systemd no deja intentar otro
 systemctl reset-failed waf 2>/dev/null || true
 systemctl restart waf

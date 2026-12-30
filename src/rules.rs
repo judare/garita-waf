@@ -993,6 +993,11 @@ pub const CUSTOM: &str = "custom";
 pub const IDENTITY: &str = "identity";
 /// Una cuenta bloqueada a mano desde el panel
 pub const ACCOUNT: &str = "account";
+/// La respuesta la dio el código del proyecto (`hooks.rs`), o la dio el WAF porque ese código falló
+pub const CODE: &str = "code";
+pub const CODE_FAILED: &str = "code-failed";
+/// No se supo de quién es, y el proyecto pide rechazar eso
+pub const UNSURE: &str = "identity-failed";
 pub const RISK: &str = "account-risk";
 pub const TOKENS: &str = "account-tokens";
 pub const IPS: &str = "account-ips";
@@ -1085,13 +1090,16 @@ const fn amount(id: &'static str, normal: u32, min: u32, max: u32) -> Amount {
 pub const STRIKES: &str = "strikes";
 /// Los que llegan en el cuerpo van aparte: ahí cabe el código que alguien pega en un chat.
 pub const BODY_STRIKES: &str = "strikes-body";
-pub static AMOUNTS: [Amount; 18] = [
+/// De esos, los inconfundibles (los que en la URL bloquean a la primera). Nunca más que `BODY_STRIKES`.
+pub const SURE_STRIKES: &str = "strikes-body-sure";
+pub static AMOUNTS: [Amount; 19] = [
     amount("errors-401", 20, 3, 500),
     amount("errors-403", 50, 3, 500),
     amount("errors-500", 30, 3, 500),
     amount(SIZE, 50, 1, 10_000),
     amount(STRIKES, 3, 1, 20),
     amount(BODY_STRIKES, 10, 1, 100),
+    amount(SURE_STRIKES, 100, 1, 100),
     amount(SCAN, 20, 5, 500),
     amount(COUNTRIES, 2, 2, 20),
     amount(IPS, 10, 1, 200),

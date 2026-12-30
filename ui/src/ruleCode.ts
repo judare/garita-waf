@@ -205,3 +205,12 @@ export function toCode({ all, list, act }: Conditions) {
   const test = parts.length === 1 ? parts[0] : `\n  ${parts.join(all ? ' &&\n  ' : ' ||\n  ')}\n`
   return `if (${test}) {\n  return ${act}()\n}`
 }
+
+/** Lo que usa el código de un proyecto (`docs/codigo.md`). */
+export const HOOK_TOOLS = [
+  { name: 'respond', about: tr('contesta de una vez', 'answers right away') },
+  { name: 'memory', about: tr('lo que recuerda entre solicitudes', 'what it remembers between requests') },
+  { name: 'bytes', about: tr('un cuerpo', 'a body') },
+  { name: 'crypto', about: 'sha256, random, xor' },
+  { name: 'secrets', about: tr('los del servidor', "the server's") },
+]

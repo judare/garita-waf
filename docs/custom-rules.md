@@ -44,7 +44,11 @@ You must use `return`: `block('x')` without `return` does nothing. The reason is
 | `user` | object or `null` | The account, if the project has `[identity]` ([`identity.md`](identity.md)): `userId`, `userName`, `customerId`, `customerName` (ids are always text), `role`, `staff`, `risk`, `riskReasons` and `extra`. Use `request.user?.customerId`. When using "Test" in the panel, without `extra` |
 | `session` | text or `null` | `'valid'`, `'invalid'` (the token opens no session), `'unknown'` (it could not be asked) or `null` without a token |
 
-It is read-only. It is modern JavaScript (QuickJS), but there is **no** `fetch`, `require`, `setTimeout`, `console`, files or memory between requests: each one is decided on its own. Date: `new Date()` (UTC).
+It is read-only. It is modern JavaScript (QuickJS), but there is **no** `fetch`, `require`, `setTimeout`, `console`, or files. Date: `new Date()` (UTC).
+
+The only thing that carries over between requests is `memory` (per IP, user, customer or a key of yours, always with an expiry): `memory.ip.add('attempts', 1, 600).total`. How to use it: [`project-code.md`](project-code.md#memory). "Test" uses an empty memory and does not change the real one.
+
+To change the request or the response, and not just decide whether it gets in, there is the [project's code](project-code.md).
 
 ## Limits
 

@@ -5,10 +5,24 @@ use std::{
     convert::Infallible, io::BufRead, net::IpAddr, process::ExitCode, sync::Arc, time::Duration,
 };
 use tokio::{net::TcpListener, time::timeout};
-use waf::{alerts, cli, config, drain, engine::Engine, link, proxy, rules, scripts, stats, store};
+use waf::{
+    alerts, cli, config, drain, engine::Engine, handoff, link, memory, proxy, rules, scripts,
+    stats, store,
+};
 
 /// Al apagar, lo que se espera a que terminen las respuestas en curso.
 const DRAIN: Duration = Duration::from_secs(30);
+/// Lo mismo cuando ya hay otro recibiendo: nadie espera por este.
+const LEAVE: Duration = Duration::from_secs(120);
+
+/// Por qué se guarda.
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    Tick,
+    Stop,
+    /// Sigue otro proceso (`handoff.rs`)
+    Hand,
+}
 
 #[derive(Clone, Copy)]
 enum Door {
@@ -93,11 +107,13 @@ async fn serve(path: &str) -> Result<(), String> {
     let engine = Arc::new(Engine::new(config, store, stats));
     let proxy = Arc::new(proxy::Proxy::new(engine.clone()));
     let mut listeners = tokio::task::JoinSet::new();
+    // primero todos: si uno falla, este no alcanzó a recibir a nadie y lo que está en la fila lo toma el de antes
+    let mut open = vec![];
     for (address, door) in doors {
-        let listener = TcpListener::bind(&address)
+        let listener = handoff::door(&address)
             .await
             .map_err(|e| format!("{address}: {e}"))?;
-        listeners.spawn(accept(address, listener, door, proxy.clone()));
+        open.push((address, listener, door));
     }
     // también sin cloud: por ahí pregunta `garita status` y lo demás de `cli.rs`
     match link::panel(engine.clone()) {
@@ -109,6 +125,9 @@ async fn serve(path: &str) -> Result<(), String> {
             serde_json::json!({ "level": "error", "msg": format!("sin `garita …`: {e}") })
         ),
     }
+    for (address, listener, door) in open {
+        listeners.spawn(accept(address, listener, door, proxy.clone()));
+    }
     if engine.config.cloud.is_some() {
         listeners.spawn(engine.reputation.clone().run());
     }
@@ -119,16 +138,23 @@ async fn serve(path: &str) -> Result<(), String> {
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| e.to_string())?;
+    handoff::ready();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     let mut ticks = 0u64;
     loop {
-        let stop = tokio::select! {
-            _ = tick.tick() => false,
-            _ = terminate.recv() => true,
-            _ = tokio::signal::ctrl_c() => true,
+        let why = tokio::select! {
+            _ = tick.tick() => Why::Tick,
+            () = handoff::asked() => Why::Hand,
+            _ = terminate.recv() => Why::Stop,
+            _ = tokio::signal::ctrl_c() => Why::Stop,
         };
         ticks += 1;
-        if stop {
+        // también al pasarle a otro: lee lo que este deje escrito
+        let stop = why != Why::Tick;
+        if why == Why::Hand {
+            drain::pause();
+        }
+        if why == Why::Stop {
             // sin quien escuche, nginx manda lo nuevo directo a cada app mientras esto termina
             drain::close();
             let limit = tokio::time::Instant::now() + DRAIN;
@@ -155,6 +181,7 @@ async fn serve(path: &str) -> Result<(), String> {
                 engine.geo.refresh();
                 engine.lists.refresh();
                 engine.reputation.sweep();
+                engine.kept.sweep();
                 engine.fields.sweep();
             }
             store.take_unsaved()
@@ -168,6 +195,10 @@ async fn serve(path: &str) -> Result<(), String> {
         let fields = (stop || ticks % 12 == 0)
             .then(|| engine.fields.unsaved())
             .flatten();
+        let private = |app: &str| engine.config.apps.iter().any(|a| a.id == app && a.private);
+        let kept = (stop || ticks % 12 == 0)
+            .then(|| engine.kept.unsaved(private))
+            .flatten();
         let saved = {
             let engine = engine.clone();
             tokio::task::spawn_blocking(move || {
@@ -175,6 +206,9 @@ async fn serve(path: &str) -> Result<(), String> {
                 unsaved.save()?;
                 if let Some((path, bytes)) = stats {
                     store::replace(&path, &bytes)?;
+                }
+                if let Some((path, bytes)) = kept {
+                    memory::Memory::save(&path, &bytes)?;
                 }
                 if let Some((path, bytes)) = fields {
                     store::replace(&path, &bytes)?;
@@ -192,10 +226,42 @@ async fn serve(path: &str) -> Result<(), String> {
             })
         }
         .await;
+        let kept = matches!(saved, Ok(Ok(())));
         if let Ok(Err(e)) = saved {
             eprintln!("{{\"level\":\"error\",\"msg\":\"no se guardó el estado: {e}\"}}");
         }
-        if stop {
+        if why == Why::Stop {
+            return Ok(());
+        }
+        if why == Why::Hand {
+            let path = path.to_string();
+            let given = match kept {
+                true => tokio::task::spawn_blocking(move || handoff::give(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string())),
+                false => Err("no se guardó el estado".into()),
+            };
+            if let Err(e) = given {
+                drain::resume();
+                eprintln!(
+                    "{}",
+                    serde_json::json!({ "level": "error", "msg": format!("sigue el de antes: {e}") })
+                );
+                handoff::answer(Err(e));
+                continue;
+            }
+            // desde aquí no se escribe nada: el estado es del otro
+            listeners.shutdown().await;
+            handoff::answer(Ok(()));
+            let limit = tokio::time::Instant::now() + LEAVE;
+            // un segundo al menos: systemd tiene que leer quién sigue antes de que este se vaya
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            while drain::left() != (0, 0) && tokio::time::Instant::now() < limit {
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_millis(100)) => {}
+                    _ = terminate.recv() => break,
+                }
+            }
             return Ok(());
         }
     }
@@ -209,7 +275,10 @@ async fn accept(address: String, first: TcpListener, door: Door, proxy: Arc<prox
         let open = match listener.take() {
             Some(open) => open,
             None => match TcpListener::bind(&address).await {
-                Ok(open) => open,
+                Ok(open) => {
+                    handoff::opened(&address, &open);
+                    open
+                }
                 Err(e) => {
                     eprintln!("{{\"level\":\"error\",\"msg\":\"{address}: {e}\"}}");
                     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -231,6 +300,14 @@ async fn accept(address: String, first: TcpListener, door: Door, proxy: Arc<prox
                 }
             }
         }
+        if drain::keeps() {
+            listener = Some(open);
+            if closed.wait_for(|closed| !*closed).await.is_err() {
+                return;
+            }
+            continue;
+        }
+        handoff::closed(&address);
         // las que ya estaban en la fila: cerrar con ellas adentro les corta la conexión
         while let Ok(Ok((stream, peer))) = timeout(Duration::from_millis(1), open.accept()).await {
             serve_one(stream, peer.ip(), door, proxy.clone());

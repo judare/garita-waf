@@ -86,6 +86,7 @@ Solo sirve donde el WAF es el proxy (`upstream`), no en un sitio estático.
 | `riskReasons` | no | Por qué, en palabras cortas |
 | `block` | no | El motivo (texto) o `true`: el WAF responde 403 |
 | `limitPerMinute` | no | Solicitudes por minuto de todo el cliente (o del usuario, si no hay cliente), sumando sus IP. Al pasarlo, 429 |
+| `limits` | no | Sus propios límites, en vez de los del proyecto. `{ "requestsPerMinute": 200, "attacksBeforeBlock": 2 }`; `false` quita el tope. Lo que no venga queda como en el proyecto |
 | `ttlSeconds` | no | Cuánto vale la respuesta: 300 por defecto, máximo 6 horas. Un `found: false` vale a lo sumo 1 minuto |
 | `extra` | no | Un objeto con lo propio del proyecto, solo para las reglas |
 
@@ -116,6 +117,10 @@ El WAF responde 404 a quien pida esa ruta desde afuera. Aun así el secreto es n
 - Una pregunta por token e IP mientras valga la respuesta. Varias solicitudes a la vez esperan la misma. Los tokens se guardan como SHA-256, en memoria.
 - No se pregunta sin token, por una IP bloqueada, en una ruta apagada ni con el proyecto en "No revisar".
 - **Si la ruta falla o se demora, la solicitud pasa** sin saber de quién es (`request.session` es `'unknown'`), o con lo último que se supo. Tras 3 fallas seguidas se deja de preguntar 10 segundos, y el Resumen lo avisa.
+- Para que en ese caso **no pase**, pon `on_failure = "reject"` en el archivo del proyecto (o Configuración › Proyecto): responde 503, no usa lo último que se supo y no deja de preguntar. Sin token, pasa igual.
+- El bloqueo de una IP también deja por fuera a los usuarios que se vieron en ella. Con `block_reach = "customer"`, al cliente completo del último que la usó.
+- `limits.requestsPerMinute` se cuenta por IP y, aparte, sumando todas las de su cliente. Pasarlo es la regla "Exceso": según su modo, bloquea por 24 horas o responde 429. `limitPerMinute` es otra cosa: solo responde 429.
+- `limits.attacksBeforeBlock` es cuántos ataques dudosos en una hora bloquean, también en el cuerpo. Con `false` se rechazan, pero ni la IP ni la cuenta quedan bloqueadas por ellos: úsalo solo con cuentas propias.
 - La primera solicitud de cada token espera la respuesta: la ruta debe tardar pocos milisegundos.
 - Con el proyecto en `monitor`, todo lo de cuentas solo registra. Nada de esto aplica a IP de confianza.
 - Con `private = true` la cuenta llega a las reglas, pero no se guarda ni se muestra.

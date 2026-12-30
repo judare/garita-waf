@@ -86,6 +86,28 @@ impl Mode {
     }
 }
 
+/// Qué pasa con una petición cuando no se sabe de quién es, o falla el código del proyecto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Failure {
+    /// Sigue: el WAF nunca tumba nada
+    #[default]
+    Pass,
+    /// 503: nada llega a la app sin revisar
+    Reject,
+}
+
+/// Quién más queda por fuera al bloquear una IP.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reach {
+    /// Los usuarios que la han usado en 30 días
+    #[default]
+    User,
+    /// El último cliente visto en ella, con toda su gente
+    Customer,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
@@ -110,6 +132,13 @@ pub struct App {
     /// Peticiones por minuto de una IP antes de frenarla
     #[serde(default = "flood")]
     pub flood_per_minute: u32,
+    #[serde(default)]
+    pub on_failure: Failure,
+    #[serde(default)]
+    pub block_reach: Reach,
+    /// Le manda a la app `x-waf-secret` en cada petición: así ella sabe que pasó por aquí, y puede rechazar lo demás
+    #[serde(default)]
+    pub sign: bool,
     /// Una ruta de su app que dice de quién es cada sesión (`identity.rs`). Sin ella no se pregunta nada
     pub identity: Option<Identity>,
 }
@@ -287,6 +316,9 @@ impl Config {
             }
             if app.hosts.is_empty() {
                 return Err(format!("{}: sin hosts", app.id));
+            }
+            if app.sign && app.upstream.is_none() {
+                return Err(format!("{}: sign necesita upstream", app.id));
             }
             if let Some(identity) = &app.identity {
                 identity.check(app)?;

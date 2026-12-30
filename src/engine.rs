@@ -1,28 +1,33 @@
 //! Decide si una petición pasa.
 
 use crate::{
+    accounts::{By, Person},
     activity::Activity,
     behavior::{self, Behavior},
     bots,
-    config::{App, Config, Mode},
+    config::{App, Config, Failure, Mode, Reach},
     cost::{self, Costs, timed},
     crowds::Hand,
     fields::{self, Fields},
     files::{self, Piece},
     geo::Geo,
     honeypot::{self, Bite, Honeypot},
-    identity::{Identities, Session, Who},
+    hooks::{self, Hooks},
+    identity::{Account, Cap, Identities, Limits, Session, Who},
     ip,
     lists::Lists,
+    memory::Memory as Kept,
     neural,
     reputation::{self, Reputation},
     rules::{self, Hit, Kind, Rule},
     scripts::{Act, Scripts},
+    secrets::Secrets,
     stats::{Done, Seen, Stats, clip, device_of, route_of},
     store::{
         self, Access, AccountBlock, Action, AppSettings, Block, DAY, Event, HOUR, MINUTE, Store,
         now,
     },
+    tools::Scene,
 };
 use hyper::HeaderMap;
 use ipnet::IpNet;
@@ -58,6 +63,10 @@ pub struct Engine {
     pub honeypot: Honeypot,
     pub fields: Fields,
     pub scripts: Scripts,
+    pub hooks: Hooks,
+    /// Lo que recuerdan las reglas propias y el código de cada proyecto
+    pub kept: Arc<Kept>,
+    pub secrets: Arc<Secrets>,
     pub identities: Arc<Identities>,
     pub costs: Arc<Costs>,
     builtin: Vec<IpNet>,
@@ -478,6 +487,16 @@ pub enum Verdict {
     Busy,
     /// 413: el cuerpo es más grande de lo que acepta la ruta
     Big,
+    /// 503: no se pudo saber de quién es, y sin eso no pasa
+    Unsure,
+}
+
+/// Lo que se sabe de una petición antes de mirar qué pide.
+pub struct Entered {
+    pub verdict: Verdict,
+    pub seen: Seen,
+    /// Cuántas lleva en este minuto; `None` = no hay nada más que revisarle
+    pub count: Option<u32>,
 }
 
 /// El turno de una cuenta en una ruta: se suelta cuando la app responde.
@@ -528,8 +547,20 @@ impl Engine {
         for (app, own) in &store.state.apps {
             scripts.set(app, &own.custom);
         }
+        let hooks = Hooks::default();
+        // un sitio estático no pasa por aquí con su cuerpo ni su respuesta
+        for app in config.apps.iter().filter(|a| a.upstream.is_some()) {
+            let own = store.state.apps.get(&app.id);
+            let code = own.and_then(|o| o.code.as_ref()).filter(|c| c.on);
+            hooks.set(&app.id, code.map(|c| c.text.as_str()));
+        }
+        let ids = config.apps.iter().map(|a| a.id.as_str());
+        let secrets = Arc::new(Secrets::open(&config.data_dir, ids));
         Self {
             scripts,
+            hooks,
+            secrets,
+            kept: Arc::new(Kept::open(&config.data_dir)),
             costs: Arc::default(),
             identities: Arc::new(Identities::new(&config)),
             geo: Geo::new(config.geo_db.clone()),
@@ -662,6 +693,20 @@ impl Engine {
         )
     }
 
+    /// Qué hace el proyecto con lo que no se puede revisar.
+    pub fn strict(&self, app: &App) -> bool {
+        let store = self.store();
+        let own = store.state.apps.get(&app.id);
+        own.and_then(|o| o.on_failure).unwrap_or(app.on_failure) == Failure::Reject
+    }
+
+    /// Hasta dónde llega el bloqueo de una IP.
+    pub fn reach(&self, app: &App) -> Reach {
+        let store = self.store();
+        let own = store.state.apps.get(&app.id);
+        own.and_then(|o| o.block_reach).unwrap_or(app.block_reach)
+    }
+
     /// El tamaño máximo del proyecto en MB; `None` si la regla está apagada.
     pub fn max_mb(&self, app: &str) -> Option<usize> {
         let mode = {
@@ -727,7 +772,8 @@ impl Engine {
             about
         };
         let ids = &self.identities;
-        let session = ids.of(r.app, r.ip, r.uri, headers, about).await;
+        let strict = self.strict(r.app);
+        let session = ids.of(r.app, r.ip, r.uri, headers, strict, about).await;
         if let Some(account) = session.account() {
             self.store().learn(&r.app.id, &account.fields);
         }
@@ -919,8 +965,32 @@ impl Engine {
         Some((act, format!("Puntaje {score}, {reports} reportes")))
     }
 
-    /// Antes de leer el cuerpo: acceso, bloqueos, límites, ruta, consulta y `User-Agent`.
+    /// Antes de leer el cuerpo: quién es (`enter`) y qué pide (`inspect`).
     pub fn check(&self, r: &Request) -> (Verdict, Seen) {
+        let entered = self.enter(r);
+        match entered.count {
+            Some(count) => self.inspect(r, entered.seen, count),
+            None => (entered.verdict, entered.seen),
+        }
+    }
+
+    /// Quién es: acceso, bloqueos, de dónde viene y cuánto lleva.
+    pub fn enter(&self, r: &Request) -> Entered {
+        let mut count = None;
+        let (verdict, seen) = self.door(r, &mut count);
+        Entered {
+            verdict,
+            seen,
+            count,
+        }
+    }
+
+    /// Cuenta como contestada una que no llegó a `inspect`.
+    pub fn cut(&self, app: &str, stopped: bool) {
+        self.store().count(app, stopped, false);
+    }
+
+    fn door(&self, r: &Request, left: &mut Option<u32>) -> (Verdict, Seen) {
         let _meter = self.costs.start(&r.app.id, true);
         let policy = self.policy(r);
         let client = ip::client_net(r.ip);
@@ -974,6 +1044,14 @@ impl Engine {
         if stop && let Some(seen) = shut {
             self.store().count(app, true, false);
             return (Verdict::Deny, seen);
+        }
+        if stop && r.session == Session::Unknown && self.strict(r.app) {
+            self.store().count(app, true, false);
+            let seen = Seen {
+                rule: rules::UNSURE.into(),
+                ..Seen::plain("closed", true)
+            };
+            return (Verdict::Unsure, seen);
         }
         // lo que se dice de ella si pasa sin más
         let mut seen = shut.unwrap_or_else(|| Seen::plain("clean", false));
@@ -1081,15 +1159,25 @@ impl Engine {
             return refuse(Verdict::Wait, "flood");
         }
         let flood = policy.rule(rules::FLOOD, rules::FLOOD);
-        let count = timed(rules::FLOOD, || self.bump(app.clone(), client));
-        if flood != Mode::Off {
-            if count > policy.flood {
+        let cap = limits_of(r).requests;
+        // lo de una cuenta sin límite se cuenta aparte: no le gasta el suyo a quien comparte su IP
+        let counted = match cap {
+            Cap::Never => format!("{app} free"),
+            _ => app.clone(),
+        };
+        let count = timed(rules::FLOOD, || self.bump(counted, client));
+        if flood != Mode::Off && cap != Cap::Never {
+            let most = match cap {
+                Cap::At(own) => own,
+                _ => policy.flood,
+            };
+            if count > most {
                 let act = flood.when(stop);
                 if act == Mode::Block {
-                    return self.flooded(r, client, policy.flood);
+                    return self.flooded(r, client, most);
                 }
-                if count == policy.flood + 1 {
-                    let detail = too_many(policy.flood);
+                if count == most + 1 {
+                    let detail = too_many(most);
                     let action = action_of(act);
                     self.record(r, client, rules::FLOOD, "flood", "path", &detail, action);
                 }
@@ -1098,6 +1186,17 @@ impl Engine {
                 }
                 // sigue: pasarse del límite no puede apagar lo demás
                 seen = Seen::plain("flood", false);
+            }
+            if let Some(found) = self.crowded(r, client, cap, flood.when(stop)) {
+                if found.stopped {
+                    self.store().count(app, true, false);
+                    let verdict = match flood {
+                        Mode::Block => Verdict::Slow,
+                        _ => Verdict::Wait,
+                    };
+                    return (verdict, found);
+                }
+                seen = found;
             }
         }
         let account = timed(rules::IDENTITY, || self.account(r, client, &policy, stop));
@@ -1116,6 +1215,18 @@ impl Engine {
             }
             seen = found;
         }
+        *left = Some(count);
+        (Verdict::Pass, seen)
+    }
+
+    /// Qué pide: las reglas propias que no miran el cuerpo, la ruta, la consulta y los encabezados. `seen` y `count` son los
+    /// de `enter`.
+    pub fn inspect(&self, r: &Request, mut seen: Seen, count: u32) -> (Verdict, Seen) {
+        let _meter = self.costs.start(&r.app.id, false);
+        let policy = self.policy(r);
+        let client = ip::client_net(r.ip);
+        let app = &r.app.id;
+        let stop = policy.project.stops();
         // las propias que no miran el cuerpo; en un sitio estático el cuerpo no llega: van todas
         let early = r.app.upstream.is_some().then_some(false);
         let custom = timed(rules::CUSTOM, || {
@@ -1239,6 +1350,10 @@ impl Engine {
         let block = {
             let mut store = self.store();
             let block = store.account_block(app, &account.who)?;
+            // cayó por una IP que usó, y la app pidió no bloquearla sola
+            if !block.nets.is_empty() && account.limits.attacks == Cap::Never {
+                return None;
+            }
             block.hits += 1;
             block.clone()
         };
@@ -1569,27 +1684,11 @@ impl Engine {
         {
             return None;
         }
-        let headers: HashMap<_, _> = r
-            .headers
-            .into_iter()
-            .flatten()
-            .filter(|(name, _)| !INNER.contains(&name.as_str()))
-            .map(|(name, v)| (name.as_str(), String::from_utf8_lossy(v.as_bytes())))
-            .collect();
-        let request = json!({
-            "headers": headers,
-            "body": body.map(String::from_utf8_lossy),
-            "requests": requests,
-            "method": r.method,
-            "url": r.uri,
-            "user": r.session.account().map(|a| &a.shown),
-            "session": r.session.name(),
-        });
-        let mut request = self.described(request, r.ip, r.agent);
-        // con los encabezados se sabe más que solo con el navegador
-        request["bot"] = json!(bots::find(r.agent, r.headers, r.ip, &self.lists).map(|b| b.id));
+        let mut request = self.told(r);
+        request["body"] = json!(body.map(String::from_utf8_lossy));
+        request["requests"] = json!(requests);
         let mut seen = None;
-        for said in self.scripts.run(&r.app.id, &set, which, &request) {
+        for said in self.scripts.run(self.scene(r), &set, which, &request) {
             let stopped = said.act != Act::Log && policy.project.stops();
             let action = match said.act {
                 _ if !stopped => Action::Monitored,
@@ -1611,6 +1710,52 @@ impl Engine {
             });
         }
         seen
+    }
+
+    /// Lo que ve de una petición el código de alguien, sin el cuerpo.
+    pub fn told(&self, r: &Request) -> Value {
+        let headers = r.headers.map(|h| hooks::shown(h, &INNER));
+        let request = json!({
+            "headers": headers.unwrap_or_default(),
+            "method": r.method,
+            "url": r.uri,
+            "user": r.session.account().map(|a| &a.shown),
+            "session": r.session.name(),
+        });
+        let mut request = self.described(request, r.ip, r.agent);
+        // con los encabezados se sabe más que solo con el navegador
+        request["bot"] = json!(bots::find(r.agent, r.headers, r.ip, &self.lists).map(|b| b.id));
+        request
+    }
+
+    /// Con qué memoria y qué secretos corre lo de esta petición.
+    pub fn scene(&self, r: &Request) -> Scene {
+        let client = ip::client_net(r.ip);
+        Scene::new(&r.app.id, &client, &r.session, &self.kept, &self.secrets)
+    }
+
+    /// ¿Su IP, o su cuenta, es de confianza?
+    pub fn trusts(&self, r: &Request) -> bool {
+        self.is_friend(r, &ip::client_net(r.ip))
+    }
+
+    /// Hasta cuándo queda por fuera quien hizo esta petición: `None` si no está bloqueado, `Some(None)` si es para siempre.
+    pub fn shut_until(&self, r: &Request) -> Option<Option<u64>> {
+        let client = ip::client_net(r.ip);
+        let mut store = self.store();
+        if let Some(block) = store.block_of(&client, &r.app.id) {
+            return Some(block.until);
+        }
+        let account = r.session.account()?;
+        let block = store.account_block(&r.app.id, &account.who)?;
+        Some(block.until)
+    }
+
+    /// Suma una que ya se había contado como buena y al final no pasó.
+    pub fn turned_down(&self, app: &str) {
+        let mut store = self.store();
+        let hour = store.state.traffic.entry(now() / HOUR).or_default();
+        hour.entry(app.into()).or_default().stopped += 1;
     }
 
     /// Le agrega a una petición lo que el WAF sabe de su IP y su navegador.
@@ -1660,9 +1805,17 @@ impl Engine {
         traffic.stopped += u64::from(stopped);
     }
 
+    /// ¿La app pidió no bloquear nunca a esta cuenta por lo que manda? Lo de las cuentas y los excesos va por aparte.
+    fn spared(&self, r: &Request, kind: &str) -> bool {
+        ![rules::FLOOD, rules::IDENTITY].contains(&kind) && limits_of(r).attacks == Cap::Never
+    }
+
     /// Bloquea la IP lo que dura cada cosa (`rules::ban_days`): por un ataque, en todos los proyectos y más tiempo si ya
     /// había pasado; por lo que cada proyecto decide, solo en él.
     fn ban(&self, r: &Request, client: IpNet, rule: &str, kind: &str, detail: String, body: bool) {
+        if self.spared(r, kind) {
+            return;
+        }
         let here = rules::is_policy(kind);
         // una trampa la inventó el proyecto: afuera no dice nada
         if rules::is_attack(kind)
@@ -1697,32 +1850,55 @@ impl Engine {
         self.block(block, self.who(r).map(|who| (&*r.app.id, who)));
     }
 
-    /// Bloquea una IP o un rango, y con ella las cuentas que la han usado en 30 días donde ya no puede entrar. `now` es la
-    /// de esta petición, que todavía no se ha anotado.
+    /// Bloquea una IP o un rango, y con ella las cuentas que la han usado en 30 días donde ya no puede entrar; o solo el
+    /// último cliente, si así lo pide el proyecto (`Reach`). `now` es la de esta petición, que todavía no se ha anotado.
     pub fn block(&self, block: Block, now: Option<(&str, Arc<Who>)>) {
         let single = ip::is_single(&block.net).then(|| ip::show(&block.net));
         let inside = |ip: &String| ip::parse_net(ip).is_some_and(|n| block.net.contains(&n));
-        let mut found: Vec<(String, Who)> = vec![];
+        let mut found: Vec<(String, Who, Reach)> = vec![];
+        // antes de los demás candados: nunca dos a la vez
+        let reaches: Vec<_> = self.config.apps.iter().map(|a| self.reach(a)).collect();
         {
             let stats = self.stats();
-            let apps = self.config.apps.iter().filter(|a| {
+            let apps = self.config.apps.iter().zip(&reaches).filter(|(a, _)| {
                 a.identity.is_some() && block.scope.as_ref().is_none_or(|scope| *scope == a.id)
             });
-            for app in apps {
+            for (app, &reach) in apps {
                 let people = stats.accounts.of(&app.id);
                 let mine = people.filter(|p| match &single {
                     Some(one) => p.ips.contains_key(one),
                     None => p.ips.keys().any(inside),
                 });
-                found.extend(mine.map(|p| (app.id.clone(), p.who.clone())));
+                if reach == Reach::User {
+                    found.extend(mine.map(|p| (app.id.clone(), p.who.clone(), reach)));
+                    continue;
+                }
+                // un exceso puede ser una oficina entera: no se lleva a nadie más
+                let known = now.as_ref().is_some_and(|(id, _)| *id == app.id);
+                if known || block.kind == rules::FLOOD {
+                    continue;
+                }
+                let last = |p: &&Person| {
+                    let used = p.ips.iter().filter(|(ip, _)| inside(ip));
+                    used.map(|(_, u)| u.last).max()
+                };
+                let one = mine.max_by_key(last);
+                found.extend(one.map(|p| (app.id.clone(), p.who.clone(), reach)));
             }
         }
-        found.extend(now.map(|(app, who)| (app.to_string(), (*who).clone())));
+        if let Some((id, who)) = now
+            && let Some(at) = self.config.apps.iter().position(|a| a.id == id)
+        {
+            let reach = reaches[at];
+            if reach == Reach::User || block.kind != rules::FLOOD {
+                found.push((id.into(), (*who).clone(), reach));
+            }
+        }
         let (net, until) = (block.net, block.until);
         let mut store = self.store();
         store.block(block);
-        for (app, who) in found {
-            store.shut_with(&app, &who, net, until);
+        for (app, who, reach) in found {
+            store.shut_with(&app, &who, reach, net, until);
         }
     }
 
@@ -2152,10 +2328,59 @@ impl Engine {
         *count
     }
 
+    /// Todo un cliente, sumando sus IP, contra el límite que le puso la app (`limits`). En "Bloquear" cae el cliente un
+    /// día: desde muchas IP, bloquear una no sirve.
+    fn crowded(&self, r: &Request, client: IpNet, cap: Cap, act: Mode) -> Option<Seen> {
+        let (Cap::At(limit), Some(account)) = (cap, r.session.account()) else {
+            return None;
+        };
+        let count = self.bump(everyone_of(r, account), EVERYONE);
+        if count <= limit {
+            return None;
+        }
+        let detail = format!("{} entre todas sus IP", too_many(limit));
+        if act == Mode::Block || count == limit + 1 {
+            let action = action_of(act);
+            self.record(r, client, rules::FLOOD, "flood", "account", &detail, action);
+        }
+        if act == Mode::Block {
+            let known = [By::Customer, By::User]
+                .into_iter()
+                .find_map(|by| Some((by, by.id(&account.who)?.clone())));
+            if let Some((by, id)) = known {
+                self.store().block_account(AccountBlock {
+                    app: r.app.id.clone(),
+                    by,
+                    id,
+                    name: by.name(&account.who).cloned(),
+                    note: detail.clone(),
+                    at: now(),
+                    until: Some(now() + DAY),
+                    ips: false,
+                    hits: 1,
+                    nets: vec![],
+                });
+            }
+        }
+        Some(Seen {
+            kind: rules::FLOOD.into(),
+            rule: rules::FLOOD.into(),
+            sample: if r.app.private { String::new() } else { detail },
+            ..Seen::plain("flood", act.stops())
+        })
+    }
+
     fn flooded(&self, r: &Request, client: IpNet, limit: u32) -> (Verdict, Seen) {
         let detail = too_many(limit);
         let action = Action::Blocked;
         self.record(r, client, rules::FLOOD, "flood", "path", &detail, action);
+        // lo de esta IP ya no cuenta para su cliente: por un equipo loco no cae toda la empresa
+        if let Some(account) = r.session.account() {
+            let key = (everyone_of(r, account), EVERYONE);
+            if let Some(count) = lock(&self.memory).requests.get_mut(&key) {
+                *count = count.saturating_sub(limit);
+            }
+        }
         self.store().count(&r.app.id, true, true);
         self.ban(r, client, rules::FLOOD, rules::FLOOD, detail, false);
         (Verdict::Slow, Seen::plain("flood", true))
@@ -2176,7 +2401,7 @@ impl Engine {
         let monitored = !act.stops();
         let action = if act != Mode::Block {
             action_of(act)
-        } else if self.strike(&r.app.id, client, from_body, rule.instant) {
+        } else if self.strike(r, client, from_body, rule.instant) {
             Action::Blocked
         } else {
             Action::Denied
@@ -2209,18 +2434,23 @@ impl Engine {
 
     /// ¿Ya son suficientes para bloquear la IP? En un cuerpo cabe el código que alguien pega en un chat: se rechaza,
     /// pero solo bloquea a quien insiste mucho, salvo que el proyecto pida menos.
-    fn strike(&self, app: &str, client: IpNet, body: bool, instant: bool) -> bool {
+    fn strike(&self, r: &Request, client: IpNet, body: bool, instant: bool) -> bool {
+        let own = limits_of(r).attacks;
+        if own == Cap::Never {
+            return false;
+        }
         if instant && !body {
             return true;
         }
-        let limit = self.amount(
-            app,
-            if body {
-                rules::BODY_STRIKES
-            } else {
-                rules::STRIKES
-            },
-        );
+        let limit = match own {
+            Cap::At(own) => own as usize,
+            _ if body => self.amount(&r.app.id, rules::BODY_STRIKES),
+            _ => self.amount(&r.app.id, rules::STRIKES),
+        };
+        let limit = match instant {
+            true => limit.min(self.amount(&r.app.id, rules::SURE_STRIKES)),
+            false => limit,
+        };
         let mut memory = lock(&self.memory);
         let hits = memory.strikes.entry((client, body)).or_default();
         hits.retain(|t| now() - t < HOUR);
@@ -2243,6 +2473,10 @@ impl Engine {
         sample: &str,
         action: Action,
     ) {
+        let action = match action {
+            Action::Blocked if self.spared(r, kind) => Action::Denied,
+            action => action,
+        };
         {
             let mut memory = lock(&self.memory);
             let seen = memory.events.entry(client).or_insert(0);
@@ -2285,6 +2519,21 @@ fn action_of(act: Mode) -> Action {
         Mode::Deny => Action::Denied,
         Mode::Monitor | Mode::Off => Action::Monitored,
     }
+}
+
+/// Los límites de quien hace la petición; sin cuenta, los generales.
+fn limits_of(r: &Request) -> Limits {
+    r.session.account().map(|a| a.limits).unwrap_or_default()
+}
+
+/// La red con que se cuenta lo de una cuenta, venga de donde venga.
+const EVERYONE: IpNet = IpNet::V4(ipnet::Ipv4Net::new_assert(
+    std::net::Ipv4Addr::UNSPECIFIED,
+    32,
+));
+
+fn everyone_of(r: &Request, account: &Account) -> String {
+    format!("{} flood {}", r.app.id, account.key())
 }
 
 fn too_many(limit: u32) -> String {
@@ -2438,6 +2687,143 @@ pub mod tests {
         e.store()
             .trust(ip::parse_net("1.1.1.0/24").unwrap(), None, "oficina".into());
         assert_eq!(go(&e, "1.1.1.1", "/.env"), Verdict::Pass);
+    }
+
+    fn with(e: &Engine, ip: &str, uri: &str, session: Session) -> Verdict {
+        let app = &e.config.apps[0];
+        e.check(&Request {
+            app,
+            ip: ip.parse().unwrap(),
+            method: "GET",
+            uri,
+            agent: "Mozilla",
+            headers: None,
+            session,
+        })
+        .0
+    }
+
+    fn customer(id: &str, requests: Cap, attacks: Cap) -> Session {
+        Session::Valid(Arc::new(Account {
+            who: Arc::new(Who {
+                user_id: Some(format!("u-{id}")),
+                customer_id: Some(id.into()),
+                ..Who::default()
+            }),
+            block: None,
+            limit: None,
+            limits: Limits { requests, attacks },
+            shown: json!({}),
+            fields: vec![],
+        }))
+    }
+
+    #[test]
+    fn limites_de_la_cuenta() {
+        let e = engine("flood_per_minute=5\nblock_reach='customer'");
+        let small = || customer("small", Cap::At(2), Cap::At(1));
+        let free = || customer("free", Cap::Never, Cap::Never);
+        // sin tope, y sin gastarle el suyo a quien comparte la IP
+        for _ in 0..20 {
+            assert_eq!(with(&e, "3.3.3.1", "/", free()), Verdict::Pass);
+        }
+        for _ in 0..2 {
+            assert_eq!(with(&e, "3.3.3.1", "/", small()), Verdict::Pass);
+        }
+        // el suyo manda sobre el general: cae la IP, y no toda la empresa
+        assert_eq!(with(&e, "3.3.3.1", "/", small()), Verdict::Slow);
+        assert_eq!(with(&e, "3.3.3.2", "/", small()), Verdict::Pass);
+        assert_eq!(with(&e, "3.3.3.3", "/", small()), Verdict::Pass);
+        // repartido en varias IP cae el cliente
+        assert_eq!(with(&e, "3.3.3.4", "/", small()), Verdict::Slow);
+        assert_eq!(with(&e, "3.3.3.5", "/", small()), Verdict::Deny);
+        assert_eq!(go(&e, "3.3.3.5", "/"), Verdict::Pass);
+        // un ataque dudoso: con 1 cae ya, y con `false` se rechaza sin bloquear, también el inconfundible
+        let doubtful = "/?q=1%20OR%201=1";
+        let one = || customer("one", Cap::General, Cap::At(1));
+        assert_eq!(with(&e, "4.4.4.1", doubtful, one()), Verdict::Deny);
+        assert_eq!(go(&e, "4.4.4.1", "/"), Verdict::Deny);
+        for uri in [doubtful, "/.env", doubtful, doubtful, doubtful] {
+            assert_eq!(with(&e, "4.4.4.2", uri, free()), Verdict::Deny);
+        }
+        assert_eq!(with(&e, "4.4.4.2", "/", free()), Verdict::Pass);
+        assert!((e.store().events.iter()).all(|v| v.ip != "4.4.4.2" || v.action == Action::Denied));
+    }
+
+    #[test]
+    fn lo_inconfundible_en_el_cuerpo() {
+        let e = engine("body='block'");
+        let send = |ip: &str, body: &str| {
+            let r = Request {
+                app: &e.config.apps[0],
+                ip: ip.parse().unwrap(),
+                method: "POST",
+                uri: "/",
+                agent: "Mozilla",
+                headers: None,
+                session: Session::None,
+            };
+            e.check_body(&r, body, false).map(|v| v.0)
+        };
+        let (sure, doubtful) = (
+            r#"{"q":"1 UNION SELECT password FROM users"}"#,
+            r#"{"q":"1 OR 1=1"}"#,
+        );
+        assert_eq!(send("3.3.3.3", sure), Some(Verdict::Deny));
+        assert_eq!(go(&e, "3.3.3.3", "/"), Verdict::Pass);
+        let mut store = e.store();
+        let own = store.state.apps.entry("a".into()).or_default();
+        own.amounts.insert(rules::SURE_STRIKES.into(), 1);
+        drop(store);
+        assert_eq!(send("3.3.3.4", doubtful), Some(Verdict::Deny));
+        assert_eq!(go(&e, "3.3.3.4", "/"), Verdict::Pass);
+        assert_eq!(send("3.3.3.4", sure), Some(Verdict::Deny));
+        assert_eq!(go(&e, "3.3.3.4", "/"), Verdict::Deny);
+    }
+
+    #[test]
+    fn sin_saber_de_quien_es() {
+        let e = engine("");
+        assert_eq!(with(&e, "3.3.3.3", "/", Session::Unknown), Verdict::Pass);
+        let e = engine("on_failure='reject'");
+        assert_eq!(with(&e, "3.3.3.3", "/", Session::Unknown), Verdict::Unsure);
+        assert_eq!(with(&e, "3.3.3.3", "/", Session::None), Verdict::Pass);
+        assert_eq!(with(&e, "3.3.3.3", "/", Session::Invalid), Verdict::Pass);
+        assert_eq!(with(&e, "9.9.9.9", "/", Session::Unknown), Verdict::Pass);
+        // el panel manda sobre el archivo
+        let mut store = e.store();
+        store.state.apps.entry("a".into()).or_default().on_failure = Some(Failure::Pass);
+        drop(store);
+        assert_eq!(with(&e, "3.3.3.3", "/", Session::Unknown), Verdict::Pass);
+    }
+
+    #[test]
+    fn el_bloqueo_se_lleva_al_cliente() {
+        let identity = "upstream=5000\nidentity={path='/quien'}\nblock_reach='customer'";
+        let e = engine(identity);
+        let visit = |ip: &str, id: &str| {
+            let app = &e.config.apps[0];
+            let session = customer(id, Cap::General, Cap::General);
+            let r = Request {
+                app,
+                ip: ip.parse().unwrap(),
+                method: "GET",
+                uri: "/",
+                agent: "Mozilla",
+                headers: None,
+                session: session.clone(),
+            };
+            let (verdict, seen) = e.check(&r);
+            e.done(&r, seen, Some(200), None, None);
+            verdict
+        };
+        visit("3.3.3.3", "antes");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        visit("3.3.3.3", "ultimo");
+        assert_eq!(go(&e, "3.3.3.3", "/.env"), Verdict::Deny);
+        // cae el último, desde donde sea; los demás que pasaron por esa IP no
+        assert_eq!(visit("5.5.5.5", "ultimo"), Verdict::Deny);
+        assert_eq!(visit("5.5.5.6", "antes"), Verdict::Pass);
     }
 
     #[test]

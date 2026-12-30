@@ -90,12 +90,15 @@ const READS: [&str; 21] = [
     "traffic",
     "trusted",
 ];
-const EDITS: [&str; 26] = [
+const EDITS: [&str; 28] = [
     "block",
     "block-account",
     "clear-honeypot",
     "distrust",
     "distrust-account",
+    "forget",
+    // muestra de quién es cada cosa
+    "memory",
     "move-crowd",
     "remove-custom",
     "remove-group",

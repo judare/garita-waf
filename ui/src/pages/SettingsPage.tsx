@@ -1,21 +1,26 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { canEdit, type Agent, type Home, type Project } from '../api'
-import { act, Icon, PageTitle, Prop, TextButton, toast } from '../kit'
+import { act, Hint, Icon, Locked, PageTitle, Prop, Segmented, Setting, TextButton, toast } from '../kit'
 import { tr } from '../lang'
 import { to } from '../path'
 import { AlertsForm } from './Alerts'
 import { TeamList } from './Team'
+import { CodeForm, MemoryList } from './ProjectCode'
 
 const TABS = [
   ['proyecto', tr('Proyecto', 'Project')],
   ['equipo', tr('Equipo', 'Team')],
   ['avisos', tr('Avisos', 'Alerts')],
+  ['codigo', tr('Código', 'Code')],
+  ['memoria', tr('Memoria', 'Memory')],
 ] as const
 
 /** Lo del proyecto que no es de seguridad, por pestañas: cómo se ve, quién lo ve y de qué avisa. */
 export function SettingsPage({ part, agent, project, home, reload, onLeave }: { /** `/app/<servidor>/tienda/configuracion/<pestaña>` */ part: string; agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave: () => void }) {
   // los avisos son del servidor, y los maneja su dueño
-  const tabs = TABS.filter(([id]) => id !== 'avisos' || !agent.owner)
+  // el código ve cada solicitud en claro: también es solo de su dueño
+  const fits = (id: string) => (id === 'avisos' ? !agent.owner : id === 'codigo' ? !agent.owner && !!project.on_failure && project.proxied : id === 'memoria' ? !!project.on_failure && canEdit() : true)
+  const tabs = TABS.filter(([id]) => fits(id))
   const tab = tabs.find(([id]) => id === part)?.[0] ?? 'proyecto'
   return (
     <div className="max-w-[620px]">
@@ -40,6 +45,7 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
               </Prop>
             </dl>
             <p className="pt-2.5 text-[12.5px] leading-5 text-ink-3">{tr('El nombre y los dominios se cambian en el archivo del proyecto, en su servidor.', "The name and domains are changed in the project's file, on its server.")}</p>
+            {project.on_failure && project.proxied && <Decides project={project} reload={reload} />}
           </>
         )}
         {tab === 'equipo' && (
@@ -48,6 +54,8 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
             <TeamList agent={agent} project={project} home={home} reload={reload} onLeave={onLeave} />
           </>
         )}
+        {tab === 'codigo' && <CodeForm app={project.id} />}
+        {tab === 'memoria' && <MemoryList app={project.id} />}
         {tab === 'avisos' && (
           <>
             <About>{tr(`Valen para todo el servidor ${agent.name}.`, `They apply to the whole ${agent.name} server.`)}</About>
@@ -55,6 +63,43 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+/** Qué hace cuando no puede decidir bien. */
+function Decides({ project: p, reload }: { project: Project; reload: () => Promise<void> }) {
+  const set = async (change: Partial<Pick<Project, 'on_failure' | 'block_reach'>>) => {
+    if (await act('set-app', { id: p.id, ...change }, tr('Guardado', 'Saved'))) await reload()
+  }
+  const FAILS = [['pass', tr('Pasa', 'Gets in')], ['reject', tr('No pasa', 'Rejected')]] as const
+  const REACH = [['user', tr('Usuarios', 'Users')], ['customer', tr('Cliente', 'Customer')]] as const
+  return (
+    <div className="mt-6 border-t border-fill/[.09] pt-2">
+      <Locked>
+        <Setting
+          label={
+            <>
+              {tr('Si algo falla', 'If something fails')}
+              <Hint label={tr('Si algo falla', 'If something fails')}>{tr('Cuando el código del proyecto falla, o tu app no contesta de quién es la sesión. «No pasa» responde 503.', "When the project's code fails, or your app does not say whose session it is. “Rejected” answers 503.")}</Hint>
+            </>
+          }
+        >
+          <Segmented small label={tr('Si algo falla', 'If something fails')} options={FAILS} value={p.on_failure ?? 'pass'} onChange={(on_failure) => void set({ on_failure })} />
+        </Setting>
+        {p.identity && (
+          <Setting
+            label={
+              <>
+                {tr('Al bloquear una IP, también a', 'When an IP is blocked, also')}
+                <Hint label={tr('A quién se lleva el bloqueo', 'Who the block takes')}>{tr('Usuarios: los que se vieron en esa IP. Cliente: todos los del cliente que la usó de último, desde cualquier IP.', 'Users: those seen on that IP. Customer: everyone from the customer who used it last, from any IP.')}</Hint>
+              </>
+            }
+          >
+            <Segmented small label={tr('A quién se lleva el bloqueo', 'Who the block takes')} options={REACH} value={p.block_reach ?? 'user'} onChange={(block_reach) => void set({ block_reach })} />
+          </Setting>
+        )}
+      </Locked>
     </div>
   )
 }

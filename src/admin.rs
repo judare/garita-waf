@@ -7,7 +7,7 @@ use crate::{
     alerts,
     audit::{Author, Log, Picture},
     bots,
-    config::Mode,
+    config::{Failure, Mode, Reach},
     decoy,
     engine::Engine,
     geo::Place,
@@ -21,8 +21,8 @@ use crate::{
     scripts,
     stats::{Find, Perf, among, route_of},
     store::{
-        AccountBlock, AccountTrust, Action, AppSettings, Block, Custom, DAY, Event, Group, HOUR,
-        MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, kind_name, now,
+        AccountBlock, AccountTrust, Action, AppSettings, Block, Code, Custom, DAY, Event, Group,
+        HOUR, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, kind_name, now,
     },
 };
 use http_body_util::{BodyExt, Limited};
@@ -65,12 +65,13 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 26] = [
+const EDITS: [&str; 29] = [
     "block",
     "block-account",
     "clear-honeypot",
     "distrust",
     "distrust-account",
+    "forget",
     "move-crowd",
     "remove-custom",
     "remove-group",
@@ -78,6 +79,7 @@ const EDITS: [&str; 26] = [
     "set-amount",
     "set-app",
     "set-case",
+    "set-code",
     "set-country",
     "set-crowd",
     "set-custom",
@@ -87,6 +89,7 @@ const EDITS: [&str; 26] = [
     "set-normal",
     "set-route",
     "set-rule",
+    "set-secret",
     "set-traps",
     "trust",
     "trust-account",
@@ -94,6 +97,9 @@ const EDITS: [&str; 26] = [
     "unblock-account",
 ];
 
+/// Lo que más mide el código de un proyecto, y cuántos dueños de memoria se muestran.
+const PROJECT_CODE: usize = 64 * 1024;
+const SHELVES: usize = 100;
 /// Los que se pueden mover a mano en un proyecto.
 const MOVED: usize = 5000;
 const NO_CROWD: (StatusCode, &str) = (
@@ -210,8 +216,38 @@ struct SetApp {
     mode: Option<Mode>,
     body: Option<Mode>,
     flood_per_minute: Option<u32>,
+    on_failure: Option<Failure>,
+    block_reach: Option<Reach>,
     countries: Option<Vec<String>>,
     countries_only: Option<bool>,
+}
+#[derive(Deserialize)]
+struct SetCode {
+    app: String,
+    /// Vacío = quitarlo
+    code: String,
+    on: bool,
+}
+#[derive(Deserialize)]
+struct SetSecret {
+    app: String,
+    name: String,
+    /// Sin él, se quita
+    value: Option<String>,
+}
+#[derive(Deserialize)]
+struct Remembered {
+    app: String,
+    #[serde(default)]
+    q: String,
+}
+#[derive(Deserialize)]
+struct Forget {
+    app: String,
+    /// `ip 1.2.3.4`, `user 12`, `client c1` o `key celular 300`
+    owner: String,
+    /// Sin él, todo lo de ese dueño
+    name: Option<String>,
 }
 #[derive(Deserialize)]
 struct SetCustom {
@@ -447,7 +483,12 @@ impl Admin {
             via: text("x-via"),
             ip: text("x-client"),
         };
-        let body = Limited::new(req.into_body(), 64 * 1024).collect().await;
+        let most = if action == "import" {
+            4 << 20
+        } else {
+            256 << 10
+        };
+        let body = Limited::new(req.into_body(), most).collect().await;
         let reply = match body {
             Ok(body) => {
                 let client = client.unwrap_or(IpAddr::from([127, 0, 0, 1]));
@@ -469,6 +510,44 @@ impl Admin {
             crate::drain::hold(read::<Value>(body)?["on"] == true);
             let (connections, sockets) = crate::drain::left();
             return Ok(json!({ "connections": connections, "sockets": sockets }));
+        }
+        // con otro programa en el mismo puerto: tampoco desde el cloud
+        if action == "handoff" && author.via == "cli" {
+            if let Some(why) = crate::handoff::unable() {
+                return Ok(json!({ "unable": why }));
+            }
+            return Ok(match crate::handoff::ask().await {
+                Ok(()) => json!({}),
+                Err(why) => json!({ "failed": why }),
+            });
+        }
+        // un archivo del servidor, no algo que se mande desde el panel
+        if action == "import" && author.via == "cli" {
+            let input: crate::import::Import = read(body)?;
+            let has = self.known(&input.app)?.identity.is_some();
+            let app = input.app.clone();
+            let done = crate::import::run(&mut self.engine.store(), input, has, wide_enough);
+            return Ok(match done {
+                Ok(done) => {
+                    let sum = |a: &str, b: &str| {
+                        json!(done[a].as_u64().unwrap_or(0) + done[b].as_u64().unwrap_or(0))
+                    };
+                    let mut after = Picture::default();
+                    after
+                        .fields
+                        .insert("blocks".into(), sum("blocks", "accounts"));
+                    let trusts = sum("trusted", "trusted_accounts");
+                    after.fields.insert("trusts".into(), trusts);
+                    self.log
+                        .add(author, "import", &app, Picture::default(), after);
+                    done
+                }
+                Err(why) => json!({ "failed": why }),
+            });
+        }
+        // los secretos no pasan por el cloud: solo se ponen desde el servidor
+        if action == "set-secret" && author.via != "cli" {
+            return Err(BAD);
         }
         if !EDITS.contains(&action) {
             return self.api(action, body, client).await;
@@ -579,7 +658,7 @@ impl Admin {
             "set-app" => {
                 target.clear();
                 let project = json!(project);
-                json!({ "mode": project[0], "body": project[1], "flood_per_minute": project[2], "countries": own.countries, "countries_only": own.countries_only })
+                json!({ "mode": project[0], "body": project[1], "flood_per_minute": project[2], "on_failure": own.on_failure, "block_reach": own.block_reach, "countries": own.countries, "countries_only": own.countries_only })
             }
             "set-country" => {
                 target = text("cc").into();
@@ -596,6 +675,20 @@ impl Admin {
                     json!({})
                 }
             },
+            "set-code" => match &own.code {
+                Some(c) => json!({ "on": c.on, "code": c.text }),
+                None => json!({}),
+            },
+            "set-secret" => {
+                target = text("name").into();
+                let has = self.engine.secrets.names(app).contains(&target);
+                json!({ "set": has, "at": has.then(now) })
+            }
+            "forget" => {
+                target = format!("{} {}", text("owner"), text("name")).trim().into();
+                let shelf = self.engine.kept.of(app, text("owner"));
+                json!({ "items": shelf })
+            }
             "set-rule" => json!({ "mode": mode(id) }),
             "set-amount" => {
                 let normal = rules::amount_of(id).map(|a| a.normal);
@@ -755,6 +848,8 @@ impl Admin {
                 own.mode = input.mode.or(own.mode);
                 own.body = input.body.or(own.body);
                 own.flood_per_minute = input.flood_per_minute.or(own.flood_per_minute);
+                own.on_failure = input.on_failure.or(own.on_failure);
+                own.block_reach = input.block_reach.or(own.block_reach);
                 if let Some(only) = input.countries_only {
                     own.countries_only = only;
                 }
@@ -797,6 +892,34 @@ impl Admin {
                 }
                 store.touch();
                 Ok(json!({}))
+            }
+            "code" => self.code(&read::<One>(body)?.app),
+            "set-code" => self.set_code(read(body)?),
+            "set-secret" => {
+                let input: SetSecret = read(body)?;
+                self.known(&input.app)?;
+                let value = input.value.as_deref();
+                match self.engine.secrets.set(&input.app, &input.name, value) {
+                    Ok(()) => Ok(json!({})),
+                    // lo lee quien lo escribió, en su terminal
+                    Err(why) => Ok(json!({ "why": why })),
+                }
+            }
+            "memory" => {
+                let input: Remembered = read(body)?;
+                let private = self.known(&input.app)?.private;
+                let found = self
+                    .engine
+                    .kept
+                    .find(&input.app, &input.q, SHELVES, private);
+                Ok(found)
+            }
+            "forget" => {
+                let input: Forget = read(body)?;
+                self.known(&input.app)?;
+                let (owner, name) = (&input.owner, input.name.as_deref());
+                let gone = self.engine.kept.remove(&input.app, owner, name);
+                Ok(json!({ "gone": gone }))
             }
             "set-custom" => self.set_custom(read(body)?),
             "remove-custom" => {
@@ -1757,6 +1880,43 @@ impl Admin {
         Ok(json!({ "id": id }))
     }
 
+    /// El código del proyecto, cómo va y los nombres de sus secretos.
+    fn code(&self, app: &str) -> Reply {
+        // un sitio estático no manda por aquí ni su cuerpo ni su respuesta
+        let fits = self.known(app)?.upstream.is_some();
+        let failing = self.engine.hooks.failure(app);
+        let secrets = self.engine.secrets.names(app);
+        let store = self.engine.store();
+        let code = store.state.apps.get(app).and_then(|o| o.code.as_ref());
+        Ok(json!({ "fits": fits, "code": code, "failing": failing, "secrets": secrets }))
+    }
+
+    fn set_code(&self, input: SetCode) -> Reply {
+        if self.known(&input.app)?.upstream.is_none() {
+            return Err((StatusCode::BAD_REQUEST, "Un sitio estático no puede"));
+        }
+        if input.code.len() > PROJECT_CODE {
+            return Err((StatusCode::BAD_REQUEST, "El código es demasiado largo"));
+        }
+        let code = (!input.code.trim().is_empty()).then_some(input.code);
+        if let Some(code) = &code
+            && let Err(fault) = crate::hooks::check(code)
+        {
+            return Ok(json!({ "fault": fault }));
+        }
+        let mut store = self.engine.store();
+        let own = store.state.apps.entry(input.app.clone()).or_default();
+        let running = code.as_deref().filter(|_| input.on);
+        self.engine.hooks.set(&input.app, running);
+        own.code = code.map(|text| Code {
+            text,
+            on: input.on,
+            at: now(),
+        });
+        store.touch();
+        Ok(json!({}))
+    }
+
     fn set_custom(&self, input: SetCustom) -> Reply {
         self.known(&input.app)?;
         let name = note(&input.name);
@@ -2350,7 +2510,7 @@ impl Admin {
                 let (mode, body, flood) = self.engine.settings(a);
                 let (day, hours) = self.engine.stats().day(&a.id);
                 let max_mb = self.engine.max_mb(&a.id);
-                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3], "hours": hours } })
+                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "on_failure": if self.engine.strict(a) { "reject" } else { "pass" }, "block_reach": self.engine.reach(a), "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3], "hours": hours } })
             })
             .collect();
         json!({ "version": env!("CARGO_PKG_VERSION"), "apps": list })
@@ -2470,7 +2630,7 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
     }
 }
 

@@ -76,6 +76,7 @@ const ACCOUNT_TAGS: Record<string, string> = {
   'behavior-cpu': tr('Red neuronal: CPU máxima', 'Neural network: most CPU'),
   'behavior-ram': tr('Red neuronal: RAM máxima', 'Neural network: most RAM'),
   strikes: tr('Ataques en la URL antes de bloquear la IP', 'Attacks in the URL before blocking the IP'),
+  'strikes-body-sure': tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP'),
   'strikes-body': tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'),
 }
 /** Una regla sin su descripción a la mano: la de una cuenta, un tipo, o el nombre que se le puso. */

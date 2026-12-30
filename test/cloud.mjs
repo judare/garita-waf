@@ -178,6 +178,7 @@ try {
   ok("no le sirve a otra cuenta", (await api("join", { invite }, me)).status === 409);
   const guest = { ...other, agent: id };
   ok("al aceptar entra, una vez", (await api("join", { invite }, other)).app === "tienda" && (await api("join", { invite }, other)).status === 400);
+  ok("un invitado no ve el código ni la memoria", (await api("code", { app: "tienda" }, guest)).status === 403 && (await api("set-code", { app: "tienda", code: "", on: true }, guest)).status === 403 && (await api("memory", { app: "tienda" }, guest)).status === 403);
   r = (await list(other)).find((a) => a.id === id);
   ok("ve ese proyecto y de quién es", r.owner === ana.email && r.apps.length === 1 && r.apps[0].role === "view" && r.apps[0].people === 2, r);
   ok("ve los ataques", (await api("events", { app: "tienda" }, guest)).events?.length > 0);
@@ -352,6 +353,8 @@ try {
   const { secret, qr, size } = await account("mfa-start");
   ok("el QR y el secreto", secret.length === 32 && qr.startsWith("M") && size > 20);
   ok("sin confirmar no se exige", !!(await api("login", ana)).token);
+  const hook = { app: "tienda", code: "export function onRequest(r) { if (r.path === '/contar') return respond(200, String(memory.ip.add('n', 1, 60).total)) }", on: true };
+  ok("el código no se cambia sin segundo factor", /dos pasos/.test((await api("set-code", hook, { ...me, agent: id })).error));
   ok("código malo no lo activa", (await account("mfa-on", { code: "000" })).status === 400);
   const { backup } = await account("mfa-on", { code: totp(secret) });
   ok("al activarlo da los de respaldo", backup?.length === 10);
@@ -363,6 +366,15 @@ try {
   const reset = { ...ana, password: "clave-nueva-de-ana", code: codeIn(await until(() => letters.findLast((l) => l.to[0] === ana.email && l.text.includes("cambiar tu contraseña")))) };
   ok("cambiar la clave por correo no salta el MFA", (await api("reset", reset)).mfa === true);
   me = { token: (await api("reset", { ...reset, second: backup[1] })).token };
+  uno.waf = run(WAF, [join(uno.home, "waf.toml")]);
+  {
+    const own = { ...me, agent: id };
+    ok("con segundo factor sí", (await until(async () => (await api("set-code", hook, own)).status === 200)) && (await api("code", { app: "tienda" }, own)).code.on === true);
+    ok("y corre", (await uno.visit("/contar", "7.1.1.50")).text === "1" && (await uno.visit("/contar", "7.1.1.50")).text === "2");
+    ok("un secreto no se pone desde el cloud", (await api("set-secret", { app: "tienda", name: "X", value: "y" }, own)).status === 400);
+    r = await api("memory", { app: "tienda", q: "7.1.1.50" }, own);
+    ok("lo que recuerda, y olvidarlo", r.owners?.[0].items[0].value === 2 && (await api("forget", { app: "tienda", owner: "ip 7.1.1.50" }, own)).gone === 1 && (await uno.visit("/contar", "7.1.1.50")).text === "1", r);
+  }
   ok("con los dos sí, y cierra lo demás", !!me.token && (await api("me", {}, mine)).status === 401);
   ana.password = reset.password;
   r = await api("me", {}, me);

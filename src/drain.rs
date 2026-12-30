@@ -5,7 +5,7 @@
 use std::{
     sync::{
         LazyLock, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -49,6 +49,24 @@ pub fn left() -> (usize, usize) {
 
 pub fn watch() -> watch::Receiver<bool> {
     CLOSED.subscribe()
+}
+
+/// Deja de recibir sin soltar los puertos: los toma el que sigue (`handoff.rs`).
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+pub fn pause() {
+    KEPT.store(true, Ordering::Relaxed);
+    close();
+}
+
+/// El que seguía no arrancó.
+pub fn resume() {
+    CLOSED.send_replace(false);
+    KEPT.store(false, Ordering::Relaxed);
+}
+
+pub fn keeps() -> bool {
+    KEPT.load(Ordering::Relaxed)
 }
 
 /// Para siempre: se está apagando.

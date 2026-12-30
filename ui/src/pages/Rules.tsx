@@ -437,6 +437,15 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, r
           number={amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body ?? null })}
           end={value.strikes_body ? <span className="w-[126px] max-sm:w-[114px]" /> : <span className="text-right text-[13px] text-ink-3">{tr('10 · Para cambiarlo, actualiza Garita en el servidor', '10 · To change it, update Garita on the server')}</span>}
         />
+        {value.strikes_sure && (
+          <Line
+            icon="body"
+            title={tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP')}
+            detail={tr('En una hora. Con 1 bloquea a la primera, como en la URL. En 100 cuenta igual que los demás', 'Within an hour. With 1 it blocks the first time, as in the URL. At 100 it counts like the rest')}
+            number={amount({ id: 'strikes-body-sure', about: tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP'), amount: value.strikes_sure })}
+            end={<span className="w-[126px] max-sm:w-[114px]" />}
+          />
+        )}
         {kinds.filter((k) => !TOOLS.includes(k)).map(group)}
       </Table>
       {tools.length > 0 && (

@@ -86,6 +86,7 @@ It only works where the WAF is the proxy (`upstream`), not on a static site.
 | `riskReasons` | no | Why, in a few words |
 | `block` | no | The reason (text) or `true`: the WAF answers 403 |
 | `limitPerMinute` | no | Requests per minute for the whole customer (or the user, if there is no customer), adding up its IPs. Over it, 429 |
+| `limits` | no | Its own limits, instead of the project's. `{ "requestsPerMinute": 200, "attacksBeforeBlock": 2 }`; `false` removes the cap. What is missing stays as in the project |
 | `ttlSeconds` | no | How long the answer lasts: 300 by default, 6 hours at most. A `found: false` lasts 1 minute at most |
 | `extra` | no | An object with whatever is specific to the project, only for rules |
 
@@ -116,6 +117,10 @@ The WAF answers 404 to anyone asking for that route from outside. The secret is 
 - One question per token and IP while the answer lasts. Several requests at once wait for the same one. Tokens are kept as SHA-256, in memory.
 - It does not ask without a token, for a blocked IP, on a route that is off, or with the project set to "Do not check".
 - **If the route fails or takes too long, the request gets in** without knowing whose it is (`request.session` is `'unknown'`), or with the last thing known. After 3 failures in a row it stops asking for 10 seconds, and the Overview says so.
+- To **not let it in** in that case, set `on_failure = "reject"` in the project's file (or Settings › Project): it answers 503, does not use the last thing it knew and does not stop asking. With no token, it still gets in.
+- Blocking an IP also keeps out the users seen on it. With `block_reach = "customer"`, the whole customer of whoever used it last.
+- `limits.requestsPerMinute` is counted per IP and, separately, adding up all of its customer's. Going over it is the "Flooding" rule: depending on its mode, it blocks for 24 hours or answers 429. `limitPerMinute` is something else: it only answers 429.
+- `limits.attacksBeforeBlock` is how many doubtful attacks in an hour block, in the body too. With `false` they are rejected, but neither the IP nor the account gets blocked for them: use it only with your own accounts.
 - The first request of each token waits for the answer: the route should take a few milliseconds.
 - With the project in `monitor`, everything about accounts only logs. None of it applies to trusted IPs.
 - With `private = true` the account reaches the rules, but is neither kept nor shown.

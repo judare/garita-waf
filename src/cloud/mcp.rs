@@ -25,7 +25,7 @@ const CALLS: usize = 120;
 /// Mensajes en un lote.
 const BATCH: usize = 20;
 /// Lo único que una llave de solo lectura le puede pedir al agente, diga lo que diga `TOOLS`.
-const READS: [&str; 22] = [
+const READS: [&str; 23] = [
     "account",
     "accounts",
     "activity",
@@ -39,6 +39,7 @@ const READS: [&str; 22] = [
     "honeypot",
     "honeypot-visit",
     "map",
+    "memory",
     "networks",
     "overview",
     "reputation",
@@ -389,6 +390,22 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             }),
             &["action", "by", "id"],
         ),
+        see(
+            "memory",
+            "What this project's rules and code remember about each IP, user, customer or custom key (attempts, for example), and when it expires.",
+            json!({ "q": text("Part of the owner: an IP, a user id, an email") }),
+            &[],
+        ),
+        set(
+            "forget",
+            "Deletes what is remembered about one owner, which unblocks someone who ran out of attempts.",
+            false,
+            json!({
+                "owner": text("As `memory` shows it: `ip 203.0.113.7`, `user 12`, `client 5` or `key email a@b.co`"),
+                "name": text("Only this variable. Without it, all of them"),
+            }),
+            &["owner"],
+        ),
         set(
             "set_project",
             "Changes how a project is protected. What is not sent stays the same.",
@@ -397,6 +414,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "mode": one_of(&MODES, "block (rejects, and blocks the IP and the accounts seen on it), deny (only rejects), monitor (only records) or off"),
                 "body": one_of(&MODES, "The same, for request bodies"),
                 "flood_per_minute": number("Requests per minute allowed per IP, from 30"),
+                "on_failure": one_of(&["pass", "reject"], "What happens when the project's code fails or nobody can say whose session it is"),
+                "block_reach": one_of(&["user", "customer"], "When an IP is blocked, who goes with it: the users seen on it, or the whole customer that used it last"),
             }),
             &[],
         ),
@@ -805,9 +824,20 @@ impl Call<'_> {
                 body["minutes"] = json!(args.minutes());
                 self.ask(action, body).await
             }
+            "memory" => self.ask("memory", json!({ "q": args.text("q") })).await,
+            "forget" => {
+                let body = json!({ "owner": args.get("owner"), "name": args.get("name") });
+                self.ask("forget", body).await
+            }
             "set_project" => {
                 let mut body = json!({});
-                for name in ["mode", "body", "flood_per_minute"] {
+                for name in [
+                    "mode",
+                    "body",
+                    "flood_per_minute",
+                    "on_failure",
+                    "block_reach",
+                ] {
                     body[name] = args.get(name);
                 }
                 self.ask("set-app", body).await
