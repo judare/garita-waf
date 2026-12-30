@@ -34,6 +34,10 @@ enum Door {
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !matches!(args[..], ["connect", _] | []) && !args[0].contains('.') {
+        // `garita blocks | head`: que se cierre la salida no es un error
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     if let Some(done) = cli::command(&args).await {
         return finish(done);
     }
@@ -44,6 +48,7 @@ async fn main() -> ExitCode {
         }
         ["update"] => update(None),
         ["update", "--wait", wait] => update(Some(wait)),
+        ["connect", _] if renamed() => Ok(()),
         ["connect", path] => match config::Config::load(path) {
             Ok(config) => link::connect(&config).await,
             Err(e) => Err(e),
@@ -59,10 +64,29 @@ async fn main() -> ExitCode {
                 println!("{} {}", app.ip(), app.port());
             }
         }),
+        [path] if path.contains('.') && renamed() => Ok(()),
         [path] if path.contains('.') => serve(path).await,
         _ => Err("No se entiende. Mira `garita help`".into()),
     };
     finish(result)
+}
+
+/// En `ps` y en `top` se ve el nombre con que se arrancó. El instalador deja `garita` al lado de `waf`: si está, sigue con
+/// ese nombre, en el mismo proceso y con los mismos puertos abiertos, sin tocar el servicio. No vuelve si lo logra.
+fn renamed() -> bool {
+    use std::os::unix::process::CommandExt;
+    let mut args = std::env::args_os();
+    let Some(now) = args.next().map(std::path::PathBuf::from) else {
+        return false;
+    };
+    let named = now.with_file_name("garita");
+    if now.file_name() != Some("waf".as_ref()) || !now.is_absolute() || !named.is_file() {
+        return false;
+    }
+    let e = std::process::Command::new(named).args(args).exec();
+    // con el otro nombre funciona igual
+    eprintln!("waf: garita: {e}");
+    false
 }
 
 fn finish(result: Result<(), String>) -> ExitCode {

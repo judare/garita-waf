@@ -3,6 +3,7 @@
 
 use crate::{
     config::Mode,
+    cost::{ON_REQUEST, ON_RESPONSE, timed},
     engine::{Engine, Request as Check},
     hooks::{self, Answer, Said},
     proxy::{Fault, Out, ReqBody, answer, drain, text},
@@ -165,7 +166,12 @@ impl Around {
         let size = whole.as_ref().map(|b| b.len() as u64).or(size);
         self.request["size"] = json!(size);
         let whole = whole.filter(|b| !b.is_empty());
-        let said = (self.engine.hooks).request(self.scene.clone(), &self.request, whole.clone());
+        let said = {
+            let _meter = self.engine.costs.start(&self.app, false);
+            timed(ON_REQUEST, || {
+                (self.engine.hooks).request(self.scene.clone(), &self.request, whole.clone())
+            })
+        };
         let done = said.and_then(|said| match said {
             Said::Reply(answer, state) => {
                 self.request["state"] = state;
@@ -283,12 +289,17 @@ impl Around {
             }
         }
         let shown = told["headers"].as_object().cloned().unwrap_or_default();
-        let ran = (self.engine.hooks).response(
-            self.scene.clone(),
-            &self.request,
-            &told,
-            whole.clone().filter(|b| !b.is_empty()),
-        );
+        let ran = {
+            let _meter = self.engine.costs.start(&self.app, false);
+            timed(ON_RESPONSE, || {
+                (self.engine.hooks).response(
+                    self.scene.clone(),
+                    &self.request,
+                    &told,
+                    whole.clone().filter(|b| !b.is_empty()),
+                )
+            })
+        };
         let ran = ran.and_then(|said| {
             let Some(said) = said else { return Ok(None) };
             let mut changed = parts.headers.clone();

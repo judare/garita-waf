@@ -10,7 +10,7 @@ const PLACES = ['account-ips', 'account-countries']
 
 type Row = { key: string; icon: string; title: string; about: string; ns: number }
 
-function rowsOf({ rules, custom, costs, countries, networks, traps, single }: Rules): Row[] {
+function rowsOf({ rules, custom, code, costs, countries, networks, traps, single }: Rules): Row[] {
   const ns = (key: string) => costs?.ns[key] ?? 0
   // prendidas, pero sin nada elegido no revisan
   const idle: Record<string, boolean> = { country: !countries.length, network: !networks.length, trap: !traps.length, 'account-race': !single.length }
@@ -32,6 +32,8 @@ function rowsOf({ rules, custom, costs, countries, networks, traps, single }: Ru
     ...joined('account-places', 'identity', places, names(places)),
     ...own.map((c) => ({ key: `custom:${c.id}`, icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), ns: ns(`custom:${c.id}`) })),
     ...(own.length ? [{ key: 'custom', icon: 'custom', title: tr('Preparar las tuyas', 'Preparing yours'), about: tr('Pasarles los datos de la solicitud, una vez para todas', 'Handing them the request data, once for all'), ns: ns('custom') }] : []),
+    ...(code?.request ? [{ key: 'on-request', icon: 'custom', title: 'onRequest', about: tr('El código del proyecto, antes de revisar', "The project's code, before checking"), ns: ns('on-request') }] : []),
+    ...(code?.response ? [{ key: 'on-response', icon: 'custom', title: 'onResponse', about: tr('El código del proyecto, con la respuesta', "The project's code, on the response"), ns: ns('on-response') }] : []),
   ].sort((a, b) => b.ns - a.ns)
 }
 
@@ -65,8 +67,8 @@ export function Performance({ rules, onClose }: { rules: Rules; onClose: () => v
             {millis(sum, 2)}
             <Hint label={tr('Cómo se mide', 'How it is measured')}>
               {tr(
-                `Lo que todas las reglas activas le suman en promedio a una solicitud. Medido en ${plural(costs.requests, 'solicitud', 'solicitudes')} al azar${costs.since ? `, en ${since(costs.since)}` : ''}. Aparte, Garita gasta ${millis(costs.ns.common ?? 0, 2)} en lo que no es de ninguna regla. No cuenta la espera a tu app ni a la red.`,
-                `What all active rules add to a request on average. Measured on ${plural(costs.requests, 'random request', 'random requests')}${costs.since ? `, over ${since(costs.since)}` : ''}. On top of that, Garita spends ${millis(costs.ns.common ?? 0, 2)} on what belongs to no rule. Waiting for your app or the network is not counted.`,
+                `Lo que todas las reglas activas y el código del proyecto le suman en promedio a una solicitud. Medido en ${plural(costs.requests, 'solicitud', 'solicitudes')} al azar${costs.since ? `, en ${since(costs.since)}` : ''}. Aparte, Garita gasta ${millis(costs.ns.common ?? 0, 2)} en lo que no es de ninguna regla. No cuenta la espera a tu app ni a la red.`,
+                `What all active rules and the project's code add to a request on average. Measured on ${plural(costs.requests, 'random request', 'random requests')}${costs.since ? `, over ${since(costs.since)}` : ''}. On top of that, Garita spends ${millis(costs.ns.common ?? 0, 2)} on what belongs to no rule. Waiting for your app or the network is not counted.`,
               )}
             </Hint>
           </p>

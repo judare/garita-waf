@@ -441,14 +441,14 @@ function Detail({ e, target, onClose }: { e: Audited; target: string; onClose: (
         {e.changes.map((c) => (
           <Part key={c.field} label={fieldName(e, c.field)} hint={moveOf(c) ? MOVES[moveOf(c)!].label.toLowerCase() : undefined}>
             <div className="space-y-1.5 text-[13.5px] leading-5">
-              {c.from !== null && (
+              {c.from !== null && !(c.field === 'code' && c.from === '') && (
                 <div className="flex gap-2.5 rounded-[10px] soft bg-bad/[.08] px-3 py-2">
                   <span className="sr-only">{tr('Antes', 'Before')}: </span>
                   <span aria-hidden className="font-semibold text-bad">−</span>
                   <div className="min-w-0 flex-1 break-words text-ink-2">{text(c.field, c.from)}</div>
                 </div>
               )}
-              {c.to !== null && (
+              {c.to !== null && !(c.field === 'code' && c.to === '') && (
                 <div className="flex gap-2.5 rounded-[10px] soft bg-good/[.1] px-3 py-2">
                   <span className="sr-only">{tr('Después', 'After')}: </span>
                   <span aria-hidden className="font-semibold text-good">+</span>

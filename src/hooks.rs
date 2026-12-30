@@ -18,12 +18,13 @@ use regex::Regex;
 use rquickjs::{
     CatchResultExt, CaughtError, Context, Ctx, Function, Module, Object, Persistent, Runtime,
 };
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{
     cell::RefCell,
     collections::HashMap,
     sync::{
-        Arc, LazyLock, Mutex, PoisonError, RwLock,
+        Arc, LazyLock, Mutex, OnceLock, PoisonError, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -69,6 +70,15 @@ pub struct Answer {
 struct Set {
     version: u64,
     code: String,
+    /// Las que trae: se averiguan la primera vez que alguien pregunta
+    has: OnceLock<Functions>,
+}
+
+/// Qué funciones trae el código que está corriendo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Functions {
+    pub request: bool,
+    pub response: bool,
 }
 
 static VERSION: AtomicU64 = AtomicU64::new(1);
@@ -181,14 +191,20 @@ fn load(runtime: &Runtime, set: &Set) -> Result<Loaded, Fault> {
 }
 
 /// ¿Está bien escrito?
-pub fn check(code: &str) -> Result<(), Fault> {
+pub fn check(code: &str) -> Result<Functions, Fault> {
     let set = Set {
         version: 0,
         code: code.into(),
+        has: OnceLock::new(),
     };
     tools::enter(Scene::default());
     tools::allow(Some(TIME * 4));
-    let checked = runtime().and_then(|rt| load(&rt, &set).map(|_| ()));
+    let checked = runtime().and_then(|rt| {
+        load(&rt, &set).map(|l| Functions {
+            request: l.request.is_some(),
+            response: l.response.is_some(),
+        })
+    });
     tools::allow(None);
     checked
 }
@@ -224,6 +240,7 @@ impl Hooks {
                 Arc::new(Set {
                     version: VERSION.fetch_add(1, Ordering::Relaxed),
                     code: code.into(),
+                    has: OnceLock::new(),
                 }),
             ),
         };
@@ -234,6 +251,15 @@ impl Hooks {
     pub fn has(&self, app: &str) -> bool {
         let sets = self.sets.read().unwrap_or_else(PoisonError::into_inner);
         sets.contains_key(app)
+    }
+
+    /// `None` = no tiene código prendido.
+    pub fn functions(&self, app: &str) -> Option<Functions> {
+        let set = {
+            let sets = self.sets.read().unwrap_or_else(PoisonError::into_inner);
+            sets.get(app).cloned()?
+        };
+        Some(*set.has.get_or_init(|| check(&set.code).unwrap_or_default()))
     }
 
     pub fn failure(&self, app: &str) -> Option<Failing> {
@@ -433,6 +459,20 @@ mod tests {
             &asked("/x?a=1"),
             body.map(|b| b.to_string().into()),
         )
+    }
+
+    #[test]
+    fn dice_que_funciones_trae() {
+        let hooks = Hooks::default();
+        assert_eq!(hooks.functions("a"), None);
+        hooks.set("a", Some("export function onResponse(q, r) {}"));
+        let only = Functions {
+            request: false,
+            response: true,
+        };
+        assert_eq!(hooks.functions("a"), Some(only));
+        hooks.set("a", None);
+        assert_eq!(hooks.functions("a"), None);
     }
 
     #[test]

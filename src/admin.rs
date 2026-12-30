@@ -2630,7 +2630,7 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "code": self.engine.hooks.functions(app), "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
     }
 }
 

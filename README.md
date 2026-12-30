@@ -29,7 +29,7 @@ If the WAF goes down, nginx goes straight to the app: you lose the protection, n
 
 ## Install
 
-On a Linux server with systemd (x86_64 or ARM) and nginx:
+On a Linux server with systemd (x86_64 or ARM; with one older than 235, like Amazon Linux 2, the installer adapts the service and it runs less confined) and nginx:
 
 1. In the panel, [garita.run](https://garita.run), create your account and **Add server**: it gives you a key and the line to install.
 2. Run it on the server:
@@ -55,7 +55,7 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 - **Guessing**: 20 different routes that do not exist within 5 minutes, making up more than half of what it asks for, keep the IP out for 24 hours. It catches `ffuf` even disguised as a browser. Images on a page do not count, nor do single items under a folder that does respond.
 - **Body**: it reads the first 1 MB of JSON, forms (with files too: their text fields, wherever they are), XML and text, compressed or in UTF-16 (`src/body.rs`). By default it only logs. On reject or block it does not pass; on block the IP only falls after 10 in an hour, because people do paste code into chats.
 - **How it works**: Rules › How it works draws the path of a request, in the order it is checked, with the rules that are on, what each one does and when it asks outside the server: a canvas you can zoom, rearrange and download as SVG, with Garita and your app as containers, nginx's part and what stays outside. A player runs a case step by step (a normal visit, an SQL injection, Garita down...) and shows, node by node, where it stops under the project's current rules; nothing is sent.
-- **Performance** (`src/cost.rs`): Rules › Performance shows the milliseconds each active rule adds to a request on average, timed on 1 in 8 real requests over the last hour or two.
+- **Performance** (`src/cost.rs`): Rules › Performance shows the milliseconds each active rule adds to a request on average, timed on 1 in 8 real requests over the last hour or two. The project's `onRequest` and `onResponse` are listed there too.
 - **Modes** per project, rule and route, from the panel: block (rejects and blocks the IP), reject (only that request), log only (it passes, but shows in Attacks) or do not check.
 - **Tor and VPN**: public lists in `/opt/waf/lists`, refreshed every 6 hours (`waf-lists.timer`). Tor is blocked; VPN is only logged until the project says otherwise, because many real people browse that way.
 - **Countries**: off until the project chooses which ones stay out, or which are the only ones allowed. An IP with no known country passes.

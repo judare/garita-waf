@@ -18,6 +18,9 @@ const EVERY: u64 = 8;
 const COMMON: &str = "common";
 /// La búsqueda en las redes conocidas sirve para Tor y VPN a la vez. También es el `kind` de las dos en el panel.
 pub const ORIGIN: &str = "origin";
+/// El código del proyecto (`around.rs`).
+pub const ON_REQUEST: &str = "on-request";
+pub const ON_RESPONSE: &str = "on-response";
 /// Las IP y los países de una cuenta se miran juntos.
 pub const PLACES: &str = "account-places";
 

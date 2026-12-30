@@ -37,7 +37,9 @@ allow() {
   systemctl daemon-reload
 }
 if [ -f "$dropin" ]; then cp "$dropin" "$new/remotes.prev"; fi
-if [ -n "$remotes" ]; then
+# un systemd de antes del 235 no sabe encerrarlo así (`fit` en install.sh)
+systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+if [ -n "$remotes" ] && [ "${systemd:-999}" -ge 235 ]; then
   { echo "[Service]"; echo "$remotes" | while read -r ip _; do echo "IPAddressAllow=$ip"; done | sort -u; } > "$new/remotes.conf"
 fi
 # un reinicio sin cortar no cambia lo que systemd ya le puso al servicio

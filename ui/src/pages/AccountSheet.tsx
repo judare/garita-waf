@@ -172,38 +172,48 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
 const ips = (nets: string[]) => nets.map((n) => n.replace(/\/32$/, '')).join(', ')
 
 export function BlockAccount({ app, account: a, onDone, onClose }: { app: string; account: AccountId; onDone: () => void; onClose: () => void }) {
+  return (
+    <Sheet title={<h2 className="break-words text-[20px] font-bold tracking-[-0.02em]">{tr(`Bloquear a ${a.name ?? a.id}`, `Block ${a.name ?? a.id}`)}</h2>} onClose={onClose}>
+      <BlockAccountForm app={app} by={a.by} account={a} onDone={() => (onDone(), onClose())} />
+    </Sheet>
+  )
+}
+
+/** `account`: `null` mientras no se haya escogido. */
+export function BlockAccountForm({ app, by, account: a, onDone }: { app: string; by: By; account: AccountId | null; onDone: () => void }) {
   const [time, setTime] = useState<string>('10080')
   const [ips, setIps] = useState<string>('yes')
-  const name = a.name ?? a.id
+  const [busy, setBusy] = useState(false)
   const save = async () => {
+    if (!a) return
+    const name = a.name ?? a.id
     const minutes = time === 'always' ? null : Number(time)
-    if (!(await act('block-account', { app, by: a.by, id: a.id, name: a.name, minutes, ips: ips === 'yes' }, tr(`${name} ya no entra`, `${name} is now blocked`)))) return
-    onDone()
-    onClose()
+    setBusy(true)
+    const done = await act('block-account', { app, by, id: a.id, name: a.name, minutes, ips: ips === 'yes' }, tr(`${name} ya no entra`, `${name} is now blocked`))
+    setBusy(false)
+    if (done) onDone()
   }
   return (
-    <Sheet title={<h2 className="break-words text-[20px] font-bold tracking-[-0.02em]">{tr(`Bloquear a ${name}`, `Block ${name}`)}</h2>} onClose={onClose}>
-      <div className="space-y-6">
-        <p className="text-[14px] leading-6 text-ink-2">
-          {a.by === 'user'
-            ? tr('Ninguna solicitud con su sesión entra a este proyecto, use la IP que use.', 'No request with its session gets into this project, whatever IP it uses.')
-            : tr('Nadie de este cliente entra a este proyecto, use la IP que use.', 'Nobody from this customer gets into this project, whatever IP they use.')}
+    <div className="space-y-6">
+      <p className="text-[14px] leading-6 text-ink-2">
+        {by === 'user'
+          ? tr('Ninguna solicitud con su sesión entra a este proyecto, use la IP que use.', 'No request with its session gets into this project, whatever IP it uses.')
+          : tr('Nadie de este cliente entra a este proyecto, use la IP que use.', 'Nobody from this customer gets into this project, whatever IP they use.')}
+      </p>
+      <Part label={tr('Por cuánto', 'For how long')}>
+        <Segmented small label={tr('Por cuánto', 'For how long')} options={DURATIONS} value={time} onChange={setTime} />
+      </Part>
+      <Part label={tr('¿Bloquear también sus IP?', 'Block its IPs too?')}>
+        <Segmented small label={tr('¿Bloquear también sus IP?', 'Block its IPs too?')} options={[['yes', tr('Sí', 'Yes')], ['no', tr('Solo la cuenta', 'Only the account')]]} value={ips} onChange={setIps} />
+        <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
+          {ips === 'yes'
+            ? tr('Cada IP nueva desde donde aparezca queda por fuera un día, también sin sesión. Si la comparte con otros (una oficina, datos del celular), ellos tampoco entran.', 'Each new IP it shows up from is kept out for a day, even without a session. If it is shared with others (an office, mobile data), they are kept out too.')
+            : tr('Podrá abrir la página sin sesión, pero no usar su cuenta.', 'It can open the page without a session, but not use its account.')}
         </p>
-        <Part label={tr('Por cuánto', 'For how long')}>
-          <Segmented small label={tr('Por cuánto', 'For how long')} options={DURATIONS} value={time} onChange={setTime} />
-        </Part>
-        <Part label={tr('¿Bloquear también sus IP?', 'Block its IPs too?')}>
-          <Segmented small label={tr('¿Bloquear también sus IP?', 'Block its IPs too?')} options={[['yes', tr('Sí', 'Yes')], ['no', tr('Solo la cuenta', 'Only the account')]]} value={ips} onChange={setIps} />
-          <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
-            {ips === 'yes'
-              ? tr('Cada IP nueva desde donde aparezca queda por fuera un día, también sin sesión. Si la comparte con otros (una oficina, datos del celular), ellos tampoco entran.', 'Each new IP it shows up from is kept out for a day, even without a session. If it is shared with others (an office, mobile data), they are kept out too.')
-              : tr('Podrá abrir la página sin sesión, pero no usar su cuenta.', 'It can open the page without a session, but not use its account.')}
-          </p>
-        </Part>
-        <div className="-ml-2.5">
-          <TextButton tone="bad" onClick={() => void save()}>{tr('Bloquear', 'Block')}</TextButton>
-        </div>
+      </Part>
+      <div className="-ml-2.5">
+        <TextButton tone="bad" disabled={!a || busy} onClick={() => void save()}>{tr('Bloquear', 'Block')}</TextButton>
       </div>
-    </Sheet>
+    </div>
   )
 }

@@ -128,7 +128,7 @@ If the code opens what the app receives, use `reject`: with `pass`, an unopened 
 
 ## Installing it
 
-In the panel, **Settings → Code**: only the server's owner, with two-step verification. Or on the server:
+In the panel, **Settings → Code**: only the server's owner, with two-step verification. Every change stays in the **Audit log**, with who made it and the lines before and after; how long each function takes, in **Rules → Performance**. Or on the server:
 
 ```sh
 sudo garita script <project> code.js          # checks it is well written and installs it

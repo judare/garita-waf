@@ -144,6 +144,14 @@ try {
   ok("sin prenderlo no firma", !(await go("/", { id: "b" })).json.headers["x-waf-secret"]);
 
   r = await put("a", CODE);
+  const rules = (app) => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: join(dir, "data/panel.sock"), path: "/rules", method: "POST", headers: { host: "waf", "x-client": "127.0.0.1" } }, async (res) => {
+      let text = "";
+      for await (const part of res) text += part;
+      try { resolve(JSON.parse(text)); } catch { reject(new Error(text)); }
+    });
+    req.on("error", reject).end(JSON.stringify({ app }));
+  });
   ok("garita script", r.code === 0, r);
   r = await put("a", "export function onRequest() {\n  hola(\n}");
   ok("uno mal escrito no se pone, y dice dónde", r.code === 1 && /No quedó puesto/.test(r.err), r);
@@ -261,6 +269,12 @@ try {
   ok("se le rechaza el ataque y no se bloquea", (await go("/.env", as("libre", { ip: rich }))).status === 418 && (await go("/x", as("libre", { ip: rich }))).status === 200);
 
   // reinicio
+  for (let i = 0; i < 80; i++) await go("/x");
+  r = await rules("a");
+  ok("el panel sabe qué funciones trae y cuánto tardan", r.code?.request && r.code.response && r.costs.ns["on-request"] > 0 && r.costs.ns["on-response"] > 0, { code: r.code, ns: r.costs?.ns });
+  await garita(["script", "caida", "off"]);
+  r = await rules("caida");
+  ok("sin código no las trae", r.rules.length > 0 && r.code === null, r.code);
   await stop(waf);
   waf = await start();
   r = await garita(["memory", "a", "a@b.co"]);

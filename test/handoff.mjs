@@ -1,6 +1,6 @@
 // Pasarle los puertos a otro proceso sin cortarle a nadie y sin respaldo en nginx: node test/handoff.mjs <waf>
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -60,7 +60,12 @@ const cli = (...args) => {
   return new Promise((r) => child.on("exit", (code) => r({ code, out })));
 };
 
-const first = spawn(WAF, [config], { env, stdio: ["ignore", "pipe", "ignore"] });
+// como lo deja el instalador: `waf` y, al lado, `garita`
+const installed = join(bin, "waf");
+copyFileSync(WAF, installed);
+symlinkSync("waf", join(bin, "garita"));
+const named = (pid) => new Promise((r) => execFile("ps", ["-o", "args=", "-p", String(pid)], (_, out) => r(out.trim())));
+const first = spawn(installed, [config], { env, stdio: ["ignore", "pipe", "ignore"] });
 let heard = "";
 first.stdout.on("data", (d) => (heard += d));
 const ready = () => heard.split("waf listo").length - 1;
@@ -105,6 +110,7 @@ try {
   let r = await cli("restart");
   ok("reinicia sin systemctl", r.code === 0 && /sin cortarle/.test(r.out) && !existsSync(called), r);
   const after = await pids();
+  ok("en ps se llama garita, el primero y el que sigue", (await Promise.all([first.pid, after[0]].map(named))).every((n) => n === `${join(bin, "garita")} ${config}`), await named(after[0]));
   ok("recibe otro proceso, y solo él", ready() === 2 && after.length === 1 && after[0] !== before[0], { before, after });
   r = await once("/", { host: "dos.co" });
   ok("con la configuración nueva", r.status === 200, r);

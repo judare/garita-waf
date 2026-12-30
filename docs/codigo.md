@@ -128,7 +128,7 @@ Si el código abre lo que manda la app, usa `reject`: con `pass`, un cuerpo sin 
 
 ## Ponerlo
 
-En el panel, **Configuración → Código**: solo el dueño del servidor, con la verificación en dos pasos. O en el servidor:
+En el panel, **Configuración → Código**: solo el dueño del servidor, con la verificación en dos pasos. Cada cambio queda en **Auditoría**, con quién fue y los renglones de antes y de después; cuánto tarda cada función, en **Reglas → Performance**. O en el servidor:
 
 ```sh
 sudo garita script <proyecto> codigo.js       # revisa que esté bien escrito y lo pone

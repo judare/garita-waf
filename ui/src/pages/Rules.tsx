@@ -82,7 +82,7 @@ export function findable({ rules, custom }: Data, p: Project): { icon: string; t
   ]
 }
 
-export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, reload: reloadProject, find, onStream, first, onFirst }: { agent: string; suggested: Suggestion[]; onSuggested: () => void; /** A su pestaña */ onHoneypot: () => void; onStream: (f: Find) => void; /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
+export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, onCode, reload: reloadProject, find, onStream, first, onFirst }: { agent: string; suggested: Suggestion[]; onSuggested: () => void; /** A su pestaña */ onHoneypot: () => void; /** Al código del proyecto; sin él, no es suyo o no puede tenerlo */ onCode?: () => void; onStream: (f: Find) => void; /** La que se abre al llegar */ first: RulePlace | null; onFirst: () => void; project: Project; reload: () => Promise<void>; /** Ver en Ataques lo que encontró una regla */ find: (s: Partial<Search>) => void }) {
   const app = p.id
   const { value, error, reload } = useLoad<Data>('rules', { app })
   const [editing, setEditing] = useState<Custom | 'new' | null>(null)
@@ -250,7 +250,18 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, r
             end={<ModeMenu label={c.name} value={c.mode} options={CUSTOM_MODES} onChange={(m) => void setCustom(c, m)} />}
           />
         ))}
-        {!value.custom.length && !q.trim() && !lax && (
+        {onCode && (
+          <Line
+            icon="custom"
+            title={tr('Código del proyecto', "Project's code")}
+            detail={tr('onRequest corre antes de revisar cada solicitud, y onResponse con cada respuesta. Se edita en Configuración.', 'onRequest runs before each request is checked, and onResponse on each response. Edited in Settings.')}
+            words="onRequest onResponse script"
+            more={value.code ? [value.code.request && 'onRequest', value.code.response && 'onResponse'].filter(Boolean).join(', ') : tr('Editar', 'Edit')}
+            onOpen={onCode}
+            end={null}
+          />
+        )}
+        {!value.custom.length && !onCode && !q.trim() && !lax && (
           <p data-none className="border-b border-fill/[.07] py-3.5 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>
         )}
       </Table>

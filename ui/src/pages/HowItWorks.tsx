@@ -38,6 +38,16 @@ const DOES: Record<Mode, string> = {
   off: '',
 }
 
+const onRequest = ({ code }: Rules): Node[] =>
+  code?.request
+    ? [{
+        icon: 'custom',
+        title: 'onRequest',
+        sub: tr('El código del proyecto', "The project's code"),
+        about: tr('Tu código ve la solicitud antes de revisar qué pide: puede abrir lo que viene cifrado, cambiarla o contestarla. También la de quien es de confianza.', 'Your code sees the request before what it asks for is checked: it can open what comes encrypted, change it or answer it. Trusted ones too.'),
+      }]
+    : []
+
 /** El mismo orden de `Engine::check` y de `src/proxy.rs`: si allá cambia, aquí también. */
 function stagesOf(p: Project, value: Rules): Stage[] {
   // en «Solo registrar» el proyecto no detiene nada, diga lo que diga cada regla
@@ -71,6 +81,7 @@ function stagesOf(p: Project, value: Rules): Stage[] {
     }]
   }
   const fame = value.reputation
+  const code = onRequest(value)
   const few = (list: string[]) => list.slice(0, 3).join(', ') + (list.length > 3 ? tr(` y ${list.length - 3} más`, ` and ${list.length - 3} more`) : '')
   const places = few(value.countries.map(country))
 
@@ -143,6 +154,7 @@ function stagesOf(p: Project, value: Rules): Stage[] {
     {
       title: tr('¿Qué está pidiendo?', 'What is it asking for?'),
       nodes: [
+        ...code,
         ...mine(false),
         ...(patterns.length ? [{
           icon: 'url',
@@ -215,7 +227,7 @@ function elbow(...points: [number, number][]) {
 }
 
 /** Dónde va cada nodo si nadie lo ha movido: internet arriba, nginx a la izquierda, Garita en el centro con una columna por pregunta, y la app a la derecha. */
-function place(stages: Stage[], p: Project, late: Rule[], lures: boolean) {
+function place(stages: Stage[], p: Project, late: Rule[], lures: boolean, answers: boolean) {
   const boxes: Box[] = []
   const put = (id: string, node: Node, x: number, y: number, look?: Box['look']) => boxes.push({ id, node, mode: modeOf(node), x, y, look })
   const lane = (i: number) => i * (W + PAD * 2 + LANE)
@@ -241,8 +253,12 @@ function place(stages: Stage[], p: Project, late: Rule[], lures: boolean) {
   // la vuelta: por debajo de las preguntas, de derecha a izquierda
   const row = Math.max(...stages.map((s) => s.nodes.length)) * (H + GAP) - GAP + PAD + 46
   const back: string[] = []
+  if (answers) {
+    put('on-response', { icon: 'custom', title: 'onResponse', sub: tr('El código del proyecto', "The project's code"), about: tr('Tu código ve cada respuesta antes de que salga y puede cambiarla. También los rechazos de Garita: ahí les pones tu forma.', "Your code sees every response before it goes out and can change it. Garita's rejections too: that is where you give them your format.") }, lane(stages.length - 1), row)
+    back.push('on-response')
+  }
   if (late.length) {
-    put('late', { icon: 'errors', title: tr('Respuesta', 'Answer'), about: tr('Cuenta los errores y las rutas que no existen, y nota si llegó un campo nuevo. Esa respuesta ya salió: el bloqueo es para las que siguen.', 'Counts errors and routes that do not exist, and notes when a new field arrives. That answer is already out: the block is for the next ones.'), chips: late.map((r) => ({ name: r.about, mode: stops(p.mode) ? r.mode : 'monitor' })) }, lane(stages.length - 1), row)
+    put('late', { icon: 'errors', title: tr('Respuesta', 'Answer'), about: tr('Cuenta los errores y las rutas que no existen, y nota si llegó un campo nuevo. Esa respuesta ya salió: el bloqueo es para las que siguen.', 'Counts errors and routes that do not exist, and notes when a new field arrives. That answer is already out: the block is for the next ones.'), chips: late.map((r) => ({ name: r.about, mode: stops(p.mode) ? r.mode : 'monitor' })) }, lane(stages.length - 1 - back.length), row)
     back.push('late')
   }
   put('log', { icon: 'body', title: tr('Registro', 'Record'), sub: tr('Stream y Tráfico', 'Stream and Traffic'), about: tr('Toda solicitud queda en Stream y Tráfico; si algo la señaló, también en Ataques.', 'Every request stays in Stream and Traffic; if something flagged it, in Attacks too.') }, lane(stages.length - 1 - back.length), row)
@@ -456,6 +472,7 @@ function doing(c: Case, legs: Leg[], i: number, boxes: Box[], p: Project): strin
   if (to === c.at) return stops(c.mode!)
     ? to === 'late' ? (c.mode === 'block' ? tr('Van muchos errores: la bloquea', 'Too many errors: blocks it') : tr('Van muchos errores: lo anota', 'Too many errors: logs it')) : tr('¡Aquí la detiene!', 'Stopped right here!')
     : tr('Lo nota, pero la deja seguir', 'Notices, but lets it through')
+  if (to === 'on-response') return tr('Tu código la ajusta', 'Your code adjusts it')
   if (to === 'late') return tr('¿La app respondió con error?', 'Did the app answer an error?')
   if (node?.skips) return c.id === 'trusted' ? tr('Sí: pasa directo a la app', 'Yes: straight to the app') : tr('¿Está en tu lista?', 'Is it on your list?')
   const back = legs[i - 1]?.to
@@ -583,10 +600,10 @@ export function HowItWorks({ project: p, rules, onClose }: { project: Project; r
   const drag = useRef<{ id: string | null; from: Spot; far: boolean } | null>(null)
 
   const plan = useMemo(() => {
-    const stages = p.mode === 'off' ? [{ title: tr('Apagado', 'Off'), nodes: [{ icon: 'trusted', title: tr('Sin revisar', 'Unchecked'), sub: tr('Todo pasa', 'Everything passes'), about: tr('La protección de este proyecto está apagada.', "This project's protection is off.") }] }] : stagesOf(p, rules)
+    const stages = p.mode === 'off' ? [{ title: tr('Apagado', 'Off'), nodes: [{ icon: 'trusted', title: tr('Sin revisar', 'Unchecked'), sub: tr('Todo pasa', 'Everything passes'), about: tr('La protección de este proyecto está apagada.', "This project's protection is off.") }, ...(rules.code ? [{ icon: 'custom', title: tr('Código del proyecto', "Project's code"), sub: [rules.code.request && 'onRequest', rules.code.response && 'onResponse'].filter(Boolean).join(' · '), about: tr('Sigue corriendo aunque la protección esté apagada.', 'It keeps running even with the protection off.') }] : [])] }] : stagesOf(p, rules)
     const late = p.mode === 'off' || !p.proxied ? [] : rules.rules.filter((r) => r.mode !== 'off' && ['scan', 'errors', 'fields'].includes(r.kind))
     const lures = stops(p.mode) && rules.rules.some((r) => r.id === 'honeypot' && r.mode !== 'off')
-    return { ...place(stages, p, late, lures), titles: stages.map((s) => s.title) }
+    return { ...place(stages, p, late, lures, p.mode !== 'off' && !!rules.code?.response), titles: stages.map((s) => s.title) }
   }, [p, rules])
   const boxes = plan.boxes.map((b) => ({ ...b, x: b.x + (moved[b.id]?.x ?? 0), y: b.y + (moved[b.id]?.y ?? 0) }))
   const lines = connect(plan, new Map(boxes.map((b) => [b.id, b])), plan.titles, p)

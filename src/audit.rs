@@ -17,9 +17,13 @@ use std::{
 
 /// Los más viejos salen.
 const KEEP: usize = 5000;
-/// De un texto largo, como el código de una regla.
+/// De un texto largo.
 const TEXT: usize = 2000;
+/// De un código, lo que cambió.
+const LINES: usize = 12_000;
 const PAGE: usize = 100;
+/// El campo con el código de una regla o del proyecto
+const CODE: &str = "code";
 
 /// Quién pide algo y por dónde: `panel`, `cli` o `mcp:<nombre de la llave>`.
 #[derive(Debug, Clone, Default)]
@@ -78,6 +82,26 @@ pub struct Picture {
     pub fields: Map<String, Value>,
 }
 
+/// De un código, solo el tramo que cambió, con el número de cada renglón: completo no cabría, y no se vería qué fue.
+fn lines(before: &str, after: &str) -> (Value, Value) {
+    let (a, b): (Vec<_>, Vec<_>) = (before.lines().collect(), after.lines().collect());
+    let most = a.len().min(b.len());
+    let start = (0..most).take_while(|&i| a[i] == b[i]).count();
+    let end = (0..most - start)
+        .take_while(|&i| a[a.len() - 1 - i] == b[b.len() - 1 - i])
+        .count();
+    let shown = |all: &[&str]| {
+        let own = all[start..all.len() - end].iter().enumerate();
+        let own: Vec<_> = own
+            .map(|(i, line)| format!("{:>4}  {}", start + i + 1, line.trim_end()))
+            .collect();
+        let text = own.join("\n");
+        let keep = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+        Value::String(text.chars().filter(keep).take(LINES).collect())
+    };
+    (shown(&a), shown(&b))
+}
+
 /// Lo distinto entre dos momentos.
 pub fn changes(before: &Map<String, Value>, after: &Map<String, Value>) -> Vec<Change> {
     let short = |v: Option<&Value>| match v {
@@ -89,10 +113,15 @@ pub fn changes(before: &Map<String, Value>, after: &Map<String, Value>) -> Vec<C
         .keys()
         .chain(new)
         .filter(|k| before.get(*k).unwrap_or(&Value::Null) != after.get(*k).unwrap_or(&Value::Null))
-        .map(|k| Change {
-            field: k.clone(),
-            from: short(before.get(k)),
-            to: short(after.get(k)),
+        .map(|k| {
+            let (from, to) = match (before.get(k), after.get(k)) {
+                (Some(Value::String(a)), Some(Value::String(b))) if k == CODE => lines(a, b),
+                (Some(Value::String(a)), b) if k == CODE => (lines(a, "").0, short(b)),
+                (a, Some(Value::String(b))) if k == CODE => (short(a), lines("", b).1),
+                (a, b) => (short(a), short(b)),
+            };
+            let field = k.clone();
+            Change { field, from, to }
         })
         .collect()
 }
@@ -218,6 +247,33 @@ mod tests {
     }
     fn search(v: Value) -> Search {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn de_un_codigo_se_anota_el_tramo_que_cambio() {
+        let long: String = (0..900).map(|i| format!("const a{i} = {i};\n")).collect();
+        let of = |code: Option<&str>| picture("", code.map_or(json!({}), |c| json!({ "code": c })));
+        let said = |a: Option<&str>, b: Option<&str>| {
+            let mut all = changes(&of(a).fields, &of(b).fields);
+            assert_eq!(all.len(), 1);
+            let c = all.remove(0);
+            (c.from, c.to)
+        };
+        // pasada la letra 2000 también se ve, y sin perder los renglones
+        let next = long.replace("const a800 = 800;", "const a800 = 1;\n\tif (a800) go()");
+        let (from, to) = said(Some(&long), Some(&next));
+        assert_eq!(from, json!(" 801  const a800 = 800;"));
+        assert_eq!(to, json!(" 801  const a800 = 1;\n 802  \tif (a800) go()"));
+        // renglones repetidos: el comienzo y el final no se cruzan
+        assert_eq!(
+            said(Some("a\na"), Some("a\na\na")),
+            (json!(""), json!("   3  a"))
+        );
+        assert_eq!(
+            said(None, Some("a\nb")),
+            (json!(null), json!("   1  a\n   2  b"))
+        );
+        assert_eq!(said(Some("a"), None), (json!("   1  a"), json!(null)));
     }
 
     #[test]

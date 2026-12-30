@@ -78,6 +78,8 @@ export function Attacks(p: {
   /** El agente entiende un filtro con varias opciones */
   several: boolean
   onHoneypot: (visit: string) => void
+  /** La app dice de quién es cada sesión: también se bloquean usuarios y clientes */
+  accounts: boolean
 }) {
   const { app, search, setSearch, nameOf } = p
   const [adding, setAdding] = useState(false)
@@ -222,7 +224,7 @@ export function Attacks(p: {
       <PageTitle
         right={
           <TextButton edits tone="accent" onClick={() => setAdding(true)}>
-            {tr('Bloquear IP', 'Block IP')}
+            {p.accounts ? tr('Bloquear', 'Block') : tr('Bloquear IP', 'Block IP')}
           </TextButton>
         }
       >
@@ -293,7 +295,7 @@ export function Attacks(p: {
           onClose={() => setChoosing(false)}
         />
       )}
-      {adding && <BlockSheet app={app} onDone={() => void reload()} onClose={() => setAdding(false)} />}
+      {adding && <BlockSheet app={app} accounts={p.accounts} onDone={() => void reload()} onClose={() => setAdding(false)} />}
     </>
   )
 }

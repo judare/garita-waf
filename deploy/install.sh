@@ -12,6 +12,25 @@ repo=judare/garita-waf
 die() { echo "$*" >&2; exit 1; }
 healthy() { for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; curl -fsS -m 2 http://127.0.0.1:4501/_waf_health >/dev/null 2>&1 && return 0; done; return 1; }
 
+# Lo que `waf.service` pide y un systemd viejo no tiene (Amazon Linux 2 trae el 219): el usuario se crea aquí, sus carpetas
+# también, y la llave del panel se deja donde él la lee. Lo que solo encierra más al servicio se quita: ahí no existe
+systemd=$(systemctl --version 2>/dev/null | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+is_old() { [ "${systemd:-999}" -lt 235 ]; }
+fit() {
+  is_old || return 0
+  local file
+  for file in "$new"/waf*.service; do
+    sed -i -E \
+      -e '/^(DynamicUser|StateDirectory|StateDirectoryMode|IPAddressDeny|IPAddressAllow|SocketBindDeny|SystemCallFilter|MemoryDenyWriteExecute|LockPersonality|Restrict(Namespaces|Realtime|SUIDSGID)|ProtectKernel[A-Za-z]*|Protect(ControlGroups|Clock|Hostname|Proc)|ReadWritePaths)=/d' \
+      -e 's/^MemoryMax=/MemoryLimit=/; s/^ProtectSystem=strict/ProtectSystem=full/' \
+      -e 's#^LoadCredential=.*#Environment=CREDENTIALS_DIRECTORY=/etc/waf/cred#' "$file"
+  done
+  id waf >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /var/lib/waf --shell /sbin/nologin waf
+  install -d -o waf -g waf -m 700 /var/lib/waf /etc/waf/cred
+  if [ -f /etc/waf/cloud.key ]; then give_key; fi
+}
+give_key() { install -o waf -g waf -m 600 /etc/waf/cloud.key /etc/waf/cred/cloud.key; }
+
 # Deja en $new lo publicado, revisado contra su suma
 download() {
   local arch from
@@ -46,17 +65,22 @@ nginx_files() {
 setup() {
   if [ -n "${WAF_PACKAGE:-}" ]; then new=$WAF_PACKAGE; else download; fi
   chmod 755 "$new" "$new/waf"
+  fit
   install -d /opt/waf /opt/waf/lists /etc/waf /etc/waf/apps
   [ -f /etc/waf/waf.toml ] || install -m 644 "$new/waf.example.toml" /etc/waf/waf.toml
   "$new/waf" check /etc/waf/waf.toml
   if [ -f /opt/waf/waf ]; then cp -p /opt/waf/waf /opt/waf/waf.prev; fi
   install -m 755 "$new/waf" /opt/waf/waf.new && mv /opt/waf/waf.new /opt/waf/waf
+  # el nombre con que se ve en `ps`
+  ln -sfn waf /opt/waf/garita
   local same= gone=
   if cmp -s "$new/waf.service" /etc/systemd/system/waf.service && systemctl is-active --quiet waf; then same=1; fi
   install -m 644 "$new"/waf*.service "$new"/waf*.timer /etc/systemd/system/
   install -m 755 "$new/project.sh" /opt/waf/project.sh
   # `sudo garita update`. Si ya hay otro programa con ese nombre, se respeta
   if [ ! -e /usr/local/bin/garita ] || [ "$(readlink /usr/local/bin/garita)" = /opt/waf/waf ]; then install -d /usr/local/bin; ln -sfn /opt/waf/waf /usr/local/bin/garita; fi
+  # en algunos, sudo no busca en /usr/local/bin
+  if command -v sudo >/dev/null && ! sudo sh -c 'command -v garita' >/dev/null 2>&1 && [ ! -e /usr/bin/garita ]; then ln -s /opt/waf/waf /usr/bin/garita; fi
   systemctl daemon-reload
   systemctl enable --quiet --now waf-geo.timer waf-lists.timer
   if [ ! -f /opt/waf/lists/tor.txt ] || [ ! -f /opt/waf/lists/vpn-icloud.txt ]; then systemctl start waf-lists || echo "Falta alguna lista de Tor o VPN: esa regla no hace nada (journalctl -u waf-lists)" >&2; fi
@@ -99,6 +123,7 @@ link() {
   else printf '\n[cloud]\nurl = "%s"\n' "$url" >> $toml; fi
   if ! /opt/waf/waf check $toml; then cp -p "$old" $toml; rm -f "$old"; die "waf.toml no quedó bien: no se cambió"; fi
   (umask 077; echo "$key" > /etc/waf/cloud.key)
+  if is_old; then give_key; fi
   if ! cmp -s "$old" $toml; then
     systemctl restart waf || true
     if ! healthy; then cp -p "$old" $toml; systemctl reset-failed waf 2>/dev/null || true; systemctl restart waf; rm -f "$old"; die "El WAF no arranca con el panel: quedó como estaba"; fi
