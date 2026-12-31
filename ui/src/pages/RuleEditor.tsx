@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import { canEdit, api, type Custom, type Fault, type Mode, type Trial } from '../api'
+import { Decide } from '../decide'
 import { ago, deviceName, number, plural } from '../format'
 import { act, Box, Countries, Field, Hint, Ip, Locked, MainButton, Mono, NameInput, Part, Segmented, Sheet, Switch, TextButton, TextMenu, toast } from '../kit'
 import {
@@ -359,7 +360,7 @@ const Result = ({ trial: t }: { trial: Trial }) => (
             <span className="min-w-0 flex-1 truncate" title={h.reason || h.url}>
               <RouteName route={`${h.method} ${h.url}`} />
             </span>
-            <span className="text-ink-3 max-sm:hidden">{h.ip && <Ip ip={h.ip} nets={[]} />}</span>
+            <span className="flex items-center gap-1 text-ink-3 max-sm:hidden">{h.ip && <Ip ip={h.ip} nets={[]} />}<Decide ip={h.ip} /></span>
             <span className={DID[h.act][1]}>{DID[h.act][0]}</span>
             <span className="w-20 text-right text-ink-3">{ago(h.at)}</span>
           </li>

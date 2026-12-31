@@ -22,7 +22,8 @@ use crate::{
     stats::{Find, Perf, among, route_of},
     store::{
         AccountBlock, AccountTrust, Action, AppSettings, Bans, Block, Code, Custom, DAY, Event,
-        Group, HOUR, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, Turns, kind_name, now,
+        Group, HOUR, Lured, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, Turns, kind_name,
+        now,
     },
 };
 use http_body_util::{BodyExt, Limited};
@@ -65,7 +66,7 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 31] = [
+const EDITS: [&str; 33] = [
     "block",
     "block-account",
     "clear-honeypot",
@@ -84,8 +85,10 @@ const EDITS: [&str; 31] = [
     "set-country",
     "set-crowd",
     "set-custom",
+    "set-decoy",
     "set-group",
     "set-honeypot",
+    "set-lured",
     "set-network",
     "set-normal",
     "set-route",
@@ -383,6 +386,21 @@ struct SetTraps {
 struct SetHoneypot {
     app: String,
     routes: Vec<String>,
+}
+#[derive(Deserialize)]
+struct SetLured {
+    app: String,
+    /// Uno de `rules::REASONS`, o `custom:<id>`
+    id: String,
+    /// `null` = lo normal
+    to: Option<Lured>,
+}
+#[derive(Deserialize)]
+struct SetDecoy {
+    app: String,
+    /// Uno de `decoy::TYPES`
+    id: String,
+    on: bool,
 }
 #[derive(Deserialize)]
 struct SearchVisits {
@@ -760,6 +778,8 @@ impl Admin {
                 json!(own.bans)
             }
             "set-honeypot" => json!({ "routes": own.honeypot }),
+            "set-lured" => json!({ "lured": own.lured.get(id) }),
+            "set-decoy" => json!({ "on": !own.decoys_off.iter().any(|d| d == id) }),
             "clear-honeypot" => json!({ "visits": self.engine.honeypot.count(app) }),
             "set-route" => {
                 target = route_named(text("route")).unwrap_or_default();
@@ -957,6 +977,7 @@ impl Admin {
                 let mut store = self.engine.store();
                 let own = store.state.apps.entry(input.app.clone()).or_default();
                 own.custom.retain(|c| c.id != input.id);
+                own.lured.remove(&format!("custom:{}", input.id));
                 self.engine.scripts.set(&input.app, &own.custom);
                 self.engine.scripts.forgive(&input.id);
                 store.touch();
@@ -1094,6 +1115,44 @@ impl Admin {
                 let routes = self.fake_routes(&input.app, &input.routes)?;
                 let mut store = self.engine.store();
                 store.state.apps.entry(input.app).or_default().honeypot = routes;
+                store.touch();
+                Ok(json!({}))
+            }
+            "set-lured" => {
+                let SetLured { app, id, to } = read(body)?;
+                self.known(&app)?;
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(app).or_default();
+                let mine = id.strip_prefix("custom:");
+                let most = match mine {
+                    Some(of) => own.custom.iter().any(|c| c.id == of).then_some(Lured::All),
+                    None => {
+                        let known = rules::REASONS.iter().find(|(o, _)| *o == id);
+                        known.map(|(_, most)| *most)
+                    }
+                };
+                if most.is_none_or(|most| to.is_some_and(|to| to > most)) {
+                    return Err(BAD);
+                }
+                match to {
+                    Some(to) => own.lured.insert(id, to),
+                    None => own.lured.remove(&id),
+                };
+                store.touch();
+                Ok(json!({}))
+            }
+            "set-decoy" => {
+                let input: SetDecoy = read(body)?;
+                self.known(&input.app)?;
+                if !decoy::TYPES.contains(&input.id.as_str()) {
+                    return Err(BAD);
+                }
+                let mut store = self.engine.store();
+                let own = store.state.apps.entry(input.app).or_default();
+                own.decoys_off.retain(|d| *d != input.id);
+                if !input.on {
+                    own.decoys_off.push(input.id);
+                }
                 store.touch();
                 Ok(json!({}))
             }
@@ -1772,7 +1831,20 @@ impl Admin {
         said["visits"] = self.with_origin(said["visits"].take());
         said["on"] = json!(on);
         let own = self.engine.store().state.apps.get(&input.app).cloned();
-        let routes = own.unwrap_or_default().honeypot;
+        let own = own.unwrap_or_default();
+        let fell = said["decoys"].take();
+        let kinds = decoy::TYPES.iter().map(|id| json!({ "id": id, "on": !own.decoys_off.iter().any(|d| d == id), "count": fell[id].as_u64().unwrap_or(0) }));
+        said["decoys"] = kinds.collect();
+        let goes = |id: &str, normal: Lured| own.lured.get(id).copied().unwrap_or(normal);
+        let who = rules::REASONS
+            .iter()
+            .map(|(id, most)| json!({ "id": id, "to": goes(id, rules::lured(id)), "most": most }));
+        let customs = own.custom.iter().map(|c| {
+            let id = format!("custom:{}", c.id);
+            json!({ "to": goes(&id, Lured::Blocked), "id": id, "name": c.name, "mode": c.mode, "most": Lured::All })
+        });
+        said["who"] = who.chain(customs).collect();
+        let routes = own.honeypot;
         let asked = self.asked(&input.app);
         let paths = asked
             .iter()

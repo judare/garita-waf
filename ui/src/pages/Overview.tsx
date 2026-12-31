@@ -3,6 +3,7 @@ import { stops, type Attack, type Overview as Data, type Project, type Rules, ty
 import type { Tab } from '../App'
 import { ACTIONS, ago, country, floodLimit, kindName, millis, number, percent, plural } from '../format'
 import { barDate, CARD, Flag, Heading, Ip, Metrics, type Metric, Mono, MODES, PageTitle, Segmented, Status, TextButton, Title, useLoad } from '../kit'
+import { Decide } from '../decide'
 import { KindIcon } from '../KindIcon'
 import { Score } from './Score'
 import { tr } from '../lang'
@@ -204,16 +205,17 @@ function Breakdown({ d, find }: { d: Data; find: (s: Partial<Search>) => void })
       </div>
       <ul className="mt-1 space-y-1">
         {rows.map((r) => (
-          <li key={r.id}>
+          <li key={r.id} className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => find(r.go)}
-              className="relative flex h-[50px] w-full items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]"
+              className="relative flex h-[50px] min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]"
             >
               <span aria-hidden className="absolute inset-y-0 left-0 rounded-[8px] bg-fill/[.07]" style={{ width: `${(r.count / max) * 100}%` }} />
               <span className="relative min-w-0 flex-1 truncate">{r.label}</span>
               <span className="relative text-[13px] tabular-nums text-ink-3">{number(r.count)}</span>
             </button>
+            {by === 'ip' && <Decide ip={r.id} />}
           </li>
         ))}
         {!rows.length && <li className="py-1 text-[14px] text-ink-4">{tr('Nada', 'Nothing')}</li>}
@@ -269,7 +271,8 @@ function Alerts({ project: p, rules, traffic: t, onTab }: { project: Project; ru
 }
 
 const Recent = ({ e, onOpen }: { e: Attack; onOpen: () => void }) => (
-  <button type="button" onClick={onOpen} className="-mx-3 flex h-[54px] w-[calc(100%+24px)] items-center gap-4 rounded-[10px] px-3 text-left transition-colors hover:bg-fill/[.04]">
+  <div className="-mx-3 flex items-center rounded-[10px] pr-3 transition-colors hover:bg-fill/[.04]">
+  <button type="button" onClick={onOpen} className="flex h-[54px] min-w-0 flex-1 items-center gap-4 rounded-[10px] pl-3 pr-2 text-left">
     <KindIcon kind={e.kind} className="-mr-1 h-[19px] w-[19px] text-ink-3" />
     <span className="min-w-0 flex-1">
       <span className="flex items-center gap-2.5 text-[14px] leading-5">
@@ -283,6 +286,8 @@ const Recent = ({ e, onOpen }: { e: Attack; onOpen: () => void }) => (
       {ago(e.at)}
     </span>
   </button>
+  <Decide ip={e.ip} note={tr(`Por ${kindName(e.kind)}`, `For ${kindName(e.kind)}`)} />
+  </div>
 )
 
 function Protection({ project: p, rules: { rules, custom, countries } }: { project: Project; rules: Rules }) {

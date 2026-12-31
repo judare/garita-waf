@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { WHOLE, written } from '../access'
-import { canEdit, type AccountRow, type AccountTrust, type By, type Group, type Route, type Trusted } from '../api'
+import { canEdit, type AccountRow, type AccountTrust, type By, type Find, type Group, type Route, type Search, type Trusted } from '../api'
 import { download } from '../csv'
 import { fullDate, plural } from '../format'
 import { AccountSheet, type AccountId } from './AccountSheet'
-import { act, Box, Download, Field, Locked, MainButton, Mono, NameInput, PageTitle, Part, Prop, Segmented, Sheet, Status, Summary, TextButton, useLoad, useSolo } from '../kit'
+import { act, Beside, Box, copy, Download, Field, Locked, MainButton, type MenuItem, menuPoint, Mono, NameInput, PageTitle, Part, PointMenu, Prop, Segmented, Sheet, Status, Summary, TextButton, useLoad, useSolo } from '../kit'
+import { askBlock, Decide, DecideAccount } from '../decide'
+import { useDecided } from '../held'
 import { isGroup, pathOf } from '../routeTree'
 import { tr } from '../lang'
 import { IpScore } from '../reputation'
@@ -13,11 +15,13 @@ import { Where } from './Routes'
 type Loose = Trusted['trusted'][number]
 
 /** Quién entra sin que lo revisen, o a qué rutas: una sola lista, sean grupos o IP sueltas. */
-export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app dice de quién es cada sesión */ accounts: boolean; /** Abre los ajustes de una ruta */ onRoute: (route: string) => void }) {
+export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: string; find: (s: Partial<Search>) => void; onStream: (f: Find) => void; /** La app dice de quién es cada sesión */ accounts: boolean; /** Abre los ajustes de una ruta */ onRoute: (route: string) => void }) {
   const { value: seen30 } = useLoad<{ routes: Route[] }>('routes', { app }, false)
   const routes = seen30?.routes ?? null
   const { value, error, reload } = useLoad<Trusted>('trusted', { app })
+  useDecided(reload)
   const solo = useSolo()
+  const [menu, setMenu] = useState<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null)
   const [editing, setEditing] = useState<Group | 'new' | 'me' | null>(null)
   const [open, setOpen] = useState<Loose | null>(null)
   const [adding, setAdding] = useState(false)
@@ -31,7 +35,60 @@ export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app
   const remove = async (ip: string) => {
     if (!(await act('distrust', { app, ip }, tr(`${ip} se revisa de nuevo`, `${ip} is checked again`)))) return
     setOpen(null)
-    void reload()
+    return true
+  }
+  /** Lo de confianza no se puede bloquear: primero deja de serlo. */
+  const turnOver = async (ip: string) => {
+    if (await remove(ip)) await act('block', { app, ip, note: tr('Era de confianza', 'It used to be trusted'), minutes: 10_080 }, tr(`${ip} bloqueada 7 días`, `${ip} blocked for 7 days`))
+  }
+  const point = (label: string, items: MenuItem[]) => (e: MouseEvent<HTMLElement>) => setMenu({ ...menuPoint(e as never), label, items })
+  /** Ver lo suyo: solo de una IP, no de un rango. */
+  const seeing1 = (ip: string): MenuItem[] =>
+    ip.includes('/')
+      ? []
+      : [
+          { label: tr('Ver sus solicitudes', 'See its requests'), onPick: () => onStream({ ip }) },
+          { label: tr('Ver sus ataques', 'See its attacks'), onPick: () => find({ q: ip }) },
+        ]
+  const ofIp = (t: Loose): MenuItem[] => [
+    { label: tr('Ver detalle', 'See details'), onPick: () => setOpen(t) },
+    ...seeing1(t.ip),
+    'line',
+    { label: tr('Copiar IP', 'Copy IP'), onPick: () => copy(t.ip) },
+    ...(canEdit()
+      ? ([
+          'line',
+          { label: tr('Quitar la confianza', 'Stop trusting it'), onPick: () => void remove(t.ip) },
+          { label: tr('Quitarla y bloquear 7 días', 'Stop trusting and block for 7 days'), tone: 'bad', onPick: () => void turnOver(t.ip) },
+        ] as MenuItem[])
+      : []),
+  ]
+  const ofGroup = (g: Group): MenuItem[] => {
+    const [one, ...rest] = g.members
+    const mine = routes ? routesOf(routes, g.id) : []
+    return [
+      { label: canEdit() ? tr('Editar grupo', 'Edit group') : tr('Ver grupo', 'See group'), onPick: () => setEditing(g) },
+      ...(one && !rest.length ? seeing1(one.ip) : []),
+      ...(!g.full && mine.length === 1 ? [{ label: tr('Ajustes de su ruta', 'Settings of its route'), onPick: () => onRoute(mine[0]!.route) }] : []),
+      ...(one ? (['line', { label: rest.length ? tr(`Copiar sus ${g.members.length} IP`, `Copy its ${g.members.length} IPs`) : tr('Copiar IP', 'Copy IP'), onPick: () => copy(g.members.map((m) => m.ip).join('\n')) }] as MenuItem[]) : []),
+      ...(canEdit() ? (['line', { label: tr('Eliminar grupo', 'Delete group'), tone: 'bad', onPick: () => void removeGroup(app, g, mine.length || g.routes) }] as MenuItem[]) : []),
+    ]
+  }
+  const ofAccount = (a: AccountTrust): MenuItem[] => {
+    const name = a.name ?? a.id
+    return [
+      { label: tr('Ver detalle', 'See details'), onPick: () => setSeeing({ by: a.by, id: a.id, name: a.name }) },
+      { label: tr('Ver sus solicitudes', 'See its requests'), onPick: () => onStream(a.by === 'user' ? { user: a.id } : { customer: a.id }) },
+      'line',
+      { label: tr('Copiar ID', 'Copy ID'), onPick: () => copy(a.id) },
+      ...(canEdit()
+        ? ([
+            'line',
+            { label: tr('Quitar la confianza', 'Stop trusting it'), onPick: () => void act('distrust-account', { app, by: a.by, id: a.id, name: a.name }, tr(`${name} se revisa de nuevo`, `${name} is checked again`)) },
+            { label: a.by === 'user' ? tr('Bloquear usuario…', 'Block user…') : tr('Bloquear cliente…', 'Block customer…'), tone: 'bad', onPick: () => askBlock({ by: a.by, id: a.id, name: a.name }) },
+          ] as MenuItem[])
+        : []),
+    ]
   }
   return (
     <>
@@ -80,13 +137,14 @@ export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app
               where={routes ? routesOf(routes, g.id).map((r) => (r.route === WHOLE ? tr('Todo el proyecto', 'The whole project') : written(r.route))) : []}
               all={g.all}
               onOpen={() => setEditing(g)}
+              onMenu={point(g.name, ofGroup(g))}
             />
           ))}
           {value.trusted.map((t) => (
-            <Who key={t.ip} name={t.note || t.ip} ips={[t.ip]} full solo={solo} routes={0} all={t.all} onOpen={() => setOpen(t)} />
+            <Who key={t.ip} lone={t.ip} name={t.note || t.ip} ips={[t.ip]} full solo={solo} routes={0} all={t.all} onOpen={() => setOpen(t)} onMenu={point(t.note || t.ip, ofIp(t))} />
           ))}
           {value.accounts.map((a) => (
-            <TrustedAccount key={`${a.by} ${a.id}`} account={a} solo={solo} onOpen={() => setSeeing({ by: a.by, id: a.id, name: a.name })} />
+            <TrustedAccount key={`${a.by} ${a.id}`} account={a} solo={solo} onOpen={() => setSeeing({ by: a.by, id: a.id, name: a.name })} onMenu={point(a.name ?? a.id, ofAccount(a))} />
           ))}
           {empty && <p className="py-3.5 text-[14px] text-ink-3">{tr('Nadie todavía. Agrega tu oficina, un proveedor o tu propia IP.', 'No one yet. Add your office, a supplier or your own IP.')}</p>}
         </div>
@@ -110,7 +168,7 @@ export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app
         <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{open.note || open.ip}</h2>} onClose={() => setOpen(null)}>
           <dl className="border-t border-fill/[.09]">
             <Prop label="IP">
-              <Mono>{open.ip}</Mono> <IpScore ip={open.ip} className="pl-1" />
+              <Beside action={<Decide ip={open.ip} />}><Mono>{open.ip}</Mono> <IpScore ip={open.ip} className="pl-1" /></Beside>
             </Prop>
             <Prop label={tr('Entra a', 'Access to')}>{tr('Todo, sin revisión', 'Everything, unchecked')}</Prop>
             {!solo && <Prop label={tr('Sirve en', 'Valid on')}>{open.all ? tr('Todos los proyectos', 'All projects') : tr('Este proyecto', 'This project')}</Prop>}
@@ -123,6 +181,7 @@ export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app
           </div>
         </Sheet>
       )}
+      {menu && <PointMenu at={menu} label={menu.label} items={menu.items} onClose={() => setMenu(null)} />}
       {adding && <AddAccount app={app} trusted={value?.accounts ?? []} onDone={() => void reload()} onClose={() => setAdding(false)} />}
       {seeing && <AccountSheet app={app} account={seeing} onChange={() => void reload()} onClose={() => setSeeing(null)} />}
       {editing && (
@@ -143,8 +202,9 @@ export function TrustedIps({ app, accounts, onRoute }: { app: string; /** La app
 
 const byName = (by: By) => (by === 'user' ? tr('Usuario', 'User') : tr('Cliente', 'Customer'))
 
-const TrustedAccount = ({ account: a, solo, onOpen }: { account: AccountTrust; solo: boolean; onOpen: () => void }) => (
-  <button type="button" onClick={onOpen} className="flex w-full items-center gap-4 border-b border-fill/[.07] py-3.5 text-left transition-colors hover:bg-fill/[.025]">
+const TrustedAccount = ({ account: a, solo, onOpen, onMenu }: { account: AccountTrust; solo: boolean; onOpen: () => void; onMenu: OnMenu }) => (
+  <div onContextMenu={onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025]">
+  <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 text-left">
     <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full soft bg-accent/12 text-[15px] font-semibold uppercase text-accent">{(a.name ?? a.id)[0]}</span>
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[15px] font-medium leading-6 tracking-[-0.01em]">{a.name ?? a.id}</span>
@@ -157,6 +217,8 @@ const TrustedAccount = ({ account: a, solo, onOpen }: { account: AccountTrust; s
       {!solo && <span className="block text-ink-3">{tr('Este proyecto', 'This project')}</span>}
     </span>
   </button>
+  <DecideAccount see={false} account={{ by: a.by, id: a.id, name: a.name }} />
+  </div>
 )
 
 /** Escoger un cliente o un usuario de los que han entrado, o escribir su ID. */
@@ -209,12 +271,10 @@ function AddAccount({ app, trusted, onDone, onClose }: { app: string; trusted: A
   )
 }
 
-const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; /** A cuáles, por su nombre */ where?: string[]; all: boolean; solo: boolean; onOpen: () => void }) => (
-  <button
-    type="button"
-    onClick={p.onOpen}
-    className="flex w-full items-center gap-4 border-b border-fill/[.07] py-3.5 text-left transition-colors hover:bg-fill/[.025]"
-  >
+type OnMenu = (e: MouseEvent<HTMLElement>) => void
+const Who = (p: { /** Una IP suelta */ lone?: string; onMenu: OnMenu; name: string; ips: string[]; full: boolean; routes: number; /** A cuáles, por su nombre */ where?: string[]; all: boolean; solo: boolean; onOpen: () => void }) => (
+  <div onContextMenu={p.onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025]">
+  <button type="button" onClick={p.onOpen} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 text-left">
     <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill/[.09] text-[15px] text-ink-2 font-semibold uppercase">
       {/^[\d:]/.test(p.name) ? '#' : p.name[0]}
     </span>
@@ -244,6 +304,9 @@ const Who = (p: { name: string; ips: string[]; full: boolean; routes: number; /*
       {!p.solo && <span className="block text-ink-3">{p.all ? tr('Todos los proyectos', 'All projects') : tr('Este proyecto', 'This project')}</span>}
     </span>
   </button>
+  {/* un grupo se cambia entero, en su hoja */}
+  {p.lone && <Decide ip={p.lone} />}
+  </div>
 )
 
 type Member = { ip: string; note: string }
@@ -306,6 +369,12 @@ function Access({ routes, group, onRoute }: { routes: Route[]; group: string; on
   )
 }
 
+/** Si le abre rutas a alguien, pregunta antes. */
+async function removeGroup(app: string, g: Group, used: number) {
+  if (used && !confirm(tr(`¿Eliminar ${g.name}? Su gente deja de entrar a ${plural(used, 'ruta', 'rutas')}.`, `Delete ${g.name}? Its people lose access to ${plural(used, 'route', 'routes')}.`))) return false
+  return act('remove-group', { app, id: g.id }, tr(`${g.name} eliminado`, `${g.name} deleted`))
+}
+
 /** Crear o cambiar un grupo. También se abre encima de los ajustes de una ruta. */
 export function GroupSheet(p: {
   app: string
@@ -353,8 +422,7 @@ export function GroupSheet(p: {
     setBusy(false)
   }
   const remove = async () => {
-    if (used && !confirm(tr(`¿Eliminar ${group!.name}? Su gente deja de entrar a ${plural(used, 'ruta', 'rutas')}.`, `Delete ${group!.name}? Its people lose access to ${plural(used, 'route', 'routes')}.`))) return
-    finish(await act('remove-group', { app: p.app, id: group!.id }, tr(`${group!.name} eliminado`, `${group!.name} deleted`)))
+    finish(await removeGroup(p.app, group!, used))
   }
   const input = 'h-11 min-w-0 bg-transparent outline-none placeholder:text-ink-4'
   return (

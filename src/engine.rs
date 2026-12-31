@@ -60,6 +60,8 @@ pub struct Engine {
     pub lists: Lists,
     pub reputation: Arc<Reputation>,
     pub honeypot: Honeypot,
+    /// Las rutas que un señuelo podría imitar, y si la app las usa (`uses`)
+    served: Mutex<HashMap<(String, String), (u64, bool)>>,
     pub fields: Fields,
     pub scripts: Scripts,
     pub hooks: Hooks,
@@ -236,6 +238,20 @@ impl Policy {
 fn lures(own: &AppSettings) -> bool {
     let mode = own.rules.get(rules::HONEYPOT);
     mode.is_some_and(|m| *m != Mode::Off)
+}
+
+/// A quiénes de los que rechaza esto contesta el honeypot, y si lo pidió una regla propia del proyecto.
+fn goes(own: &AppSettings, kind: &str, rule: &str) -> (store::Lured, bool) {
+    let origin = rules::origin(rule, kind);
+    let mut key = origin.to_string();
+    if origin == rules::CUSTOM {
+        // un bloqueo guarda el nombre, que es lo que se lee
+        let custom = own.custom.iter().find(|c| c.name == rule);
+        key = custom.map_or(key, |c| format!("{}:{}", rules::CUSTOM, c.id));
+    }
+    let set = own.lured.get(&key).copied();
+    let sent = origin == rules::CUSTOM && set == Some(store::Lured::All);
+    (set.unwrap_or_else(|| rules::lured(origin)), sent)
 }
 
 /// Algo que se revisa con las reglas que se le digan.
@@ -601,6 +617,7 @@ impl Engine {
             lists: Lists::new(config.lists.clone()),
             reputation: Arc::new(Reputation::new(&config.data_dir)),
             honeypot: Honeypot::open(&config.data_dir),
+            served: Mutex::default(),
             fields: Fields::open(&config.data_dir),
             config,
             builtin,
@@ -846,7 +863,8 @@ impl Engine {
         let client = ip::client_net(r.ip);
         let block = {
             let mut store = self.store();
-            store.block_of(&client, &r.app.id).map(|b| b.kind.clone())
+            let block = store.block_of(&client, &r.app.id);
+            block.map(|b| (b.kind.clone(), b.rule.clone()))
         };
         let clear = |kind: &str| {
             kind == rules::HONEYPOT
@@ -854,20 +872,30 @@ impl Engine {
         };
         // por su fama ya se sabe a qué viene, aunque no haya atacado aquí
         let bad = |kind: &str| clear(kind) || kind == rules::REPUTATION;
-        if block.is_none()
-            && !(seen.tag == "attack" && clear(&seen.kind))
-            && !(seen.stopped && seen.kind == rules::REPUTATION)
-        {
+        let own = self.store().state.apps.get(&r.app.id).cloned()?;
+        let bait = rules::within(r.uri, &own.honeypot).is_some();
+        let (kind, rule) = match &block {
+            Some((kind, rule)) => (kind.as_str(), rule.as_str()),
+            None => (seen.kind.as_str(), seen.rule.as_str()),
+        };
+        let (to, sent) = goes(&own, kind, rule);
+        let caught = match block {
+            Some(_) => to >= store::Lured::Blocked,
+            None if rules::is_attack(kind) || kind == rules::HONEYPOT => {
+                seen.tag == "attack" && clear(kind) && to == store::Lured::All
+            }
+            None => seen.stopped && to == store::Lured::All,
+        };
+        // sus rutas las contesta siempre; y a una IP bloqueada también se le mira qué intenta ahora
+        if !caught && !bait && block.is_none() {
             return None;
         }
-        let bait = {
-            let store = self.store();
-            let own = store.state.apps.get(&r.app.id);
-            own.is_some_and(|o| rules::within(r.uri, &o.honeypot).is_some())
-        };
         let mut bite = Bite {
-            why: block.unwrap_or_else(|| seen.kind.clone()),
+            why: kind.to_string(),
             bait,
+            own: !bait && self.uses(&r.app.id, r.uri),
+            sent,
+            off: own.decoys_off.clone(),
             ..Bite::default()
         };
         // una ruta conocida o el nombre de una herramienta dicen quién es; el SQL o el comando, a qué viene: eso manda
@@ -895,10 +923,51 @@ impl Engine {
                 bite.sample = hit.sample;
             }
         }
+        let tries = || goes(&own, &bite.kind, &bite.rule).0 >= store::Lured::Blocked;
+        if !caught && !bait && (bite.kind.is_empty() || !tries()) {
+            return None;
+        }
         // detrás de una IP hay más gente: quien no ataca recibe un error común, y de lo suyo no se guarda nada
         let browser = r.headers.is_some_and(|h| h.contains_key("sec-fetch-mode"));
-        bite.person = bite.kind.is_empty() && !bait && (browser || !bad(&bite.why));
+        bite.person = bite.kind.is_empty() && !bait && !sent && (browser || !bad(&bite.why));
         Some(bite)
+    }
+
+    /// ¿La app usa esa ruta? Solo se averigua de las que un señuelo podría imitar. Unas pocas no cuentan: hay sitios que
+    /// contestan bien a lo que sea, también a quien los barre.
+    fn uses(&self, app: &str, uri: &str) -> bool {
+        const A_FEW: u64 = 5;
+        let path = uri.split('?').next().unwrap_or("").to_lowercase();
+        if crate::lures::api(&path).is_none() {
+            return false;
+        }
+        let key = (app.to_string(), path);
+        let mut known = lock(&self.served);
+        if let Some((at, own)) = known.get(&key)
+            && now().saturating_sub(*at) < HOUR
+        {
+            return *own;
+        }
+        let routes = self.stats().detail(app, now() - 30 * DAY).routes;
+        let asked = route_of("GET", &key.1);
+        let path = |route: &str| {
+            route
+                .split_once(' ')
+                .map_or(String::new(), |(_, p)| p.to_lowercase())
+        };
+        let same = |route: &str| path(route) == path(&asked);
+        let good = |r: &crate::stats::RouteCount| r.n.saturating_sub(r.bad + r.errors);
+        let own = routes
+            .iter()
+            .filter(|(k, _)| same(k))
+            .map(|(_, r)| good(r))
+            .sum::<u64>()
+            >= A_FEW;
+        if known.len() > 1000 {
+            known.clear();
+        }
+        known.insert(key, (now(), own));
+        own
     }
 
     /// Lo que se supo al contestarle, si vale la pena contarlo en Ataques.
@@ -4050,6 +4119,119 @@ pub mod tests {
             e.store().state.apps.clear();
             assert!(lure("/.env").is_none());
         }
+    }
+
+    #[test]
+    fn cada_proyecto_escoge_a_quien_contesta() {
+        let e = engine(LURED);
+        pot(&e, "a", &["/viejo/*"]);
+        let set = |id: &str, to| {
+            let mut store = e.store();
+            let own = store.state.apps.get_mut("a").unwrap();
+            own.lured.insert(id.into(), to);
+        };
+        let ban = |ip: &str, kind: &str| {
+            e.store().block(Block {
+                net: ip::parse_net(ip).unwrap(),
+                rule: kind.into(),
+                kind: kind.into(),
+                app: "a".into(),
+                scope: None,
+                detail: String::new(),
+                at: now(),
+                until: None,
+                hits: 0,
+                account: None,
+            });
+        };
+        let lure = |ip: &str, uri: &str| {
+            let r = ask(&e, 0, ip, uri);
+            let seen = e.check(&r).1;
+            e.lure(&r, &seen, None)
+        };
+        ban("8.8.5.1", "manual");
+        ban("8.8.5.2", "reputation");
+        assert!(lure("8.8.5.1", "/.env").is_some());
+        assert!(lure("8.8.5.1", "/carrito").is_some());
+        set("manual", store::Lured::None);
+        assert!(lure("8.8.5.1", "/carrito").is_none());
+        // pero lo que intenta también cuenta, según lo grave
+        assert!(lure("8.8.5.1", "/.env").is_some());
+        set("attack:medium", store::Lured::None);
+        assert!(lure("8.8.5.1", "/.env").is_none());
+        assert!(lure("8.8.5.1", "/x?c=;cat%20/etc/passwd").is_some());
+        assert!(lure("8.8.5.9", "/.env").is_none());
+        assert!(lure("8.8.5.2", "/.env").is_some());
+        // sus rutas, a cualquiera
+        assert!(lure("8.8.5.1", "/viejo/x").unwrap().bait);
+        // los ataques, solo a quien quedó bloqueado: el dudoso, que solo se rechaza, recibe el 403
+        let doubtful = "/?q=1%20OR%201=1";
+        assert!(lure("8.8.5.5", doubtful).is_some());
+        set("attack:high", store::Lured::Blocked);
+        assert!(lure("8.8.5.3", doubtful).is_none());
+        assert!(
+            lure(
+                "8.8.5.3",
+                "/?id=1%20union%20select%20user,pass%20from%20users"
+            )
+            .is_some()
+        );
+        // una regla propia que solo rechaza
+        let own = |act: &str| {
+            let r = ask(&e, 0, "8.8.5.4", "/x");
+            let seen = Seen {
+                kind: rules::CUSTOM.into(),
+                rule: "Raspadores".into(),
+                ..Seen::plain("attack", act == "deny")
+            };
+            e.lure(&r, &seen, None)
+        };
+        let custom = crate::store::Custom {
+            id: "c1".into(),
+            name: "Raspadores".into(),
+            code: String::new(),
+            conditions: Value::Null,
+            trusted: false,
+            mode: Mode::Deny,
+            at: 0,
+        };
+        e.store()
+            .state
+            .apps
+            .get_mut("a")
+            .unwrap()
+            .custom
+            .push(custom);
+        assert!(own("deny").is_none());
+        set("custom:c1", store::Lured::All);
+        let bite = own("deny").unwrap();
+        assert!(bite.sent && !bite.person);
+        assert!(own("log").is_none());
+    }
+
+    #[test]
+    fn una_api_de_la_app_no_se_imita() {
+        let e = engine(LURED);
+        pot(&e, "a", &[]);
+        assert!(!e.uses("a", "/graphql"));
+        let other = engine(LURED);
+        for _ in 0..6 {
+            other.stats().done(crate::stats::Done {
+                app: "a",
+                ip: String::new(),
+                method: "POST",
+                uri: "/graphql",
+                agent: "",
+                status: Some(200),
+                ms: None,
+                place: None,
+                who: None,
+                sends: None,
+                seen: Seen::plain("clean", false),
+            });
+        }
+        assert!(other.uses("a", "/graphql?x=1") && !other.uses("b", "/graphql"));
+        assert!(!other.uses("a", "/carrito"));
     }
 
     #[test]

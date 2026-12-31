@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { canEdit, api, stops, type Custom, type Find, type FloodBy, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Behavior, GENTLE } from './Behavior'
 import { BlockTimes } from './BlockTimes'
-import { HoneypotSheet } from './HoneypotSheet'
+import { HoneypotFrom } from './HoneypotSheet'
 import { HowItWorks } from './HowItWorks'
 import { Networks } from './Networks'
 import { Performance } from './Performance'
@@ -563,7 +563,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           onClose={() => setFame(false)}
         />
       )}
-      {lure && honey && <HoneypotSheet key={value.honeypot.join()} app={app} proxied={p.proxied} mode={honey.mode} routes={value.honeypot} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
+      {lure && honey && <HoneypotFrom app={app} proxied={p.proxied} mode={honey.mode} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
       {how && <HowItWorks project={p} rules={value} onClose={() => setHow(false)} />}
       {speed && <Performance rules={value} onClose={() => setSpeed(false)} />}
       {odd && <Behavior app={app} onChange={() => void reload()} onStream={onStream} onClose={() => setOdd(false)} />}

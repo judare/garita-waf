@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react'
 import type { By, Find, Mode, Who } from '../api'
 import { ago, number, plural } from '../format'
 import { act, Heading, Hint, Locked, MODES, Mono, NumberField, Segmented, Sheet, Status, TextButton, useLoad, whoName } from '../kit'
+import { Decide, DecideAccount } from '../decide'
 import { tr } from '../lang'
 import { CrowdInside, type CrowdList, crowdName, Crowds, CrowdTitle } from './Crowds'
 
@@ -213,7 +214,10 @@ function Oddest({ v, list: groups, onCrowd, save, onStream }: { v: Data; list: C
             <li key={o.id} className="flex gap-4 border-b border-fill/[.07] py-3.5">
               <span className={`w-9 shrink-0 text-right text-[22px] font-bold leading-7 tabular-nums tracking-[-0.02em] ${tone}`}>{o.score}</span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] leading-7">{kind === 'ip' ? <Mono>{id}</Mono> : name}</p>
+                <div className="flex items-center gap-1 text-[15px] leading-7">
+                  <span className="min-w-0 flex-1 truncate">{kind === 'ip' ? <Mono>{id}</Mono> : name}</span>
+                  {kind === 'ip' ? <Decide ip={id} minutes={1440} note={tr('Comportamiento raro', 'Odd behavior')} /> : <DecideAccount account={{ by: kind as By, id, name: (kind === 'user' ? o.who?.userName : o.who?.customerName) ?? null }} />}
+                </div>
                 {o.why.map((r) => (
                   <p key={r.about} className="text-[13px] leading-5 text-ink-2 first-letter:uppercase">{said(r, o.grouped)}</p>
                 ))}
@@ -231,19 +235,6 @@ function Oddest({ v, list: groups, onCrowd, save, onStream }: { v: Data; list: C
                   <TextButton edits onClick={() => void save('set-normal', { id: o.id, on: !o.normal }, o.normal ? tr(`${name} se vuelve a señalar`, `${name} can be pointed at again`) : tr(`${name} ya no se señala`, `${name} is no longer pointed at`))}>
                     {o.normal ? tr('Ya no es normal', 'Not normal anymore') : tr('Es normal', 'It is normal')}
                   </TextButton>
-                  {!o.normal && (
-                    <TextButton
-                      edits
-                      tone="bad"
-                      onClick={() =>
-                        void (kind === 'ip'
-                          ? save('block', { ip: id, minutes: 1440, note: tr('Comportamiento raro', 'Odd behavior') }, tr(`${name} bloqueada 24 horas`, `${name} blocked for 24 hours`))
-                          : save('block-account', { by: kind as By, id, name: o.who && (kind === 'user' ? o.who.userName : o.who.customerName), minutes: 1440, ips: false, note: tr('Comportamiento raro', 'Odd behavior') }, tr(`${name} no entra por 24 horas`, `${name} is kept out for 24 hours`)))
-                      }
-                    >
-                      {tr('Bloquear 24 h', 'Block 24 h')}
-                    </TextButton>
-                  )}
                 </div>
               </div>
             </li>

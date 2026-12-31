@@ -184,6 +184,17 @@ impl Group {
     }
 }
 
+/// De los que rechaza una regla, a quiénes les contesta el honeypot; a los demás, el 403.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lured {
+    None,
+    /// A los que dejó bloqueados
+    Blocked,
+    /// También a los que solo rechaza
+    All,
+}
+
 /// Lo que se cambia desde el panel por encima de `waf.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -202,6 +213,12 @@ pub struct AppSettings {
     pub traps: Vec<String>,
     /// Las que contesta el honeypot en vez de la app, si está prendido (`rules::HONEYPOT`)
     pub honeypot: Vec<String>,
+    /// Los señuelos apagados (`decoy::TYPES`): uno nuevo queda prendido
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decoys_off: Vec<String>,
+    /// A quién contesta el honeypot, por lo que lo rechazó (`rules::origin`, o `custom:<id>`). Lo que no está, lo normal
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lured: BTreeMap<String, Lured>,
     /// `POST /v1/auth/*` → lo especial de esa ruta
     pub routes: BTreeMap<String, RouteSettings>,
     /// Cómo se turnan en las rutas con `RouteSettings::single`

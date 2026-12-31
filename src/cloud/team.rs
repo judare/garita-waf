@@ -90,7 +90,7 @@ const READS: [&str; 21] = [
     "traffic",
     "trusted",
 ];
-const EDITS: [&str; 30] = [
+const EDITS: [&str; 32] = [
     "block",
     "block-account",
     "clear-honeypot",
@@ -109,8 +109,10 @@ const EDITS: [&str; 30] = [
     "set-country",
     "set-crowd",
     "set-custom",
+    "set-decoy",
     "set-group",
     "set-honeypot",
+    "set-lured",
     "set-network",
     "set-normal",
     "set-route",

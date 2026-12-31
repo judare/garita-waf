@@ -19,6 +19,7 @@ import { BrandIcon } from './BrandIcon'
 import { KindIcon } from './KindIcon'
 import { remember, remembered } from './cache'
 import { COUNTRIES, country, number } from './format'
+import { decided } from './held'
 import { LANG, LOCALE, setLang, tr } from './lang'
 import { IpScore, ReputationAbout, useReputation } from './reputation'
 
@@ -238,7 +239,11 @@ export async function saving(save: () => Promise<unknown>, done: string) {
     return false
   }
 }
-export const act = (action: string, data: object, done: string) => saving(() => api(action, data), done)
+export const act = (action: string, data: object, done: string) =>
+  saving(async () => {
+    await api(action, data)
+    decided(action)
+  }, done)
 
 export function Toaster() {
   const [current, setCurrent] = useState<Toast | null>(null)
@@ -822,7 +827,7 @@ export function Metrics({ label, list }: { label: string; list: Metric[] }) {
 
 const TOP = 6
 /** Lo que más se repite: la barra de fondo dice cuánto frente al primero. */
-export function Tops(p: { title: string; items: { id: string; label: ReactNode; count: number }[]; onPick: (id: string) => void }) {
+export function Tops(p: { title: string; items: { id: string; label: ReactNode; count: number }[]; onPick: (id: string) => void; /** Lo que se puede hacer con cada uno, a la derecha */ action?: (id: string) => ReactNode }) {
   const [all, setAll] = useState(false)
   const max = Math.max(1, ...p.items.map((i) => i.count))
   return (
@@ -830,12 +835,13 @@ export function Tops(p: { title: string; items: { id: string; label: ReactNode; 
       <Heading>{p.title}</Heading>
       <ul className="mt-3 space-y-1">
         {(all ? p.items : p.items.slice(0, TOP)).map((i) => (
-          <li key={i.id}>
-            <button type="button" onClick={() => p.onPick(i.id)} className="relative flex h-10 w-full items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]">
+          <li key={i.id} className="flex items-center gap-1">
+            <button type="button" onClick={() => p.onPick(i.id)} className="relative flex h-10 min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-[8px] px-3 text-left text-[14px] transition-colors hover:bg-fill/[.03]">
               <span aria-hidden className="absolute inset-y-0 left-0 rounded-[8px] bg-fill/[.07]" style={{ width: `${(i.count / max) * 100}%` }} />
               <span className="relative min-w-0 flex-1 truncate">{i.label}</span>
               <span className="relative text-[13px] tabular-nums text-ink-3">{number(i.count)}</span>
             </button>
+            {p.action?.(i.id)}
           </li>
         ))}
         {!p.items.length && <li className="py-1 text-[14px] text-ink-4">{tr('Nada', 'Nothing')}</li>}
@@ -1239,6 +1245,14 @@ export const RiskChip = ({ risk }: { risk?: string | null }) =>
 
 /** En una lista: quién es y de qué cliente, en una línea. */
 export const whoName = (w?: Who) => (w ? [...new Set([w.userName ?? w.userId, w.customerName ?? w.customerId].filter(Boolean))].join(' · ') : '')
+
+/** Un dato y, a la derecha, lo que se puede hacer con él. */
+export const Beside = ({ children, action }: { children: ReactNode; action: ReactNode }) => (
+  <span className="flex items-center gap-1">
+    <span className="min-w-0 flex-1">{children}</span>
+    {action}
+  </span>
+)
 
 /** De quién es la sesión, si la app lo dijo. */
 export function WhoProps({ who: w, action }: { who?: Who; /** Lo que se puede hacer con cada uno, a la derecha */ action?: (by: By) => ReactNode }) {

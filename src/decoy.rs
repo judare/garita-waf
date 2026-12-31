@@ -1,19 +1,20 @@
 //! Lo que contesta el honeypot: respuestas fijas que parecen de un servidor descuidado. Cambian un poco para cada quien
 //! (`Seed`), siempre igual para el mismo: nadie puede reconocerlas por su hash. Tres reglas:
 //! - Nada de lo que mandan vuelve en la respuesta, salvo letras y números en texto plano: sería un XSS en el dominio real.
-//! - Lo que no es un ataque recibe un error común, nunca un éxito: puede ser alguien que comparte la IP.
+//! - Lo que no es un ataque recibe un error común, nunca un éxito: puede ser alguien que comparte la IP. Una ruta que
+//!   también podría ser de la app (`lures::api`) solo se contesta si ella no la usa.
 //! - Ningún dato es de verdad.
 
-use crate::{honeypot::Bite, rules, wire::sha256};
+use crate::{honeypot::Bite, lures, rules, wire::sha256};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{fmt::Write as _, io::Write as _, sync::LazyLock, time::Duration};
 
-const HTML: &str = "text/html; charset=UTF-8";
-const TEXT: &str = "text/plain; charset=UTF-8";
-const JSON: &str = "application/json";
-const FILE: &str = "application/octet-stream";
+pub const HTML: &str = "text/html; charset=UTF-8";
+pub const TEXT: &str = "text/plain; charset=UTF-8";
+pub const JSON: &str = "application/json";
+pub const FILE: &str = "application/octet-stream";
 
 /// Con qué se inventa todo: sale del secreto del servidor y de la IP.
 pub struct Seed {
@@ -29,7 +30,7 @@ impl Seed {
         }
     }
 
-    fn hex(&self, what: &str, size: usize) -> String {
+    pub fn hex(&self, what: &str, size: usize) -> String {
         let mut out = String::new();
         while out.len() < size {
             out += &sha256(format!("{} {what} {}", self.from, out.len()));
@@ -56,17 +57,17 @@ impl Seed {
             .collect()
     }
 
-    fn mixed(&self, what: &str, size: usize) -> String {
+    pub fn mixed(&self, what: &str, size: usize) -> String {
         const ALL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
         self.pick(what, size, ALL)
     }
 
     /// Una llave que se reconoce si alguien la usa: lleva la marca del servidor por dentro.
-    fn key(&self, what: &str, before: &str, after: usize) -> String {
+    pub fn key(&self, what: &str, before: &str, after: usize) -> String {
         format!("{before}{}{}", self.mark, self.mixed(what, after))
     }
 
-    fn person(&self, n: usize) -> (String, String) {
+    pub fn person(&self, n: usize) -> (String, String) {
         const NAMES: [&str; 16] = [
             "maria", "james", "sofia", "lucas", "emma", "daniel", "olivia", "mateo", "anna",
             "david", "laura", "peter", "julia", "martin", "clara", "oscar",
@@ -90,13 +91,52 @@ pub struct Fake {
     pub status: u16,
     pub kind: &'static str,
     pub body: Vec<u8>,
+    /// Qué señuelo es, de `TYPES`; un error común no es ninguno
+    pub decoy: Option<&'static str>,
     /// Las llaves señuelo que lleva
     pub keys: Vec<String>,
     /// Lo que pidió esperar: así se prueba una inyección a ciegas
     pub wait: Option<Duration>,
 }
 
-fn fake(
+/// Los señuelos que un proyecto puede apagar (`AppSettings::decoys_off`).
+pub const TYPES: [&str; 18] = [
+    "env",
+    "git",
+    "cloud",
+    "ssh",
+    "config",
+    "deploy",
+    "actuator",
+    "openapi",
+    "graphql",
+    "mcp",
+    "wordpress",
+    "admin",
+    "database",
+    "backup",
+    "files",
+    "shell",
+    "webshell",
+    "upload",
+];
+
+/// De qué señuelo es una respuesta, por su nombre.
+fn type_of(name: &'static str) -> Option<&'static str> {
+    Some(match name {
+        "aws" | "google" => "cloud",
+        "settings" => "config",
+        "npmrc" | "compose" => "deploy",
+        "xmlrpc" => "wordpress",
+        "users" => "admin",
+        "phpmyadmin" | "sqlerror" | "rows" | "records" => "database",
+        "dump" | "listing" => "backup",
+        "passwd" | "winini" | "phpinfo" => "files",
+        _ => return TYPES.into_iter().find(|t| *t == name),
+    })
+}
+
+pub fn fake(
     name: &'static str,
     goal: &'static str,
     kind: &'static str,
@@ -108,6 +148,7 @@ fn fake(
         status: 200,
         kind,
         body: body.into(),
+        decoy: type_of(name),
         keys: vec![],
         wait: None,
     }
@@ -117,12 +158,12 @@ fn fake(
 pub struct Ask<'a> {
     method: &'a str,
     /// Sin mayúsculas y sin codificar
-    path: String,
+    pub path: String,
     query: String,
-    body: &'a str,
+    pub body: &'a str,
     /// Todo lo anterior, para buscar en todo
-    all: String,
-    host: &'a str,
+    pub all: String,
+    pub host: &'a str,
     bite: &'a Bite,
     /// Claves que ya probó
     tries: usize,
@@ -193,7 +234,7 @@ impl<'a> Ask<'a> {
     fn is(&self, kinds: &[&str]) -> bool {
         kinds.contains(&self.bite.kind.as_str())
     }
-    fn posts(&self) -> bool {
+    pub fn posts(&self) -> bool {
         !matches!(self.method, "GET" | "HEAD" | "OPTIONS")
     }
 
@@ -268,8 +309,30 @@ impl<'a> Ask<'a> {
         Some((find(&user)?, find(&pass)?))
     }
 
+    /// Lo que mandó en uno de estos campos, en la dirección o en un formulario.
+    pub fn param(&self, names: &[&str]) -> Option<String> {
+        let pairs = self.query.split('&').map(str::to_string);
+        let sent = self.body.split('&').map(open);
+        pairs
+            .chain(sent)
+            .filter_map(|p| {
+                p.split_once('=')
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+            })
+            .find(|(k, v)| names.contains(&k.as_str()) && !v.trim().is_empty())
+            .map(|(_, v)| v)
+    }
+
     /// El comando o la inyección que mandó.
     pub fn command(&self) -> Option<String> {
+        if lures::hidden(&self.path)
+            && let Some(line) = lures::typed(self)
+        {
+            return Some(line.trim().chars().take(300).collect());
+        }
+        if let Some(line) = lures::called(self) {
+            return Some(line);
+        }
         if !self.is(&["rce", "sqli", "mongo", "redis", "operator", "traversal"]) {
             return None;
         }
@@ -293,7 +356,17 @@ impl<'a> Ask<'a> {
 
 /// Las que se le proponen a un proyecto: lo que prueban los que barren internet y nadie abre por accidente. Las que una
 /// regla ya bloquea no hacen falta aquí (`suggestions`).
-const LURES: [&str; 72] = [
+const LURES: [&str; 82] = [
+    "/graphql",
+    "/api/graphql",
+    "/graphiql",
+    "/openapi.json",
+    "/swagger.json",
+    "/swagger-ui/*",
+    "/v3/api-docs",
+    "/mcp",
+    "/api/mcp",
+    "/v1/models",
     "/admin/login",
     "/admin/console",
     "/admin/config",
@@ -400,7 +473,12 @@ fn bait(ask: &Ask, seed: &Seed) -> Option<Fake> {
     if ask.bite.person {
         return None;
     }
-    if ask.all.contains("etc/passwd") || ask.is(&["traversal"]) && !ask.all.contains("win.ini") {
+    if lures::hidden(&ask.path) && ask.upload().is_none() {
+        return Some(lures::webshell(ask, seed));
+    }
+    if ask.all.contains("etc/passwd") && lures::api(&ask.path).is_none()
+        || ask.is(&["traversal"]) && !ask.all.contains("win.ini")
+    {
         return Some(fake("passwd", "files", TEXT, passwd(seed)));
     }
     if ask.all.contains("win.ini") {
@@ -426,6 +504,16 @@ fn bait(ask: &Ask, seed: &Seed) -> Option<Fake> {
     }
     if ask.has(&["/.git/"]) || ask.ends(&["/.git"]) {
         return Some(git(ask, seed));
+    }
+    if let Some(f) = lures::google(ask, seed).or_else(|| lures::deploy(ask, seed)) {
+        return Some(f);
+    }
+    if ask.has(&["/actuator"]) {
+        return Some(lures::actuator(ask, seed));
+    }
+    // puesta por el proyecto, o que su app no usa
+    if let Some(what) = lures::api(&ask.path).filter(|_| ask.bite.bait || !ask.bite.own) {
+        return Some(lures::answer(what, ask, seed));
     }
     if ask.has(&["/.aws", "credentials", "/.s3cfg", "/.boto"]) {
         let (id, secret) = (seed.key("aws", "AKIA", 10), seed.key("aws secret", "", 34));
@@ -479,7 +567,10 @@ fn bait(ask: &Ask, seed: &Seed) -> Option<Fake> {
         ));
     }
     if ask.has(&["wp-json"]) {
-        return Some(fake("users", "wordpress", JSON, users(seed, 4).to_string()));
+        return Some(Fake {
+            decoy: Some("wordpress"),
+            ..fake("users", "wordpress", JSON, users(seed, 4).to_string())
+        });
     }
     if ask.has(&["wp-login", "wp-admin", "wordpress", "/wp-", "/wp/"]) {
         return Some(login(ask, seed, "wordpress", "wordpress"));
@@ -503,7 +594,6 @@ fn bait(ask: &Ask, seed: &Seed) -> Option<Fake> {
         return Some(fake("records", "database", JSON, text.to_string()));
     }
     if ask.has(&[
-        "actuator",
         "config.json",
         "settings.json",
         "secrets",
@@ -592,12 +682,13 @@ fn nothing(ask: &Ask, seed: &Seed) -> Fake {
         status,
         kind,
         body: body.into(),
+        decoy: None,
         keys: vec![],
         wait: None,
     }
 }
 
-fn passwd(seed: &Seed) -> String {
+pub fn passwd(seed: &Seed) -> String {
     let (one, two) = (seed.person(1), seed.person(2));
     format!(
         "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nsshd:x:{}:65534::/run/sshd:/usr/sbin/nologin\nmysql:x:{}:{}:MySQL Server,,,:/nonexistent:/bin/false\ndeploy:x:1000:1000::/home/deploy:/bin/bash\n{}:x:1001:1001::/home/{}:/bin/bash\n{}:x:1002:1002::/home/{}:/bin/bash\n",
@@ -612,7 +703,7 @@ fn passwd(seed: &Seed) -> String {
 }
 
 /// La salida de un comando que nunca se corrió.
-fn shell(ask: &Ask, seed: &Seed) -> Fake {
+pub fn shell(ask: &Ask, seed: &Seed) -> Fake {
     let said = |w: &str| {
         let at = |i: usize| {
             ask.all
@@ -673,7 +764,7 @@ fn database(ask: &Ask, seed: &Seed) -> Fake {
     }
 }
 
-fn env(ask: &Ask, seed: &Seed) -> Fake {
+pub fn env(ask: &Ask, seed: &Seed) -> Fake {
     let host = ask.host;
     let (db, api, admin) = (
         seed.key("db", "", 14),
@@ -693,47 +784,48 @@ fn env(ask: &Ask, seed: &Seed) -> Fake {
     f
 }
 
-fn settings(ask: &Ask, seed: &Seed) -> Fake {
+/// Unos ajustes con dos llaves señuelo: la de la base y la de la API.
+pub fn secrets_of(ask: &Ask, seed: &Seed) -> (Value, Vec<String>) {
     let (db, api) = (seed.key("db", "", 14), seed.key("api", "", 26));
-    let text = json!({
+    let value = json!({
         "env": "production",
         "url": format!("https://{}", ask.host),
         "database": { "host": format!("10.0.{}.{}", seed.number("net", 20), 10 + seed.number("db host", 200)), "user": "app", "password": db },
         "apiKey": api,
         "build": seed.hex("build", 7),
     });
-    let mut f = fake("settings", "secrets", JSON, text.to_string());
-    f.keys = vec![db, api];
+    (value, vec![db, api])
+}
+
+fn settings(ask: &Ask, seed: &Seed) -> Fake {
+    let (value, keys) = secrets_of(ask, seed);
+    // en el formato que dice su nombre: un `.yml` con JSON se delata
+    let (kind, text) = if ask.ends(&[".yml", ".yaml"]) {
+        (TEXT, lures::yaml(&value))
+    } else if ask.ends(&[".properties"]) {
+        let of = |a: &str| text(&value["database"][a]).to_string();
+        let text = format!(
+            "spring.profiles.active=production\nspring.datasource.url=jdbc:mysql://{}:3306/app_prod\nspring.datasource.username={}\nspring.datasource.password={}\napp.api-key={}\n",
+            of("host"),
+            of("user"),
+            of("password"),
+            text(&value["apiKey"])
+        );
+        (TEXT, text)
+    } else {
+        (JSON, value.to_string())
+    };
+    let mut f = fake("settings", "secrets", kind, text);
+    f.keys = keys;
     f
 }
 
 fn git(ask: &Ask, seed: &Seed) -> Fake {
-    let token = seed.key("git", "", 28);
-    if ask.ends(&["/head"]) {
-        // sin salto de más: así es el de verdad
-        return fake("git", "secrets", TEXT, "ref: refs/heads/main\n");
-    }
-    if ask.ends(&["/config"]) {
-        let text = format!(
-            "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy:{token}@git.{}/web/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
-            ask.host
-        );
-        let mut f = fake("git", "secrets", TEXT, text);
-        f.keys = vec![token];
-        return f;
-    }
-    if ask.ends(&["/main", "/master", "/orig_head"]) {
-        return fake(
-            "git",
-            "secrets",
-            TEXT,
-            format!("{}\n", seed.hex("commit", 40)),
-        );
-    }
-    Fake {
+    lures::git(ask, seed).unwrap_or_else(|| Fake {
         goal: Some("secrets"),
+        decoy: Some("git"),
         ..nothing(ask, seed)
-    }
+    })
 }
 
 fn phpinfo(ask: &Ask, seed: &Seed) -> Fake {
@@ -759,7 +851,7 @@ fn phpinfo(ask: &Ask, seed: &Seed) -> Fake {
     fake("phpinfo", "files", HTML, text)
 }
 
-fn page(title: &str, inside: &str, note: &str) -> String {
+pub fn page(title: &str, inside: &str, note: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"robots\" content=\"noindex\"><title>{title}</title>\n<style>body{{font:14px sans-serif;background:#f0f0f1;color:#3c434a}}main{{width:320px;margin:8% auto;background:#fff;padding:26px;border:1px solid #c3c4c7}}input{{width:100%;margin:4px 0 14px;padding:6px;box-sizing:border-box}}table{{border-collapse:collapse}}td{{padding:4px 10px;border-bottom:1px solid #ddd}}</style></head>\n<body>{inside}\n<!-- {note} --></body></html>\n"
     )
@@ -787,7 +879,10 @@ fn login(ask: &Ask, seed: &Seed, name: &'static str, goal: &'static str) -> Fake
         let inside = format!(
             "<main style=\"width:640px\"><h1>Dashboard</h1><table>{rows}</table><p><a href=\"/backup/db.sql.gz\">Last backup</a> · <a href=\"/admin/config.json\">Settings</a></p></main>"
         );
-        return fake("inside", goal, HTML, page("Dashboard", &inside, &note));
+        return Fake {
+            decoy: type_of(name),
+            ..fake("inside", goal, HTML, page("Dashboard", &inside, &note))
+        };
     }
     let wrong = if ask.posts() {
         "<p style=\"color:#d63638\">The username or password you entered is incorrect.</p>"
@@ -804,7 +899,7 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
-fn users(seed: &Seed, many: usize) -> Value {
+pub fn users(seed: &Seed, many: usize) -> Value {
     let first = 1 + seed.number("first id", 900);
     let one = |n: usize| {
         let (name, last) = seed.person(n);
@@ -844,11 +939,13 @@ fn dump(ask: &Ask, seed: &Seed) -> Fake {
 }
 
 fn listing(ask: &Ask, seed: &Seed) -> Fake {
+    let names = ["../", ".env", "config.php.bak", "db.sql.gz", "users.sql"];
+    fake("listing", "files", HTML, listing_of(ask, seed, &names))
+}
+
+pub fn listing_of(ask: &Ask, seed: &Seed, names: &[&str]) -> String {
     let mut rows = String::new();
-    for (n, name) in ["../", ".env", "config.php.bak", "db.sql.gz", "users.sql"]
-        .iter()
-        .enumerate()
-    {
+    for (n, name) in names.iter().enumerate() {
         let day = 1 + seed.number(&format!("day {n}"), 27);
         let size = 900 + seed.number(&format!("size {n}"), 90_000);
         let _ = writeln!(
@@ -860,11 +957,10 @@ fn listing(ask: &Ask, seed: &Seed) -> Fake {
         );
     }
     // la ruta que pidieron no se repite: es texto de ellos
-    let text = format!(
+    format!(
         "<html>\n<head><title>Index of /</title></head>\n<body>\n<h1>Index of /</h1><hr><pre>{rows}</pre><hr></body>\n</html>\n<!-- {} -->\n",
         seed.hex(&ask.path, 8)
-    );
-    fake("listing", "files", HTML, text)
+    )
 }
 
 #[cfg(test)]
@@ -904,6 +1000,29 @@ mod tests {
             ("GET", "/admin/login", "", "", "admin"),
             ("GET", "/backup/", "", "", "listing"),
             ("GET", "/no-hay", "", "", "missing"),
+            ("GET", "/.git/index", "", "probe", "git"),
+            ("GET", "/.git/refs/heads/zz", "", "probe", "missing"),
+            ("GET", "/.npmrc", "", "probe", "npmrc"),
+            ("GET", "/docker-compose.yml", "", "probe", "compose"),
+            ("GET", "/service-account.json", "", "", "google"),
+            ("GET", "/firebase-config.json", "", "", "google"),
+            ("GET", "/actuator/env", "", "probe", "actuator"),
+            ("GET", "/alfa.php", "", "probe", "webshell"),
+            ("GET", "/openapi.json", "", "", "openapi"),
+            (
+                "POST",
+                "/api/graphql",
+                "{\"query\":\"{users{id}}\"}",
+                "",
+                "graphql",
+            ),
+            (
+                "POST",
+                "/mcp",
+                "{\"id\":1,\"method\":\"tools/list\"}",
+                "",
+                "mcp",
+            ),
             ("GET", "/", "", "", "front"),
         ] {
             assert_eq!(go(method, uri, sent, kind, 0).name, name, "{uri}");

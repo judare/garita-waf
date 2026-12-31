@@ -24,6 +24,7 @@ import { Stream } from './pages/Stream'
 import { TrafficPage } from './pages/TrafficPage'
 import { TrustedIps } from './pages/TrustedIps'
 import { App as App_ } from './reputation'
+import { Decisions } from './decide'
 import type { Suggestion } from './honeypot'
 import { tr } from './lang'
 import { go as goTo, here, onMove, to } from './path'
@@ -300,8 +301,8 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={filters.stream} onWanted={setWanted} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'rutas' && <Routes project={project} first={route} onFirst={() => setRoute(null)} find={find} onStream={(f) => toStream(f)} />}
         {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} onHoneypot={toHoneypot} accounts={!!project.identity} />}
-        {at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} reload={load} />}
-        {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} onRoute={(route) => toRoute(route)} />}
+        {at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} onStream={toStream} reload={load} />}
+        {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} find={find} onStream={toStream} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'auditoria' && <AuditPage app={id} find={filters.auditoria} setFind={setAudit} />}
         {at.tab === 'configuracion' && <SettingsPage part={at.part} agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
         {at.tab === 'reglas' && <Rules project={project} agent={agent.id} suggested={pendingRules} onSuggested={() => void askSuggestions()} onHoneypot={() => toHoneypot(null)} onCode={!agent.owner && project.proxied ? () => goTo(`${agent.id}/${id}/configuracion/codigo`) : undefined} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}
@@ -323,6 +324,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         />
       )}
       {account && <AccountSheet app={id} account={account} onStream={toStream} onClose={() => setAccount(null)} />}
+      <Decisions key={`${agent.id}/${id}`} app={id} onStream={toStream} />
       {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}
     </div>
     </App_>

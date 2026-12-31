@@ -1,18 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { type Project, type Rules as RuleData, type Search } from '../api'
-import { ago, attackName, country, fullDate, kindName, number, plural } from '../format'
-import { act, AgentProps, barDate, CARD, Field, Flag, FromProps, Heading, Hint, Ip, Metrics, type Metric, Mono, PageTitle, Prop, Row, Segmented, Sheet, Status, TextButton, Title, useLoad } from '../kit'
-import { conditionsFrom, goalName, GOALS, goalsOf, lasted, replyName, type Asked, type Visit, type Visits } from '../honeypot'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
+import { ago, country, fullDate, kindName, number, plural } from '../format'
+import { act, AgentProps, barDate, Beside, CARD, Field, Flag, FromProps, Heading, copy, Hint, Ip, Locked, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, Switch, TextButton, Title, useLoad } from '../kit'
+import { conditionsFrom, DECOYS, goalName, GOALS, goalsOf, lasted, type Asked, type Decoy, type Visit, type Visits } from '../honeypot'
+import { askProvider, Decide, DecideProvider, useIp } from '../decide'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
 import { HoneypotSheet } from './HoneypotSheet'
+import { CHIP, Commands, Step } from './HoneypotStep'
 import { RuleEditor, type Start } from './RuleEditor'
 
-const CHIP = 'inline-block shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px]'
 const DAY = 86_400_000
 
 /** Lo que hacen los que ya están bloqueados cuando creen que siguen adentro. */
-export function Honeypot({ project: p, first, onFirst, find, reload: reloadProject }: { project: Project; /** La visita que se abre al llegar */ first: string | null; onFirst: () => void; find: (s: Partial<Search>) => void; reload: () => Promise<void> }) {
+export function Honeypot({ project: p, first, onFirst, find, onStream, reload: reloadProject }: { project: Project; onStream: (f: Find) => void; /** La visita que se abre al llegar */ first: string | null; onFirst: () => void; find: (s: Partial<Search>) => void; reload: () => Promise<void> }) {
   const app = p.id
   const [q, setQ] = useState('')
   const [word, setWord] = useState('')
@@ -20,6 +21,7 @@ export function Honeypot({ project: p, first, onFirst, find, reload: reloadProje
   const [quiet, setQuiet] = useState(false)
   const [open, setOpen] = useState<string | null>(first)
   const [setting, setSetting] = useState(false)
+  const [menu, setMenu] = useState<{ x: number; y: number; v: Visit } | null>(null)
   useEffect(onFirst, [])
   useEffect(() => {
     const id = setTimeout(() => setWord(q.trim()), 300)
@@ -54,6 +56,8 @@ export function Honeypot({ project: p, first, onFirst, find, reload: reloadProje
         <Goals goals={now.goals} on={goal} onPick={pick} onSettings={() => setSetting(true)} routes={now.routes?.length ?? 0} active={now.on} />
       </div>
 
+      {now.decoys && <Decoys app={app} list={now.decoys} onChange={() => void reload()} />}
+
       <section className="mt-12">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <span className="flex items-center gap-1">
@@ -77,13 +81,14 @@ export function Honeypot({ project: p, first, onFirst, find, reload: reloadProje
           {goal && <TextButton onClick={() => setGoal('')}>{goalName(goal)} ×</TextButton>}
         </label>
         <div className="mt-3">
-          {list.map((v) => <Visitor key={v.id} v={v} onOpen={() => setOpen(v.id)} />)}
+          {list.map((v) => <Visitor key={v.id} v={v} onOpen={() => setOpen(v.id)} onMenu={(e) => setMenu({ ...menuPoint(e as never), v })} />)}
         </div>
         {!list.length && <Status loading={!d} error={error} empty={word || goal ? tr('Nada coincide', 'No matches') : quiet ? tr('Ninguna', 'None') : tr('Nadie ha atacado todavía', 'No one has attacked yet')} />}
         {d?.more && <p className="pt-4 text-[13px] text-ink-3">{tr('Son las 200 más recientes: busca para ver otras.', 'These are the latest 200: search to see others.')}</p>}
       </section>
+      {menu && <VisitMenu {...menu} find={find} onStream={onStream} onOpen={() => setOpen(menu.v.id)} onClose={() => setMenu(null)} />}
       {open && <VisitSheet key={open} app={app} id={open} find={find} onClose={() => setOpen(null)} />}
-      {setting && <HoneypotSheet app={app} proxied={p.proxied} mode={now.on ? 'block' : 'off'} routes={now.routes ?? []} onMode={(m) => void setMode(m)} onChange={() => void reload()} onClose={() => setSetting(false)} />}
+      {setting && <HoneypotSheet app={app} proxied={p.proxied} mode={now.on ? 'block' : 'off'} routes={now.routes ?? []} who={now.who ?? []} onMode={(m) => void setMode(m)} onChange={() => void reload()} onClose={() => setSetting(false)} />}
     </>
   )
 }
@@ -155,18 +160,84 @@ function Goals(p: { goals: Record<string, number>; on: string; onPick: (id: stri
       <button type="button" onClick={p.onSettings} className="mt-auto flex items-center gap-2 border-t border-fill/[.09] px-5 py-3 text-left text-[13px] transition-colors hover:bg-fill/[.03]">
         <i aria-hidden className={`h-1.5 w-1.5 rounded-full ${p.active ? 'bg-good' : 'bg-fill/25'}`} />
         <span className="flex-1 text-ink-3">{p.active ? tr('Prendido', 'On') : tr('Apagado', 'Off')}</span>
-        <span className="font-medium text-accent">{p.routes ? plural(p.routes, tr('ruta tuya', 'route of yours'), tr('rutas tuyas', 'routes of yours')) : tr('Agregar rutas', 'Add routes')}</span>
+        <span className="font-medium text-accent">{p.routes ? plural(p.routes, tr('ruta tuya', 'route of yours'), tr('rutas tuyas', 'routes of yours')) : tr('Quién entra', 'Who goes in')}</span>
       </button>
     </section>
   )
 }
 
+/** Los señuelos que hay, cuántos cayeron en cada uno, y si están prendidos. */
+function Decoys({ app, list, onChange }: { app: string; list: Decoy[]; onChange: () => void }) {
+  const [all, setAll] = useState(false)
+  const FEW = 6
+  const rows = [...list].sort((a, b) => b.count - a.count)
+  const off = list.filter((d) => !d.on).length
+  const title = tr('Señuelos', 'Decoys')
+  const set = async (d: Decoy) => {
+    const name = DECOYS[d.id]?.[0] ?? d.id
+    if (await act('set-decoy', { app, id: d.id, on: !d.on }, d.on ? tr(`${name}: apagado`, `${name}: off`) : tr(`${name}: prendido`, `${name}: on`))) onChange()
+  }
+  return (
+    <section aria-label={title} className="mt-12">
+      <div className="flex min-h-8 items-center gap-1">
+        <Title>{title}</Title>
+        <Hint label={title}>{tr('Lo que se le muestra a quien ataca. Al apagar uno, quien lo busque recibe el 403 de siempre. Ninguno contesta en una ruta que tu app use.', 'What attackers are shown. With one off, whoever looks for it gets the usual 403. None answers on a route your app uses.')}</Hint>
+        {off > 0 && <span className="pl-1 text-[13px] text-ink-3">{plural(off, tr('apagado', 'off'), tr('apagados', 'off'))}</span>}
+        <span className="flex-1" />
+        {rows.length > FEW && <TextButton tone="accent" onClick={() => setAll(!all)}>{all ? tr('Ver menos', 'See fewer') : tr(`Ver los ${rows.length}`, `See all ${rows.length}`)}</TextButton>}
+      </div>
+      <Locked>
+        <ul className="mt-3 grid gap-x-8 sm:grid-cols-2 lg:grid-cols-3">
+          {(all ? rows : rows.slice(0, FEW)).map((d) => {
+            const [name, about] = DECOYS[d.id] ?? [d.id, '']
+            return (
+              <li key={d.id} className="border-b border-fill/[.07]">
+                <Switch on={d.on} onChange={() => void set(d)} className="flex min-h-[58px] w-full items-center gap-3 py-2 text-left">
+                  <span className={`flex items-center gap-3 transition-opacity ${d.on ? '' : 'opacity-50'}`}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14px] leading-5">{name}</span>
+                      <span className="block truncate text-[12.5px] leading-5 text-ink-3" title={about}>{about}</span>
+                    </span>
+                    <span title={tr('Visitas que cayeron', 'Visits that fell for it')} className={`text-[13px] tabular-nums ${d.count ? 'text-ink-2' : 'text-ink-4'}`}>{number(d.count)}</span>
+                  </span>
+                </Switch>
+              </li>
+            )
+          })}
+        </ul>
+      </Locked>
+    </section>
+  )
+}
+
+/** Clic derecho en una visita. */
+function VisitMenu({ x, y, v, find, onStream, onOpen, onClose }: { x: number; y: number; v: Visit; find: (s: Partial<Search>) => void; onStream: (f: Find) => void; onOpen: () => void; onClose: () => void }) {
+  const { blocked, trusted, block, trust } = useIp(v.ip, { note: 'Honeypot' })
+  const items: MenuItem[] = [{ label: tr('Ver qué hizo', 'See what it did'), onPick: onOpen }]
+  if (v.ip) {
+    items.push(
+      { label: tr('Ver sus ataques', 'See its attacks'), onPick: () => find({ q: v.ip }) },
+      { label: tr('Ver sus solicitudes', 'See its requests'), onPick: () => onStream({ ip: v.ip }) },
+      'line',
+      { label: tr('Copiar IP', 'Copy IP'), onPick: () => copy(v.ip) },
+    )
+    if (v.commands.length) items.push({ label: tr('Copiar sus comandos', 'Copy its commands'), onPick: () => copy(v.commands.join('\n')) })
+    if (canEdit()) {
+      items.push('line', { label: trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it'), onPick: () => void trust() })
+      if (v.isp) items.push({ label: tr('Bloquear proveedor', 'Block provider'), onPick: () => askProvider(v.ip) })
+      items.push({ label: blocked ? tr('Dejar entrar', 'Allow') : tr('Bloquear 7 días', 'Block for 7 days'), tone: blocked ? undefined : 'bad', onPick: () => void block() })
+    }
+  }
+  return <PointMenu at={{ x, y }} label={v.ip || 'Honeypot'} items={items} onClose={onClose} />
+}
+
 /** Una visita en dos líneas: quién, y qué hizo. */
-function Visitor({ v, onOpen }: { v: Visit; onOpen: () => void }) {
+function Visitor({ v, onOpen, onMenu }: { v: Visit; onOpen: () => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
   const goals = goalsOf(v).map(goalName)
   const chip = (tone: string, text: ReactNode) => <span className={`${CHIP} ${tone}`}>{text}</span>
   return (
-    <button type="button" onClick={onOpen} className="-mx-3 flex min-h-[60px] w-[calc(100%+24px)] items-center gap-4 rounded-[10px] px-3 py-2 text-left transition-colors hover:bg-fill/[.04]">
+    <div onContextMenu={onMenu} className="-mx-3 flex items-center rounded-[10px] pr-3 transition-colors hover:bg-fill/[.04]">
+    <button type="button" onClick={onOpen} className="flex min-h-[60px] min-w-0 flex-1 items-center gap-4 rounded-[10px] py-2 pl-3 pr-2 text-left">
       <KindIcon kind={v.why} className="-mr-1 h-[19px] w-[19px] shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[14px] leading-5">
@@ -190,6 +261,8 @@ function Visitor({ v, onOpen }: { v: Visit; onOpen: () => void }) {
         {ago(v.last)}
       </span>
     </button>
+    <Decide ip={v.ip} note="Honeypot" />
+    </div>
   )
 }
 
@@ -230,19 +303,19 @@ function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find:
             <div className="mb-4 rounded-[12px] soft bg-bad/[.1] px-4 py-3 text-[13.5px] leading-5">
               <b className="font-semibold">{tr('Usaron una llave señuelo de las que se llevó', 'A decoy key it took was used')}</b>
               {v.used.map((u) => (
-                <span key={u.at} className="block text-ink-2">
-                  {fullDate(u.at)}{u.ip && <> · {tr('desde', 'from')} <Mono>{u.ip}</Mono></>}{u.app !== app && ` · ${u.app}`}
+                <span key={u.at} className="flex items-center gap-1 py-0.5 text-ink-2">
+                  <span className="min-w-0 flex-1">{fullDate(u.at)}{u.ip && <> · {tr('desde', 'from')} <Mono>{u.ip}</Mono></>}{u.app !== app && ` · ${u.app}`}</span>
+                  <Decide ip={u.ip} note={tr('Usó una llave señuelo', 'Used a decoy key')} />
                 </span>
               ))}
             </div>
           )}
           <dl className="border-t border-fill/[.09]">
-            {v.ip && <Prop label="IP"><Ip ip={v.ip} nets={v.nets} /></Prop>}
-            <FromProps o={v} />
+            {v.ip && <Prop label="IP"><Beside action={<Decide ip={v.ip} note="Honeypot" />}><Ip ip={v.ip} nets={v.nets} /></Beside></Prop>}
+            <FromProps o={v} internet={<DecideProvider ip={v.ip} o={v} />} />
             <Prop label={tr('Cayó por', 'Caught by')}>{kindName(v.why)}</Prop>
             <Prop label={tr('Entre', 'Between')}>{`${fullDate(v.start)} – ${fullDate(v.last)}`}</Prop>
             {list(tr('Claves que probó', 'Passwords tried'), v.logins)}
-            {list(tr('Comandos', 'Commands'), v.commands)}
             {list(tr('Archivos', 'Files'), v.files)}
             {v.keys > 0 && <Prop label={tr('Se llevó', 'It took')}>{plural(v.keys, tr('llave señuelo', 'decoy key'), tr('llaves señuelo', 'decoy keys'))}</Prop>}
             {v.agent && <AgentProps agent={v.agent} />}
@@ -252,6 +325,7 @@ function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find:
               <TextButton tone="accent" onClick={() => (onClose(), find({ q: v.ip }))}>{tr('Sus ataques', 'Its attacks')}</TextButton>
             </div>
           )}
+          <Commands v={v} />
           <div className="mt-6">
             <Heading>{tr('Paso a paso', 'Step by step')}</Heading>
             <div className="mt-2 border-t border-fill/[.09]">
@@ -270,38 +344,4 @@ function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find:
 function NewRule({ app, start, onClose }: { app: string; start: Start; onClose: () => void }) {
   const { value } = useLoad<RuleData>('rules', { app }, false)
   return value && <RuleEditor app={app} fields={value.fields} rule={null} start={start} onDone={() => {}} onClose={onClose} />
-}
-
-/** Una solicitud, con lo que mandó y lo que se le contestó. */
-function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
-  const [open, setOpen] = useState(false)
-  const time = new Date(r.at).toLocaleTimeString(undefined, { hour12: false })
-  return (
-    <div className="border-b border-fill/[.07]">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 py-2.5 text-left text-[13px] leading-5">
-        <span className="shrink-0 tabular-nums text-ink-3">{time}</span>
-        <span className="min-w-0 flex-1">
-          <span className={`block ${open ? 'break-all' : 'truncate'}`}>
-            <Mono><span className="text-ink-3">{r.method}</span> {r.url}</Mono>
-          </span>
-          <span className="block text-[12.5px] text-ink-3">{tr('Se le dio: ', 'It got: ')}{replyName(r.reply)}{r.wait > 0 && ` · ${lasted(Math.max(r.wait, 1000))}`}</span>
-        </span>
-        {r.new && <span className={`${CHIP} soft bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
-        {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad`}>{attackName(r)}</span>}
-      </button>
-      {open && (
-        <div className="pb-4 sm:pl-[72px]">
-          {/* texto y nada más: lo escribió quien ataca */}
-          <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-all rounded-[12px] bg-well px-4 py-3 font-mono text-[12px] leading-[18px] text-ink-2 shadow-[inset_0_0_0_.5px_var(--edge)]">
-            {`${r.method} ${r.url}\n${r.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}${r.body ? `\n\n${r.body}` : ''}`}
-          </pre>
-          <Row className="!border-0 !py-1.5">
-            <span className="text-[12.5px] text-ink-3">{tr(`Respondió ${r.status}`, `Answered ${r.status}`)}{r.size > 0 && ` · ${tr('mandó', 'sent')} ${number(r.size)} bytes`}</span>
-            <span className="flex-1" />
-            <TextButton edits tone="accent" onClick={onRule}>{tr('Crear regla con esto', 'Create a rule from this')}</TextButton>
-          </Row>
-        </div>
-      )}
-    </div>
-  )
 }

@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { canEdit, type Mode } from '../api'
 import { number } from '../format'
-import type { Visits } from '../honeypot'
+import type { Visits, Who } from '../honeypot'
 import { act, Hint, Locked, Segmented, Sheet, TextButton, useLoad } from '../kit'
 import { tr } from '../lang'
+import { HoneypotWho } from './HoneypotWho'
 
 /** Las sugeridas que se ven; el botón las agrega todas. */
 const SHOWN = 14
 
 /** Prender el honeypot y escoger las rutas que contesta en vez de la app. */
-export function HoneypotSheet({ app, proxied, mode, routes, onMode, onChange, onClose }: { app: string; /** Sin serlo, Garita no sabe qué archivos hay */ proxied: boolean; mode: Mode; routes: string[]; onMode: (m: Mode) => void; onChange: () => void; onClose: () => void }) {
+export function HoneypotSheet({ app, proxied, mode, routes, who, onMode, onChange, onClose }: { app: string; /** Sin serlo, Garita no sabe qué archivos hay */ proxied: boolean; mode: Mode; routes: string[]; who: Who[]; onMode: (m: Mode) => void; onChange: () => void; onClose: () => void }) {
+  const [tab, setTab] = useState<'who' | 'routes'>('who')
   const [text, setText] = useState(routes.join('\n'))
   const { value: seen } = useLoad<Visits>('honeypot', { app }, false)
   const now = text.split('\n').map((t) => t.trim()).filter(Boolean)
@@ -22,6 +24,7 @@ export function HoneypotSheet({ app, proxied, mode, routes, onMode, onChange, on
   const name = tr('Rutas', 'Routes')
   return (
     <Sheet
+      wide="mid"
       title={
         <h2 className="flex items-center gap-1 text-[20px] font-bold tracking-[-0.02em]">
           Honeypot
@@ -46,7 +49,9 @@ export function HoneypotSheet({ app, proxied, mode, routes, onMode, onChange, on
             </p>
           )}
         </div>
-        <form onSubmit={(e) => (e.preventDefault(), void save())}>
+        <Segmented small label={tr('Qué ajustar', 'What to set')} options={[['who', tr('Quién entra', 'Who goes in')], ['routes', name]]} value={tab} onChange={setTab} />
+        {tab === 'who' && <HoneypotWho app={app} who={who} onChange={onChange} />}
+        {tab === 'routes' && <form onSubmit={(e) => (e.preventDefault(), void save())}>
           <div className="flex min-h-8 items-center gap-1 pb-1 text-[13px] text-ink-3">
             {name}
             <Hint label={name}>
@@ -84,8 +89,14 @@ export function HoneypotSheet({ app, proxied, mode, routes, onMode, onChange, on
               </div>
             </div>
           )}
-        </form>
+        </form>}
       </div>
     </Sheet>
   )
+}
+
+/** Desde Reglas, que no trae lo del honeypot. */
+export function HoneypotFrom({ onChange, ...p }: { app: string; proxied: boolean; mode: Mode; onMode: (m: Mode) => void; onChange: () => void; onClose: () => void }) {
+  const { value, reload } = useLoad<Visits>('honeypot', { app: p.app }, false)
+  return value && <HoneypotSheet {...p} routes={value.routes ?? []} who={value.who ?? []} onChange={() => (void reload(), onChange())} />
 }

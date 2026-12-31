@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { stops, type AccountRow, type Count, type Find, type Mode, type Origin, type Project } from '../api'
 import { ago, country, kindName, number, percent } from '../format'
 import { act, Field, Figure, Flag, Heading, Ip, Ranking, Segmented, Sheet, Status, TextButton, useLoad } from '../kit'
+import { Decide, DecideAccount } from '../decide'
+import { useDecided } from '../held'
 import { tr } from '../lang'
 import { AccountSheet, type AccountId } from './AccountSheet'
 
@@ -172,14 +174,7 @@ function Ips({ app, cc, onChange }: { app: string; cc: string; onChange: () => v
   const [q, setQ] = useState('')
   const [limit, setLimit] = useState(PAGE)
   const { value: v, error, reload } = useLoad<{ total: number; ips: Row[] }>('country-ips', { app, cc, q, limit }, false)
-  const change = async (r: Row) => {
-    const done = r.blocked
-      ? await act('unblock', { app, ip: r.ip }, tr(`${r.ip} puede entrar`, `${r.ip} is allowed`))
-      : await act('block', { app, ip: r.ip, note: tr(`Desde ${country(cc)}`, `From ${country(cc)}`), minutes: 10_080 }, tr(`${r.ip} bloqueada 7 días`, `${r.ip} blocked for 7 days`))
-    if (!done) return
-    await reload()
-    onChange()
-  }
+  useDecided(() => reload().then(onChange))
   return (
     <section>
       <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar IP, ciudad, proveedor o VPN', 'Search IP, city, provider or VPN')} value={q} onChange={(e) => (setQ(e.target.value), setLimit(PAGE))} />
@@ -195,15 +190,7 @@ function Ips({ app, cc, onChange }: { app: string; cc: string; onChange: () => v
                   <span className="block truncate text-[12.5px] leading-5 text-ink-3">{[r.vpn, r.place?.city, r.isp].filter(Boolean).join(' · ')}</span>
                 </span>
                 <span className="text-[13px] text-ink-3">{number(r.count)}</span>
-                <span className="-mr-2.5 flex w-[104px] shrink-0 justify-end">
-                  {r.trusted ? (
-                    <span className="px-2.5 text-[13px] text-ink-3">{tr('Confianza', 'Trusted')}</span>
-                  ) : (
-                    <TextButton edits tone={r.blocked ? 'accent' : 'bad'} onClick={() => void change(r)}>
-                      {r.blocked ? tr('Dejar entrar', 'Allow') : tr('Bloquear', 'Block')}
-                    </TextButton>
-                  )}
-                </span>
+                <Decide ip={r.ip} note={tr(`Desde ${country(cc)}`, `From ${country(cc)}`)} />
               </li>
             ))}
             {!v.ips.length && <li className="py-3 text-[14px] text-ink-4">{q ? tr('Nada coincide', 'No matches') : tr('Nada en 24 h', 'Nothing in 24 h')}</li>}
@@ -223,6 +210,7 @@ function Users({ app, cc, onStream }: { app: string; cc: string; onStream: (find
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<AccountId | null>(null)
   const { value: v, error, reload } = useLoad<{ total: number; accounts: AccountRow[] }>('accounts', { app, by: 'user', q, cc }, false)
+  useDecided(reload)
   return (
     <section>
       <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar nombre, ID o IP', 'Search name, ID or IP')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -232,8 +220,8 @@ function Users({ app, cc, onStream }: { app: string; cc: string; onStream: (find
         <>
           <ul>
             {v.accounts.map((r) => (
-              <li key={r.id} className="border-b border-fill/[.07]">
-                <button type="button" onClick={() => setOpen({ by: 'user', id: r.id, name: r.who.userName })} className="flex min-h-12 w-full items-center gap-3 py-1.5 text-left text-[13.5px] transition-colors hover:bg-fill/[.03]">
+              <li key={r.id} className="flex items-center gap-2 border-b border-fill/[.07]">
+                <button type="button" onClick={() => setOpen({ by: 'user', id: r.id, name: r.who.userName })} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-1.5 text-left text-[13.5px] transition-colors hover:bg-fill/[.03]">
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className="truncate font-medium">{r.who.userName ?? r.id}</span>
@@ -243,6 +231,7 @@ function Users({ app, cc, onStream }: { app: string; cc: string; onStream: (find
                   </span>
                   <span className="text-[13px] text-ink-3">{number(r.requests)}</span>
                 </button>
+                <DecideAccount see={false} blocked={r.blocked} account={{ by: 'user', id: r.id, name: r.who.userName }} />
               </li>
             ))}
             {!v.accounts.length && <li className="py-3 text-[14px] text-ink-4">{tr('Nada coincide', 'No matches')}</li>}

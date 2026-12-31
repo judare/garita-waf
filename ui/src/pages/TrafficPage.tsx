@@ -4,6 +4,7 @@ import { download, isoDate } from '../csv'
 import { deviceName, ago, country, fullDate, millis, number, percent } from '../format'
 import { barDate, CARD, Download, Field, Flag, Metrics, type Metric, Mono, PageTitle, Segmented, Status, TextButton, Title, Tops, useLoad } from '../kit'
 import { Accounts } from './Accounts'
+import { Decide } from '../decide'
 import { tr } from '../lang'
 import { IpScore } from '../reputation'
 
@@ -89,7 +90,7 @@ export function TrafficPage({ project, onFind }: { project: Project; onFind: (f:
       <section className="mt-14">
         <Title>{tr('De dónde llega', 'Where it comes from')}</Title>
         <div className="mt-5 grid gap-x-12 gap-y-9 md:grid-cols-3">
-          <Tops title="IP" items={d.ips.map((i) => ({ id: i.name, label: <Mono>{i.name}</Mono>, count: i.count }))} onPick={(ip) => onFind({ ip })} />
+          <Tops title="IP" items={d.ips.map((i) => ({ id: i.name, label: <Mono>{i.name}</Mono>, count: i.count }))} onPick={(ip) => onFind({ ip })} action={(ip) => <Decide ip={ip} />} />
           <Tops
             title={tr('Países', 'Countries')}
             items={d.countries.map((c) => ({ id: c.name, label: <><Flag cc={c.name} /> <span className="pl-1.5">{country(c.name)}</span></>, count: c.count }))}
@@ -264,6 +265,7 @@ function Failures({ app, list }: { app: string; list: Failure[] }) {
             <span className="w-24 text-right text-[12.5px] text-ink-3 max-sm:w-16" title={fullDate(f.at)}>
               {ago(f.at)}
             </span>
+            <Decide ip={f.ip} />
           </div>
         ))}
         {!list.length && <p className="text-[14px] text-ink-4">{tr('Sin errores 5xx', 'No 5xx errors')}</p>}

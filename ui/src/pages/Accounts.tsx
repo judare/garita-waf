@@ -4,6 +4,8 @@ import { download, isoDate } from '../csv'
 import { ago, number } from '../format'
 import { Download, Field, RiskChip, Segmented, TextButton, Title, useLoad } from '../kit'
 import { AccountSheet, type AccountId } from './AccountSheet'
+import { DecideAccount } from '../decide'
+import { useDecided } from '../held'
 import { tr } from '../lang'
 
 const BY = [
@@ -20,6 +22,7 @@ export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => vo
   const [all, setAll] = useState(false)
   const [open, setOpen] = useState<AccountId | null>(null)
   const { value: v, reload } = useLoad<{ total: number; accounts: AccountRow[] }>('accounts', { app, by, q }, open === null)
+  useDecided(reload)
   const list = v?.accounts ?? []
   const nameOf = (r: AccountRow) => (by === 'user' ? r.who.userName : r.who.customerName)
   const about = (r: AccountRow) => (by === 'user' ? [r.who.customerName ?? r.who.customerId, r.who.role, r.who.staff && tr('del equipo', 'staff')].filter(Boolean).join(' · ') : tr(`${number(r.users)} ${r.users === 1 ? 'usuario' : 'usuarios'}`, `${number(r.users)} ${r.users === 1 ? 'user' : 'users'}`))
@@ -42,11 +45,11 @@ export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => vo
       </div>
       <ul className="mt-3">
         {(all ? list : list.slice(0, FEW)).map((r) => (
-          <li key={r.id}>
+          <li key={r.id} className="-mx-3 flex items-center rounded-[10px] pr-3 transition-colors hover:bg-fill/[.04]">
             <button
               type="button"
               onClick={() => setOpen({ by, id: r.id, name: nameOf(r) })}
-              className="-mx-3 flex h-[54px] w-[calc(100%+24px)] items-center gap-4 rounded-[10px] px-3 text-left text-[13.5px] transition-colors hover:bg-fill/[.04]"
+              className="flex h-[54px] min-w-0 flex-1 items-center gap-4 rounded-[10px] pl-3 pr-2 text-left text-[13.5px]"
             >
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
@@ -60,6 +63,7 @@ export function Accounts({ app, onFind }: { app: string; onFind: (f: Find) => vo
               <span className="w-20 text-right">{number(r.requests)}</span>
               <span className="w-24 text-right text-[12.5px] text-ink-3 max-sm:hidden">{r.last ? ago(r.last) : '—'}</span>
             </button>
+            <DecideAccount see={false} blocked={r.blocked} account={{ by, id: r.id, name: nameOf(r) }} />
           </li>
         ))}
         {v && !list.length && <li className="py-3 text-[14px] text-ink-4">{q ? tr('Nada coincide', 'No matches') : tr('Aún no hay: salen cuando la app diga de quién es una sesión', 'None yet: they show up once the app says who a session belongs to')}</li>}

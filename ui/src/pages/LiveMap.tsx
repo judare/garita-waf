@@ -5,6 +5,7 @@ import { Flag, Icon, Mono, Segmented, useLight, useLoad, useStream } from '../ki
 import { CountrySheet } from './CountrySheet'
 import type { GlobeApi } from './Globe'
 import { RequestSheet } from './Stream'
+import { Decide } from '../decide'
 import { tr } from '../lang'
 import { IpScore } from '../reputation'
 
@@ -93,7 +94,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
             className="overflow-hidden rounded-[16px] bg-raised"
           >
             {groups.map(({ r, times }) => (
-              <Line key={r.id} cc={r.place?.cc ?? ''} onClick={() => r.place && globe.current?.go({ ...r.place, zoom: 4 })} onSee={() => (setStill(null), setOpen(r))}>
+              <Line key={r.id} cc={r.place?.cc ?? ''} onClick={() => r.place && globe.current?.go({ ...r.place, zoom: 4 })} onSee={() => (setStill(null), setOpen(r))} actions={<Decide ip={r.ip} />}>
                 <span className="flex items-baseline gap-3">
                   <span className="min-w-0 flex-1 truncate text-[12.5px]" title={r.url}>
                     <Mono>{r.url}</Mono>
@@ -190,12 +191,13 @@ const Stat = ({ label, value, tone = '' }: { label: string; value: string; tone?
 )
 
 /** La fila mueve el mapa; el ojo abre la solicitud. */
-const Line = (p: { cc: string; onClick: () => void; onSee: () => void; children: ReactNode }) => (
+const Line = (p: { cc: string; onClick: () => void; onSee: () => void; /** Salen con el mouse encima */ actions: ReactNode; children: ReactNode }) => (
   <li className="group relative">
     <button type="button" onClick={p.onClick} className="flex w-full items-center gap-3 pl-3 text-left transition-colors hover:bg-fill/[.04]">
       <Flag cc={p.cc} className="h-[17px] w-[23px] rounded-[4px]" />
       <span className="min-w-0 flex-1 border-b border-fill/[.07] py-2 pr-11 group-last:border-0">{p.children}</span>
     </button>
+    <span className="absolute right-10 top-1/2 flex -translate-y-1/2 rounded-[8px] bg-raised py-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:hidden">{p.actions}</span>
     <button
       type="button"
       aria-label={tr('Ver la solicitud', 'See the request')}

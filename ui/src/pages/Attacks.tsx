@@ -2,11 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ANYTHING, api, canEdit, flip, many, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, moment, ruleName, number, plural, remaining, WHERE } from '../format'
-import { act, AgentIcons, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
-import { AccountSheet, accountOf } from './AccountSheet'
+import { act, AgentIcons, Beside, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
+import { customerOf, Decide, DecideAccount, DecideProvider, oneOf, OnHover, userOf, withActions } from '../decide'
+import { useDecided, useIpState } from '../held'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
-import { Networks } from './Networks'
 import { KindIcon } from '../KindIcon'
 import { LOCALE, tr } from '../lang'
 import { IpScore } from '../reputation'
@@ -92,6 +92,7 @@ export function Attacks(p: {
   // con más páginas o un detalle abierto no se refresca: la lista se movería bajo el dedo
   const { value, stale, error, reload: reloadEvents } = useLoad<Page>('events', query, !older && open === null && !menu && !noting)
   const { value: held, reload } = useLoad<{ blocks: Block[] }>('blocks', { app }, open === null)
+  useDecided(reload)
   const key = JSON.stringify(query)
 
   useEffect(() => setQ(search.q), [search.q])
@@ -466,16 +467,18 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
       max: 'max-w-[190px]',
       cell: ({ e }) =>
         e?.who?.userId ? (
-          <span className="flex items-center gap-1.5">
-            <span className="truncate">{e.who.userName ?? e.who.userId}</span>
-            <RiskChip risk={e.who.risk} />
-          </span>
+          <OnHover actions={<DecideAccount account={userOf(e.who)} />}>
+            <span className="flex items-center gap-1.5">
+              <span className="truncate">{e.who.userName ?? e.who.userId}</span>
+              <RiskChip risk={e.who.risk} />
+            </span>
+          </OnHover>
         ) : (
           NONE
         ),
       title: ({ e }) => e?.who?.userName ?? e?.who?.userId ?? undefined,
     },
-    known && { id: 'customer', label: tr('Cliente', 'Customer'), max: 'max-w-[170px]', cell: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? NONE, title: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? undefined },
+    known && { id: 'customer', label: tr('Cliente', 'Customer'), max: 'max-w-[170px]', cell: ({ e }) => withActions(e?.who?.customerName ?? e?.who?.customerId, <DecideAccount account={customerOf(e?.who)} />), title: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? undefined },
     {
       id: 'country',
       label: tr('País', 'Country'),
@@ -493,7 +496,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
       },
     },
     { id: 'city', label: tr('Ciudad', 'City'), max: 'max-w-[170px]', cell: (i) => one(i).place?.city || NONE, title: (i) => one(i).place?.city },
-    { id: 'isp', label: tr('Proveedor', 'Provider'), max: 'max-w-[230px]', cell: (i) => one(i).isp ?? NONE, title: (i) => one(i).isp ?? undefined },
+    { id: 'isp', label: tr('Proveedor', 'Provider'), max: 'max-w-[230px]', cell: (i) => withActions(one(i).isp, <DecideProvider ip={one(i).ip} o={one(i)} />), title: (i) => one(i).isp ?? undefined },
     nets && { id: 'net', label: tr('Red', 'Network'), max: 'max-w-[150px]', cell: (i) => (one(i).nets.length ? <span className="text-warn">{one(i).vpn ?? one(i).nets.map((n) => NET_NAMES[n]).join(', ')}</span> : NONE) },
     {
       id: 'device',
@@ -546,14 +549,16 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
                 className="group cursor-pointer">
                 <td className={`${fixed} border-b border-fill/[.07] group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>
                   {/* con el teclado se entra por aquí */}
-                  <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(i))} title={one(i).ip} aria-label={`${attackName(one(i))}, ${one(i).ip}`} className="flex h-10 w-[142px] items-center gap-2.5 sm:w-[172px]">
+                  <OnHover actions={<Decide ip={one(i).ip} note={tr(`Por ${kindName(one(i).kind)}`, `For ${kindName(one(i).kind)}`)} />}>
+                  <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(i))} title={one(i).ip} aria-label={`${attackName(one(i))}, ${one(i).ip}`} className="flex h-10 w-[142px] items-center gap-2.5 sm:w-[236px]">
                     <KindIcon kind={one(i).kind} className="h-[17px] w-[17px] text-ink-3" />
                     <span className="truncate">{one(i).ip ? <Mono>{one(i).ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
                     <IpScore ip={one(i).ip} className="max-sm:hidden" />
                   </button>
+                  </OnHover>
                 </td>
                 {columns.map((c) => (
-                  <td key={c.id} title={c.title?.(i)} className={`border-b border-fill/[.07] px-4 text-ink-2 group-hover:bg-fill/[.04] ${c.max} ${c.id === 'device' ? '' : 'truncate'}`}>
+                  <td key={c.id} title={c.title?.(i)} className={`border-b border-fill/[.07] px-4 text-ink-2 group-hover:bg-fill/[.04] ${c.max} ${['device', 'user', 'customer', 'isp'].includes(c.id) ? '' : 'truncate'}`}>
                     {c.cell(i)}
                   </td>
                 ))}
@@ -569,11 +574,9 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
 function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: CaseActions | null; i: Item; app: string; nameOf: (app: string) => string; onHoneypot: (visit: string) => void; onSameIp: (ip: string) => void; onChange: () => void; onClose: () => void }) {
   const { i, app, onClose } = p
   const solo = useSolo()
-  const [network, setNetwork] = useState(false)
-  const [seeing, setSeeing] = useState(false)
   const { e, b } = i
   const o = (e ?? b)!
-  const account = e?.who ? accountOf(e.who) : null
+  const { blocked } = useIpState(app, o.ip)
   const change = async (action: string, data: object, done: string) => {
     if (!(await act(action, { app, ip: o.ip, ...data }, done))) return
     p.onChange()
@@ -591,9 +594,9 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
       onClose={onClose}
     >
       <dl className="border-t border-fill/[.09]">
-        <Prop label="IP">{o.ip ? <Ip ip={o.ip} nets={o.nets} /> : tr('No se guarda en este proyecto', 'Not kept on this project')}</Prop>
-        <FromProps o={o} />
-        <WhoProps who={e?.who} />
+        <Prop label="IP">{o.ip ? <Beside action={<Decide ip={o.ip} note={tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`)} />}><Ip ip={o.ip} nets={o.nets} /></Beside> : tr('No se guarda en este proyecto', 'Not kept on this project')}</Prop>
+        <FromProps o={o} internet={<DecideProvider ip={o.ip} o={o} />} />
+        <WhoProps who={e?.who} action={(by) => <DecideAccount account={oneOf(e?.who, by)} />} />
         <Prop label={tr('Fecha', 'Date')}>{`${fullDate(i.at)} (${ago(i.at)})`}</Prop>
         {e && (
           <>
@@ -656,7 +659,7 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
       {o.ip && (
         <>
           <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">
-            {b && (
+            {b && blocked && (
               <TextButton edits tone="accent" onClick={() => void change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`))}>
                 {tr('Dejar entrar', 'Allow')}
               </TextButton>
@@ -664,28 +667,8 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
             <TextButton tone={b ? 'quiet' : 'accent'} onClick={() => (p.onSameIp(o.ip), onClose())}>
               {tr('Todos sus ataques', 'All its attacks')}
             </TextButton>
-            {e && (
-              <TextButton edits onClick={() => void change('trust', { note: tr(`Falso positivo de ${e.rule}`, `False positive of ${e.rule}`) }, tr(`${o.ip} es de confianza`, `${o.ip} is trusted`))}>{tr('Es de confianza', 'Trust it')}</TextButton>
-            )}
-            {!b && (
-              <TextButton edits tone="bad" onClick={() => void change('block', { note: tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`), minutes: 10_080 }, tr(`${o.ip} bloqueada 7 días`, `${o.ip} blocked for 7 days`))}>
-                {tr('Bloquear 7 días', 'Block 7 days')}
-              </TextButton>
-            )}
-            {account && (
-              <TextButton onClick={() => setSeeing(true)}>
-                {tr('Ver o bloquear la cuenta', 'See or block the account')}
-              </TextButton>
-            )}
-            {(o.isp || o.vpn) && (
-              <TextButton edits tone="bad" onClick={() => setNetwork(true)}>
-                {o.vpn ? tr('Bloquear VPN o proveedor', 'Block VPN or provider') : tr('Bloquear proveedor', 'Block provider')}
-              </TextButton>
-            )}
           </div>
           <Activity app={app} ip={o.ip} at={i.at} nameOf={p.nameOf} />
-          {seeing && account && <AccountSheet app={app} account={account} onChange={p.onChange} onClose={() => setSeeing(false)} />}
-          {network && <Networks app={app} ip={o.ip} onClose={() => setNetwork(false)} />}
         </>
       )}
     </Sheet>

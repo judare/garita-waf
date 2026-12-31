@@ -174,6 +174,9 @@ try {
   ok("rutas del honeypot", (await use(W, "set_honeypot_routes", { ...T, routes: ["/panel-viejo"] })).text === "Done" && (await visit("/panel-viejo", "7.9.9.9")).status !== 403);
   r = await use(R, "list_honeypot", T);
   ok("quién cayó en el honeypot", r.visits?.[0]?.ip === "7.9.9.9" && (await use(R, "get_honeypot_visit", { ...T, id: r.visits[0].id })).requests[0].url === "/panel-viejo", r);
+  ok("apagar un señuelo y escoger quién entra", (await use(W, "set_decoy", { ...T, decoy: "git", on: false })).text === "Done" && (await use(W, "set_honeypot_who", { ...T, origin: "attack:low", to: "none" })).text === "Done");
+  r = await use(R, "list_honeypot", T);
+  ok("y se ve", r.decoys.some((d) => d.id === "git" && !d.on) && r.who.some((w) => w.id === "attack:low" && w.to === "none"), r);
   await use(W, "set_rule", { ...T, id: "honeypot", mode: "off" });
   ok("cuánto dura un bloqueo", (await use(W, "set_block_times", { ...T, low: 60 })).text === "Done" && (r = (await use(R, "list_rules", T)).bans)?.low === 60 && r.medium === 10_080, r);
   ok("turnos", (await use(W, "set_turns", { ...T, by: "customer", shared: true, linger: 2 })).text === "Done");

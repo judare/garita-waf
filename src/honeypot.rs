@@ -45,6 +45,8 @@ const SLOW_EACH: usize = 6;
 /// Lo nuevo que espera a contársele a Garita.
 const LESSONS: usize = 200;
 const KNOWN: usize = 5000;
+/// Lo que se guarda de una respuesta, en letras.
+const ANSWER: usize = 4000;
 /// De cada lista del resumen.
 const FEW: usize = 20;
 
@@ -70,6 +72,8 @@ pub struct Visit {
     pub kinds: BTreeMap<String, u32>,
     /// Qué buscaba: `secrets`, `wordpress`…
     pub goals: BTreeMap<String, u32>,
+    /// En qué señuelos cayó (`decoy::TYPES`)
+    pub decoys: BTreeMap<String, u32>,
     pub logins: Vec<String>,
     pub commands: Vec<String>,
     pub files: Vec<String>,
@@ -105,6 +109,16 @@ struct Entry {
     sample: String,
     /// Con qué se le contestó (`decoy.rs`)
     reply: String,
+    /// El comando que intentó correr, si traía uno
+    #[serde(default)]
+    command: Option<String>,
+    /// Lo que se le dio, si es texto
+    #[serde(default)]
+    answer: Option<String>,
+    #[serde(default)]
+    answer_kind: String,
+    #[serde(default)]
+    answer_size: usize,
     status: u16,
     wait: u64,
     new: bool,
@@ -122,6 +136,12 @@ pub struct Bite {
     pub bait: bool,
     /// Navega con un navegador: puede ser alguien que comparte la IP
     pub person: bool,
+    /// Es de las que la app sí usa (`lures::api`)
+    pub own: bool,
+    /// La mandó aquí una regla del proyecto: sabe a quién quiere engañar
+    pub sent: bool,
+    /// Los señuelos que el proyecto apagó
+    pub off: Vec<String>,
 }
 
 /// Lo que hay que saber de la petición.
@@ -356,7 +376,7 @@ impl Honeypot {
     }
 
     /// Anota lo que mandó y arma lo que se le contesta. `slow` = hay turno para hacerlo esperar. `None` = va demasiado
-    /// rápido: el 403 de siempre.
+    /// rápido, o ese señuelo está apagado: el 403 de siempre.
     pub fn answer(&self, c: &Caller, bite: &Bite, slow: bool) -> Option<Said> {
         // de quien no ataca, o de un proyecto privado, solo qué pidió
         let quiet = c.private || bite.person;
@@ -364,6 +384,14 @@ impl Honeypot {
         let at = now();
         let body = c.body.unwrap_or_default();
         let text = readable(&body[..body.len().min(BODY)]);
+        let seed = Seed::new(&format!("{secret} {}", c.net), mark);
+        if !bite.off.is_empty() {
+            let ask = Ask::new(c.method, c.uri, &text, c.host, bite, 0);
+            let decoy = decoy::answer(&ask, &seed).decoy;
+            if decoy.is_some_and(|d| bite.off.iter().any(|o| o == d)) {
+                return None;
+            }
+        }
         // antes del candado: también lo pide
         let mut key = self.key_in(c.uri).or_else(|| self.key_in(&text));
         for (_, value) in &c.headers {
@@ -413,12 +441,12 @@ impl Honeypot {
         let hostile = rules::is_attack(&bite.kind);
         visit.hostile |= hostile
             || bite.bait
+            || bite.sent
             || rules::is_attack(&bite.why)
             || bite.why == rules::HONEYPOT
             || bite.why == rules::REPUTATION && !bite.person;
         let tries = visit.logins.len();
         let ask = Ask::new(c.method, c.uri, &text, c.host, bite, tries);
-        let seed = Seed::new(&format!("{secret} {}", c.net), mark);
         let mut fake = decoy::answer(&ask, &seed);
         let wait = fake.wait.filter(|_| slow).unwrap_or_else(|| {
             if !slow || bite.person {
@@ -433,6 +461,8 @@ impl Honeypot {
             && bite.kind.is_empty()
             && !bite.bait
             && !bite.person
+            // buscar un GraphQL ya se sabe qué es
+            && fake.decoy.is_none()
             && ask.says_something();
         let sign = signature(c.method, c.uri, &text);
         let new = odd && !inner.known.contains_key(&sign) && inner.known.len() < KNOWN;
@@ -455,6 +485,9 @@ impl Honeypot {
         if let Some(goal) = fake.goal {
             *visit.goals.entry(goal.into()).or_default() += 1;
         }
+        if let Some(decoy) = fake.decoy {
+            *visit.decoys.entry(decoy.into()).or_default() += 1;
+        }
         let mut add = |list: fn(&mut Visit) -> &mut Vec<String>, text: Option<String>| {
             let list = list(visit);
             if let Some(text) = text.filter(|t| !quiet && !list.contains(t))
@@ -468,10 +501,8 @@ impl Honeypot {
             ask.login()
                 .map(|(user, pass)| format!("{} / {}", clip(&user, 80), hint(&pass))),
         );
-        add(
-            |v| &mut v.commands,
-            ask.command().map(|t| clip(&masked(&t), 200)),
-        );
+        let command = ask.command().map(|t| clip(&masked(&t), 200));
+        add(|v| &mut v.commands, command.clone());
         add(|v| &mut v.files, ask.upload().map(|t| clip(&t, 120)));
         for key in std::mem::take(&mut fake.keys) {
             if visit.keys.len() < 50 && !visit.keys.contains(&key) {
@@ -503,6 +534,13 @@ impl Honeypot {
                     bite.sample.clone()
                 },
                 reply: fake.name.into(),
+                command: command.filter(|_| !quiet),
+                // en un proyecto privado, el eco de lo que mandó también es suyo
+                answer: (std::str::from_utf8(&fake.body).ok())
+                    .filter(|t| !c.private && !t.is_empty())
+                    .map(|t| readable(t.as_bytes()).chars().take(ANSWER).collect()),
+                answer_kind: fake.kind.into(),
+                answer_size: fake.body.len(),
                 status: fake.status,
                 wait: wait.as_millis() as u64,
                 new,
@@ -652,6 +690,10 @@ impl Honeypot {
         for g in mine.iter().flat_map(|v| v.goals.keys()) {
             *goals.entry(g).or_default() += 1;
         }
+        let mut decoys: BTreeMap<&str, u32> = BTreeMap::new();
+        for d in mine.iter().flat_map(|v| v.decoys.keys()) {
+            *decoys.entry(d).or_default() += 1;
+        }
         let q = q.trim().to_lowercase();
         let has = |v: &&Visit| {
             let text = |t: &String| t.to_lowercase().contains(&q);
@@ -667,7 +709,7 @@ impl Honeypot {
         let found: Vec<_> = mine.iter().copied().filter(has).collect();
         let more = found.len() > most;
         let visits: Vec<_> = found.into_iter().take(most).map(public).collect();
-        json!({ "total": total, "goals": goals, "visits": visits, "more": more, "from": from, "step": step, "days": days, "shown": { "new": fresh, "used": used } })
+        json!({ "total": total, "goals": goals, "decoys": decoys, "visits": visits, "more": more, "from": from, "step": step, "days": days, "shown": { "new": fresh, "used": used } })
     }
 
     /// Una visita con todo lo que mandó.

@@ -2,16 +2,19 @@ import { useEffect, useState } from 'react'
 import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
 import { download, isoDate } from '../csv'
 import { country, floodBy, fullDate, kindName, lapse, moment, number, ruleName, SEVERITIES } from '../format'
-import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
+import { Beside, Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
+import { Decide, OnHover } from '../decide'
 import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
+import { DECOYS } from '../honeypot'
+import { REASONS } from './HoneypotWho'
 import { IpScore } from '../reputation'
 
 type Page = { entries: Audited[]; more: boolean; people: string[] }
 
 /** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
 const GROUPS: [string, string, string[]][] = [
-  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-turns', 'set-bans', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
+  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-turns', 'set-bans', 'set-honeypot', 'set-decoy', 'set-lured', 'clear-honeypot', 'set-country', 'set-network']],
   ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account', 'import']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
   ['cases', tr('Casos', 'Cases'), ['set-case']],
@@ -53,6 +56,7 @@ const FIELDS: Record<string, string> = {
   traps: tr('Rutas trampa', 'Trap paths'),
   routes: tr('Rutas', 'Routes'),
   visits: tr('Visitas guardadas', 'Visits kept'),
+  lured: tr('Entra', 'Goes in'),
   limit: tr('Límite por minuto', 'Limit per minute'),
   max_mb: tr('Tamaño máximo, en MB', 'Largest body, in MB'),
   access: tr('Quién entra', 'Who gets in'),
@@ -76,6 +80,7 @@ function show(field: string, v: unknown): string {
   if (v === false) return 'No'
   if (v === null || v === undefined || v === '') return field === 'limit' ? tr('El del proyecto', "The project's") : '—'
   if (Array.isArray(v)) return v.length ? v.map((x) => (field === 'countries' ? country(String(x)) : field === 'skip' ? kindName(String(x)) : String(x))).join(', ') : tr('Ninguno', 'None')
+  if (field === 'lured') return v === 'all' ? tr('Siempre', 'Always') : v === 'blocked' ? tr('Si queda bloqueada', 'If it gets blocked') : tr('Nunca', 'Never')
   if (field === 'turn_by') return v === 'customer' ? tr('Cliente', 'Customer') : tr('Usuario', 'User')
   if (field === 'flood_by') return floodBy(String(v))
   if (field === 'on_failure') return v === 'reject' ? tr('No pasa', 'Rejected') : tr('Pasa', 'Gets in')
@@ -134,6 +139,10 @@ function done(e: Audited): string {
       return tr('Cambió las rutas trampa', 'Changed the trap paths')
     case 'set-honeypot':
       return tr('Cambió las rutas del honeypot', 'Changed the honeypot routes')
+    case 'set-decoy':
+      return now('on') ? tr('Prendió un señuelo:', 'Turned on a decoy:') : tr('Apagó un señuelo:', 'Turned off a decoy:')
+    case 'set-lured':
+      return tr('Cambió quién entra al honeypot:', 'Changed who goes into the honeypot:')
     case 'clear-honeypot':
       return tr('Borró lo guardado del honeypot', 'Deleted what the honeypot kept')
     case 'set-country':
@@ -289,6 +298,8 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
   const target = (e: Audited) => {
     if (e.action === 'set-country') return country(e.target)
     if (e.action === 'set-network') return e.target.replace(/^isp:/, '')
+    if (e.action === 'set-decoy') return DECOYS[e.target]?.[0] ?? e.target
+    if (e.action === 'set-lured') return REASONS[e.target] ?? tr('una regla propia', 'a custom rule')
     if (!['set-rule', 'set-amount', 'set-turns'].includes(e.action)) return e.target
     const rule = rules?.rules.find((r) => r.id === e.target)
     return rule && rule.kind !== e.target ? (kindName(rule.kind) === rule.kind ? rule.about : `${kindName(rule.kind)}: ${rule.about}`) : ruleName(e.target)
@@ -422,7 +433,7 @@ function Table({ days, target, onOpen }: { days: [string, Audited[]][]; target: 
                   {moment(e.at)}
                 </td>
                 <td title={via(e)} className={`${cell} max-w-[200px]`}>{via(e) || NONE}</td>
-                <td className={cell}>{e.ip && e.via !== 'cli' ? <><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></> : NONE}</td>
+                <td className={cell}>{e.ip && e.via !== 'cli' ? <OnHover className="min-w-[150px]" actions={<Decide ip={e.ip} />}><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></OnHover> : NONE}</td>
               </tr>
             ))}
           </tbody>
@@ -448,7 +459,8 @@ function Detail({ e, target, onClose }: { e: Audited; target: string; onClose: (
         <Prop label={tr('Quién', 'Who')}>{who(e)}</Prop>
         <Prop label={tr('Cuándo', 'When')}>{fullDate(e.at)}</Prop>
         {via(e) && <Prop label={tr('Desde', 'From')}>{via(e)}</Prop>}
-        {e.ip && e.via !== 'cli' && <Prop label="IP"><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></Prop>}
+        {e.ip && e.via !== 'cli' && <Prop label="IP"><Beside action={<Decide ip={e.ip} />}><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></Beside></Prop>}
+        {['block', 'unblock', 'trust', 'distrust'].includes(e.action) && <Prop label={tr('A qué', 'To what')}><Beside action={<Decide ip={e.target} />}><Mono>{e.target}</Mono> <IpScore ip={e.target} className="pl-1" /></Beside></Prop>}
         {e.all && <Prop label={tr('Dónde', 'Where')}>{tr('Todos los proyectos', 'Every project')}</Prop>}
       </dl>
       <div className="mt-6 space-y-5">

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { canEdit, type Find, type Who } from '../api'
+import { canEdit, type By, type Find, type Who } from '../api'
 import { ago, number, plural } from '../format'
 import { act, copy, Field, Heading, Hint, type MenuItem, menuPoint, Mono, NameInput, type Option, PointMenu, Status, TextButton, TextMenu, useLoad, whoName } from '../kit'
+import { Decide, DecideAccount } from '../decide'
 import { tr } from '../lang'
 
 type Crowd = { id: string; name: string | null; traits: string[]; count: number; /** En una hora común */ usual: { requests: number; items: number; routes: number; writes: number } }
@@ -29,6 +30,10 @@ export function crowdName(c: Crowd, all: Crowd[]): string {
   const text = auto(c)
   const same = all.filter((x) => !x.name && auto(x) === text)
   return text[0]!.toUpperCase() + text.slice(1) + (same.length > 1 ? ` ${same.indexOf(c) + 1}` : '')
+}
+const accountIn = (m: Member) => {
+  const [by, ...rest] = m.id.split(' ')
+  return { by: by as By, id: rest.join(' '), name: (by === 'user' ? m.who?.userName : m.who?.customerName) ?? null }
 }
 const people = (n: number) => plural(n, tr('cuenta o IP', 'account or IP'), tr('cuentas o IP', 'accounts or IPs'))
 const habits = (c: Crowd) =>
@@ -198,6 +203,7 @@ export function CrowdInside({ app, id, list, onChange, onStream }: { app: string
                     {m.change && <span className="block text-[13px] leading-5 text-warn">{tr(`Cambió solo ${ago(m.change.at)}: estaba en ${nameOf(m.change.from)}`, `Changed on its own ${ago(m.change.at)}: it was in ${nameOf(m.change.from)}`)}</span>}
                   </span>
                 </label>
+                {!picked.length && (ip ? <Decide ip={name} /> : <DecideAccount account={accountIn(m)} />)}
                 {canEdit() && !picked.length && places([m.id]).length > 0 && <TextMenu always label={tr('Mover', 'Move')} value="-" options={places([m.id])} onChange={(to) => void move([m.id], to)} />}
               </li>
             )

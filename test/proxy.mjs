@@ -632,6 +632,25 @@ try {
     ok("con el cuerpo de lo que manda", still.count === 2 && still.logins.length === 1 && !(await say("honeypot-visit", { app: "fijo", id: still.id })).requests.some((x) => x.headers.some(([k]) => k.startsWith("x-original"))), still);
     ok("quien no ataca pasa", (await fixed("/", "82.1.1.3", "h4")).status === 204);
     ok("un 403 de nginx no es del honeypot", (await call("/_waf_refused", { port: 5602, host: "fijo.co", ip: "82.1.1.2", headers: { "x-original-uri": "/.env", "x-original-method": "GET", "x-request-id": "otro" } })).status === 403);
+    // cada señuelo se prende y se apaga
+    const fell = async (uri, ip, more = {}) => call(uri, { ip, ...more });
+    const json = { "content-type": "application/json" };
+    r = await fell("/alfa.php", "84.1.1.1", { method: "POST", body: "cmd=id", headers: { "content-type": "application/x-www-form-urlencoded" } });
+    ok("un webshell que no corre nada", r.status === 200 && r.text.includes("uid=33(www-data)"), r.text.slice(0, 200));
+    r = await fell("/graphql", "84.1.1.1", { method: "POST", headers: json, body: JSON.stringify({ query: "{ users { email } }" }) });
+    ok("un GraphQL falso para quien ya cayó", r.status === 200 && r.text.includes("@example.com"), r.text.slice(0, 200));
+    ok("y a los demás les contesta la app", fromApp(await fell("/graphql", "84.1.1.2", { method: "POST", headers: json, body: '{"query":"{ users { email } }"}' })));
+    ok("Spring no contesta lo que no existe", (await fell("/actuator/zzcanary", "84.1.1.1")).status === 404);
+    const who = (await say("honeypot")).visits.find((v) => v.ip === "84.1.1.1");
+    const step = (await say("honeypot-visit", { id: who.id })).requests[0];
+    ok("queda el comando y lo que se le respondió", who.commands.includes("id") && step.command === "id" && step.answer.startsWith("uid=33") && step.answer.endsWith("\n") && step.answer_kind.startsWith("text/plain"), step);
+    ok("se apaga uno solo", (await api("set-decoy", { id: "webshell", on: false })).status === 200 && (await fell("/alfa.php", "84.1.1.3")).status === 403 && (await fell("/.env", "84.1.1.4")).status === 200);
+    ok("y el panel lo sabe", (await say("honeypot")).decoys.some((d) => d.id === "webshell" && !d.on && d.count === 1));
+    ok("uno que no existe no", (await api("set-decoy", { id: "nada", on: false })).status === 400 && (await api("set-lured", { id: "manual", to: "all" })).status === 400);
+    // a quién: por gravedad
+    ok("solo a los ataques más graves", (await api("set-lured", { id: "attack:medium", to: "none" })).status === 200 && (await fell("/.aws/credentials", "84.1.1.5")).status === 403 && (await fell("/x?c=;cat%20/etc/passwd", "84.1.1.6")).status !== 403);
+    await api("set-lured", { id: "attack:medium", to: null });
+    ok("y vuelve a lo normal", (await fell("/.aws/credentials", "84.1.1.7")).status === 200);
     await api("set-rule", { id: "honeypot", mode: "off" });
     ok("apagado rechaza como antes", (await call("/.env", { ip: "81.1.1.9" })).status === 403);
   }

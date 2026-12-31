@@ -1,4 +1,4 @@
-import type { Origin } from './api'
+import type { Mode, Origin } from './api'
 import { EMPTY, toCode, type Condition, type Conditions } from './ruleCode'
 import { tr } from './lang'
 
@@ -40,10 +40,20 @@ export type Asked = {
   rule: string
   sample: string
   reply: string
+  /** El comando que intentó correr */
+  command?: string | null
+  /** Lo que se le dio, si es texto */
+  answer?: string | null
+  answer_kind?: string
+  answer_size?: number
   status: number
   wait: number
   new: boolean
 }
+export type Decoy = { id: string; on: boolean; count: number }
+export type Lured = 'none' | 'blocked' | 'all'
+/** A quiénes de los que rechaza algo contesta el honeypot, y hasta dónde se puede. Las propias son `custom:<id>` */
+export type Who = { id: string; to: Lured; most: Lured; name?: string; mode?: Mode }
 export type Visits = {
   on: boolean
   routes: string[] | null
@@ -57,6 +67,9 @@ export type Visits = {
   shown?: { new: number; used: number }
   days: [number, number, number, number][]
   goals: Record<string, number>
+  /** Los señuelos: cuáles contestan y en cuántas visitas cayeron */
+  decoys?: Decoy[]
+  who?: Who[]
   visits: Visit[]
   more: boolean
 }
@@ -73,6 +86,8 @@ export const GOALS: Record<string, string> = {
   upload: tr('Subir archivos', 'Uploading files'),
   wordpress: tr('Entrar a WordPress', 'Getting into WordPress'),
   admin: tr('Entrar al panel', 'Getting into the admin panel'),
+  api: tr('Conocer la API', 'Mapping the API'),
+  ai: tr('Usar tu IA', 'Using your AI'),
 }
 export const goalName = (id: string) => GOALS[id] ?? id
 /** Lo que más buscó, primero. */
@@ -80,6 +95,14 @@ export const goalsOf = (v: Pick<Visit, 'goals'>) => Object.entries(v.goals).sort
 
 /** Con qué se le contestó (`src/decoy.rs`). */
 const REPLIES: Record<string, string> = {
+  google: tr('Una llave de Google falsa', 'A fake Google key'),
+  npmrc: tr('Un .npmrc con un token señuelo', 'An .npmrc with a decoy token'),
+  compose: tr('Un docker-compose con claves señuelo', 'A docker-compose with decoy passwords'),
+  actuator: tr('Un Spring Actuator falso', 'A fake Spring Actuator'),
+  openapi: tr('Una API que no existe', 'An API that does not exist'),
+  graphql: tr('Un GraphQL falso con usuarios inventados', 'A fake GraphQL with made-up users'),
+  mcp: tr('Un servidor de IA falso', 'A fake AI server'),
+  webshell: tr('Una consola que no corre nada', 'A console that runs nothing'),
   env: tr('Un .env falso con llaves señuelo', 'A fake .env with decoy keys'),
   git: tr('Un repositorio de Git falso', 'A fake Git repository'),
   aws: tr('Credenciales de AWS falsas', 'Fake AWS credentials'),
@@ -109,6 +132,53 @@ const REPLIES: Record<string, string> = {
   unavailable: tr('Que el sitio no responde', 'That the site is not responding'),
 }
 export const replyName = (id: string) => REPLIES[id] ?? id
+
+/** Cada tipo de señuelo (`TYPES` en `src/decoy.rs`): su nombre y qué imita. */
+export const DECOYS: Record<string, [string, string]> = {
+  env: ['.env', tr('Con llaves que avisan si alguien las usa', 'With keys that warn if anyone uses them')],
+  git: ['Git', tr('Un repositorio completo: se puede bajar', 'A whole repository: it can be downloaded')],
+  cloud: ['AWS, Google, Firebase', tr('Credenciales falsas', 'Fake credentials')],
+  ssh: ['SSH', tr('Una llave privada falsa', 'A fake private key')],
+  config: [tr('Configuración', 'Config'), 'wp-config, application.yml, appsettings'],
+  deploy: ['npm, Docker', '.npmrc, docker-compose.yml'],
+  actuator: ['Spring Actuator', '/actuator/env, heapdump'],
+  openapi: ['Swagger', tr('Un mapa que lleva a otros señuelos', 'A map leading to other decoys')],
+  graphql: ['GraphQL', tr('Con esquema y usuarios inventados', 'With a made-up schema and users')],
+  mcp: [tr('MCP e IA', 'MCP and AI'), tr('Herramientas y modelos falsos', 'Fake tools and models')],
+  wordpress: ['WordPress', 'wp-login, xmlrpc'],
+  admin: [tr('Panel de administración', 'Admin panel'), tr('Parece que entra tras varias claves', 'Seems to let them in after a few passwords')],
+  database: [tr('Base de datos', 'Database'), tr('SQL, phpMyAdmin y filas inventadas', 'SQL, phpMyAdmin and made-up rows')],
+  backup: [tr('Respaldos', 'Backups'), tr('Carpetas y copias de la base', 'Folders and database dumps')],
+  files: [tr('Archivos del servidor', 'Server files'), '/etc/passwd, phpinfo'],
+  shell: [tr('Comandos', 'Commands'), tr('La salida de lo que intentan correr', 'The output of what they try to run')],
+  webshell: ['Webshell', tr('La consola que buscan de otro ataque', 'The console they look for from another attack')],
+  upload: [tr('Subidas', 'Uploads'), tr('Dice que su archivo quedó', 'Says their file was uploaded')],
+}
+
+const plain = (text: string) => {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, ' '))
+  } catch {
+    return text
+  }
+}
+const pairs = (text: string): [string, string][] => text.split('&').filter(Boolean).map((p) => { const at = p.indexOf('='); return at < 0 ? [plain(p), ''] : [plain(p.slice(0, at)), plain(p.slice(at + 1))] })
+/** La dirección y lo que lleva, para leerlo. */
+export function queryOf(url: string) {
+  const at = url.indexOf('?')
+  return at < 0 ? { path: url, query: [] } : { path: url.slice(0, at), query: pairs(url.slice(at + 1)) }
+}
+/** Un body o una respuesta para leer: el JSON con sangría, y un formulario por campos. */
+export function bodyOf(text: string): { text: string; fields: [string, string][] | null } {
+  if (/^\s*[[{]/.test(text)) {
+    try {
+      return { text: JSON.stringify(JSON.parse(text), null, 2), fields: null }
+    } catch {
+      // cortado, o con algo tapado
+    }
+  }
+  return { text, fields: /^[\w.[\]%-]{1,60}=[^\n]*$/.test(text) ? pairs(text) : null }
+}
 
 /** `45 s`, `12 min`, `3 h` */
 export function lasted(ms: number) {

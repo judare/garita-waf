@@ -1,7 +1,7 @@
 //! Qué es un ataque. Patrones de alta señal, probados contra tráfico real y llevados
 //! a `regex`, que corre en tiempo lineal: ningún texto puede colgarlo.
 
-use crate::{body::unescape, bots, config::Mode, cost};
+use crate::{body::unescape, bots, config::Mode, cost, store::Lured};
 use hyper::HeaderMap;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -1207,6 +1207,54 @@ pub fn is_attack(kind: &str) -> bool {
         || RULES
             .iter()
             .any(|r| crate::store::kind_name(r.kind) == kind)
+}
+
+/// De dónde puede venir un rechazo, y hasta dónde se le puede dar al honeypot: un bloqueo a mano no rechaza sin bloquear, y
+/// a quien no ha entrado a su cuenta hay que decirle que entre.
+pub const REASONS: [(&str, Lured); 12] = [
+    ("attack:critical", Lured::All),
+    ("attack:high", Lured::All),
+    ("attack:medium", Lured::All),
+    ("attack:low", Lured::All),
+    (REPUTATION, Lured::All),
+    (NETWORK, Lured::All),
+    (COUNTRY, Lured::All),
+    ("bot", Lured::All),
+    (FLOOD, Lured::All),
+    (BEHAVIOR, Lured::All),
+    (ACCOUNT, Lured::Blocked),
+    (MANUAL, Lured::Blocked),
+];
+
+/// Cuál de `REASONS` es, o `CUSTOM`. Los ataques van por lo graves que son.
+pub fn origin(rule: &str, kind: &str) -> &'static str {
+    let attack = || match severity(rule, kind, false) {
+        Severity::Critical => "attack:critical",
+        Severity::High => "attack:high",
+        Severity::Medium => "attack:medium",
+        Severity::Low => "attack:low",
+    };
+    match kind {
+        HONEYPOT => attack(),
+        "tor" | "vpn" => NETWORK,
+        ERRORS => FLOOD,
+        CUSTOM | CODE => CUSTOM,
+        IDENTITY => ACCOUNT,
+        _ if is_attack(kind) => attack(),
+        _ => {
+            let known = REASONS.iter().find(|(id, _)| *id == kind);
+            known.map_or(MANUAL, |(id, _)| id)
+        }
+    }
+}
+
+/// Sin que el proyecto escoja: a quien ataca o tiene mala fama, siempre; a los demás, si quedaron bloqueados.
+pub fn lured(origin: &str) -> Lured {
+    match origin {
+        REPUTATION => Lured::All,
+        _ if origin.starts_with("attack:") => Lured::All,
+        _ => Lured::Blocked,
+    }
 }
 
 /// Las que en "Bloquear" solo rechazaban, antes de que existiera `Mode::Deny`.

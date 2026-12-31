@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { api, type AccountRow, type Block, type By, type Find, type Home, type Project, type Route, type Rules, type Search, type Trusted } from '../api'
+import { api, canEdit, type AccountRow, type Block, type By, type Find, type Home, type Project, type Route, type Rules, type Search, type Trusted } from '../api'
 import type { Tab } from '../App'
-import { Icon, Mono, useLoad } from '../kit'
+import { act, Icon, Mono, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
 import type { AccountId } from './AccountSheet'
@@ -78,12 +78,25 @@ export function Finder(p: {
   const groups: Group[] = !text ? [screens, projects] : []
   if (text) {
     if (IP.test(text)) {
-      const state = held?.blocks.some((b) => b.ip === text && (b.all || b.app === app)) ? tr('Bloqueada ahora', 'Blocked now') : known?.trusted.some((t) => t.ip === text) ? tr('De confianza', 'Trusted') : undefined
+      const blocked = !!held?.blocks.some((b) => b.ip === text && (b.all || b.app === app))
+      const trusted = !!known?.trusted.some((t) => t.ip === text)
+      const state = blocked ? tr('Bloqueada ahora', 'Blocked now') : trusted ? tr('De confianza', 'Trusted') : undefined
+      const note = tr('Desde el panel', 'From the panel')
       groups.push([
         'IP',
         [
           { id: 'ip-attacks', icon: icon('scan'), title: <>{tr('Ataques de', 'Attacks from')} <Mono>{text}</Mono></>, about: state, go: () => p.onAttacks({ q: text }) },
           { id: 'ip-stream', icon: icon('url'), title: <>{tr('Solicitudes de', 'Requests from')} <Mono>{text}</Mono></>, go: () => p.onStream({ ip: text }) },
+          ...(canEdit() && held && known
+            ? [
+                blocked
+                  ? { id: 'ip-unblock', icon: icon('manual'), title: <>{tr('Dejar entrar a', 'Allow')} <Mono>{text}</Mono></>, go: () => void act('unblock', { app, ip: text }, tr(`${text} ya puede entrar`, `${text} can get in now`)) }
+                  : { id: 'ip-block', icon: icon('manual'), title: <>{tr('Bloquear 7 días', 'Block for 7 days')} <Mono>{text}</Mono></>, go: () => void act('block', { app, ip: text, note, minutes: 10_080 }, tr(`${text} bloqueada 7 días`, `${text} blocked for 7 days`)) },
+                trusted
+                  ? { id: 'ip-distrust', icon: icon('identity'), title: <>{tr('Quitar la confianza a', 'Stop trusting')} <Mono>{text}</Mono></>, go: () => void act('distrust', { app, ip: text }, tr(`${text} ya no es de confianza`, `${text} is no longer trusted`)) }
+                  : { id: 'ip-trust', icon: icon('identity'), title: <>{tr('Confiar en', 'Trust')} <Mono>{text}</Mono></>, go: () => void act('trust', { app, ip: text, note }, tr(`${text} es de confianza`, `${text} is trusted`)) },
+              ]
+            : []),
         ],
       ])
     }

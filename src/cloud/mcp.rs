@@ -4,6 +4,7 @@
 
 use super::{server::Server, users};
 use crate::{
+    decoy,
     proxy::{Out, full},
     stats::route_of,
     store::MINUTE,
@@ -489,6 +490,20 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["routes"],
         ),
         set(
+            "set_decoy",
+            "Turns one kind of honeypot decoy on or off. Off, whoever tries that gets the usual 403. list_honeypot says which are on and how many fell for each.",
+            true,
+            json!({ "decoy": one_of(&decoy::TYPES, "Which one"), "on": flag("Whether it is on") }),
+            &["decoy", "on"],
+        ),
+        set(
+            "set_honeypot_who",
+            "Chooses who the honeypot answers, by what rejected them; the rest get the usual 403. `none`: no one. `blocked`: only those left blocked. `all`: also those only rejected. `who` in list_honeypot has the ids, own rules included (`custom:<id>`), and how far each can go.",
+            true,
+            json!({ "origin": text("Its id in `who` of list_honeypot: attack:critical, attack:high, reputation, country, custom:<id>…"), "to": one_of(&["none", "blocked", "all"], "Who gets decoys. Leave it out to go back to normal") }),
+            &["origin"],
+        ),
+        set(
             "set_country",
             "Leaves a country out, or lets it in. Check get_country first.",
             true,
@@ -911,6 +926,14 @@ impl Call<'_> {
             "set_honeypot_routes" => {
                 self.ask("set-honeypot", json!({ "routes": args.get("routes") }))
                     .await
+            }
+            "set_decoy" => {
+                let body = json!({ "id": args.get("decoy"), "on": args.yes("on") });
+                self.ask("set-decoy", body).await
+            }
+            "set_honeypot_who" => {
+                let body = json!({ "id": args.get("origin"), "to": args.get("to") });
+                self.ask("set-lured", body).await
             }
             "set_country" => {
                 let body = json!({ "cc": args.country(), "out": args.yes("out") });

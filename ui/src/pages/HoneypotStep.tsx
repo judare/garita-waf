@@ -1,0 +1,139 @@
+import { useState, type ReactNode } from 'react'
+import { attackName, number } from '../format'
+import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../honeypot'
+import { copy, Mono, TextButton } from '../kit'
+import { tr } from '../lang'
+
+export const CHIP = 'inline-block shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px]'
+const WELL = 'overflow-hidden rounded-[14px] bg-well shadow-[inset_0_0_0_.5px_var(--edge)]'
+/** Texto y nada más: lo escribió quien ataca. */
+const PRE = 'max-h-[340px] overflow-auto whitespace-pre-wrap break-all px-4 py-3 font-mono text-[12px] leading-[18px] text-ink-2'
+
+/** Lo que intentó correr en el servidor, y lo que le salió, como se ve en una terminal. */
+export function Commands({ v }: { v: Visit & { requests: Asked[] } }) {
+  const [all, setAll] = useState(false)
+  // las visitas de antes no dicen en cuál solicitud fue
+  const ran: { command: string; out?: string | null }[] = v.requests.filter((r) => r.command).map((r) => ({ command: r.command!, out: outOf(r) }))
+  const list: typeof ran = ran.length ? ran : v.commands.map((command) => ({ command }))
+  if (!list.length) return null
+  const FEW = 6
+  return (
+    <section aria-label={tr('Comandos que intentó', 'Commands it tried')} className="mt-6">
+      <div className="flex min-h-8 items-center gap-2 pb-1.5">
+        <h3 className="text-[15px] font-semibold">{tr('Comandos que intentó', 'Commands it tried')}</h3>
+        <span className="flex-1 text-[13px] text-ink-3">{number(list.length)}</span>
+        <TextButton onClick={() => copy(list.map((c) => c.command).join('\n'))}>{tr('Copiar', 'Copy')}</TextButton>
+      </div>
+      <div className={`${WELL} max-h-[420px] space-y-2.5 overflow-y-auto px-4 py-3 font-mono text-[12px] leading-[18px]`}>
+        {(all ? list : list.slice(0, FEW)).map((c, i) => (
+          <div key={i}>
+            <p className="flex gap-2 break-all">
+              <span aria-hidden className="select-none text-good">$</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap font-medium text-ink">{c.command}</span>
+            </p>
+            {c.out && <pre className="line-clamp-4 whitespace-pre-wrap break-all pl-[15px] text-ink-3">{c.out}</pre>}
+          </div>
+        ))}
+      </div>
+      <p className="pt-1.5 text-[12.5px] text-ink-3">
+        {tr('Nada se corrió: las salidas son inventadas.', 'Nothing ran: the output is made up.')}
+        {!all && list.length > FEW && <button type="button" onClick={() => setAll(true)} className="pl-2 font-medium text-accent">{tr(`Ver los ${number(list.length)}`, `See all ${number(list.length)}`)}</button>}
+      </p>
+    </section>
+  )
+}
+/** Una página entera no es la salida de un comando. */
+const outOf = (r: Asked) => (r.answer && r.answer_kind?.startsWith('text/plain') ? r.answer.trim() : null)
+
+const good = (status: number) => (status < 300 ? 'soft bg-good/15 text-good' : status < 400 ? 'soft bg-accent/15 text-accent' : 'bg-fill/[.09] text-ink-2')
+
+/** Una solicitud: qué pidió, con qué, y qué se le contestó. */
+export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
+  const [open, setOpen] = useState(false)
+  const time = new Date(r.at).toLocaleTimeString(undefined, { hour12: false })
+  const { path, query } = queryOf(r.url)
+  return (
+    <div className="border-b border-fill/[.07]">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-mx-2.5 flex w-[calc(100%+20px)] items-start gap-3 rounded-[10px] px-2.5 py-2.5 text-left text-[13px] leading-5 transition-colors hover:bg-fill/[.03]">
+        <span className="shrink-0 tabular-nums text-ink-3">{time}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate"><Mono><span className="text-ink-3">{r.method}</span> {r.url}</Mono></span>
+          <span className="block truncate text-[12.5px] text-ink-3">
+            {r.command ? <Mono><span className="text-good">$</span> {r.command}</Mono> : replyName(r.reply)}
+          </span>
+        </span>
+        {r.new && <span className={`${CHIP} soft bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
+        {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad max-sm:hidden`}>{attackName(r)}</span>}
+        <span className={`${CHIP} tabular-nums ${good(r.status)}`}>{r.status}</span>
+        <svg viewBox="0 0 16 16" aria-hidden className={`mt-0.5 h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6] transition-transform ${open ? 'rotate-90' : ''}`}><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {open && (
+        <div className="space-y-3 pb-5 pt-1.5">
+          <Pane title={tr('Lo que mandó', 'What it sent')} right={<TextButton onClick={() => copy(rawOf(r))}>{tr('Copiar', 'Copy')}</TextButton>}>
+            <p className="flex items-start gap-2.5 px-4 py-3">
+              <span className={`${CHIP} mt-px bg-fill/[.09] font-mono text-ink-2`}>{r.method}</span>
+              <span className="min-w-0 flex-1 break-all font-mono text-[12.5px] leading-5">{path}</span>
+            </p>
+            {query.length > 0 && <Fold open title={tr('Parámetros', 'Parameters')} count={query.length}><Pairs list={query} /></Fold>}
+            {r.body && <Body r={r} />}
+            {r.headers.length > 0 && <Fold title={tr('Encabezados', 'Headers')} count={r.headers.length}><Pairs list={r.headers} /></Fold>}
+          </Pane>
+          <Pane title={tr('Lo que se le respondió', 'What it got')} right={r.answer ? <TextButton onClick={() => copy(r.answer!)}>{tr('Copiar', 'Copy')}</TextButton> : null}>
+            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3 text-[13px] leading-5">
+              <span className={`${CHIP} tabular-nums ${good(r.status)}`}>{r.status}</span>
+              <span className="min-w-0 flex-1">{replyName(r.reply)}</span>
+              <span className="text-[12.5px] text-ink-3">{[r.answer_kind?.split(';')[0], r.wait > 0 && tr(`esperó ${lasted(Math.max(r.wait, 1000))}`, `waited ${lasted(Math.max(r.wait, 1000))}`)].filter(Boolean).join(' · ')}</span>
+            </p>
+            {r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : tr('Sin contenido guardado', 'No content kept')}</p>}
+          </Pane>
+          <div className="-ml-2.5"><TextButton edits tone="accent" onClick={onRule}>{tr('Crear regla con esto', 'Create a rule from this')}</TextButton></div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const rawOf = (r: Asked) => `${r.method} ${r.url}\n${r.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}${r.body ? `\n\n${r.body}` : ''}`
+
+const Pane = ({ title, right, children }: { title: string; right: ReactNode; children: ReactNode }) => (
+  <section aria-label={title}>
+    <div className="flex min-h-8 items-center">
+      <h4 className="flex-1 text-[12.5px] font-medium text-ink-3">{title}</h4>
+      {right}
+    </div>
+    <div className={WELL}>{children}</div>
+  </section>
+)
+
+function Body({ r }: { r: Asked }) {
+  const { text, fields } = bodyOf(r.body!)
+  return (
+    <Fold open title={tr('Body', 'Body')} count={null} note={`${number(r.size)} bytes`}>
+      {fields ? <Pairs list={fields} /> : <pre className={PRE}>{text}</pre>}
+    </Fold>
+  )
+}
+
+function Fold({ title, count, note, open = false, children }: { title: string; count: number | null; note?: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details open={open} className="group/fold border-t border-fill/[.09]">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 px-4 text-[12.5px] text-ink-3 transition-colors hover:bg-fill/[.03] [&::-webkit-details-marker]:hidden">
+        <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5 fill-none stroke-current stroke-[1.6] transition-transform group-open/fold:rotate-90"><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <span className="flex-1">{title}</span>
+        {count !== null ? number(count) : note}
+      </summary>
+      <div className="pb-1.5">{children}</div>
+    </details>
+  )
+}
+
+const Pairs = ({ list }: { list: [string, string][] }) => (
+  <dl className="px-4 pb-1.5 font-mono text-[12px] leading-[18px]">
+    {list.map(([k, v], i) => (
+      <div key={i} className="flex gap-4 py-[3px]">
+        <dt className="w-[34%] max-w-[190px] shrink-0 break-all text-ink-3">{k}</dt>
+        <dd className="min-w-0 flex-1 whitespace-pre-wrap break-all text-ink-2">{v}</dd>
+      </div>
+    ))}
+  </dl>
+)

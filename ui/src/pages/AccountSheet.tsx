@@ -1,15 +1,13 @@
 import { useState } from 'react'
-import type { AccountDetail, By, Find, Who } from '../api'
+import type { AccountDetail, By, Find } from '../api'
 import { ago, country, deviceName, fullDate, kindName, number, plural, remaining } from '../format'
 import { act, Chip, Figure, Flag, Heading, Ip, Mono, Part, Prop, Ranking, Segmented, Sheet, Status, TextButton, useLoad, WhoProps } from '../kit'
+import { customerOf, Decide, DecideAccount } from '../decide'
+import { useDecided } from '../held'
 import { RouteName } from './TrafficPage'
 import { tr } from '../lang'
 
 export type AccountId = { by: By; id: string; name: string | null }
-
-/** El usuario si se sabe; si no, su cliente. */
-export const accountOf = (w: Who): AccountId | null =>
-  w.userId ? { by: 'user', id: w.userId, name: w.userName } : w.customerId ? { by: 'customer', id: w.customerId, name: w.customerName } : null
 
 const DURATIONS = [
   ['1440', tr('1 día', '1 day')],
@@ -32,6 +30,7 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
   const [blocking, setBlocking] = useState(false)
   const [all, setAll] = useState(false)
   const { value: v, error, reload } = useLoad<AccountDetail>('account', { app, by: now.by, id: now.id }, false)
+  useDecided(reload)
   const go = (next: AccountId) => (setNow(next), setAll(false))
   const name = now.name ?? now.id
   const own = v?.blocks.find((b) => b.by === now.by)
@@ -100,7 +99,7 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
           </dl>
           <dl className="border-t border-fill/[.09]">
             {now.by === 'user' ? (
-              <WhoProps who={v.who} />
+              <WhoProps who={v.who} action={(by) => by === 'customer' && <DecideAccount account={customerOf(v.who)} />} />
             ) : (
               <>
                 <Prop label="ID"><Mono>{now.id}</Mono></Prop>
@@ -149,6 +148,7 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
                     {number(i.count)}
                     <span className="block">{ago(i.last)}</span>
                   </span>
+                  <Decide ip={i.ip} note={tr(`De ${name}`, `From ${name}`)} />
                 </li>
               ))}
               {!v.ips.length && <li className="py-3 text-[14px] text-ink-4">{tr('Nada en 30 días', 'Nothing in 30 days')}</li>}
