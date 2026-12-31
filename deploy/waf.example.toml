@@ -7,7 +7,7 @@ client_ip_header = "x-real-ip"
 # IP que nunca se bloquean: la del propio servidor
 trusted = []
 geo_db = "/opt/waf/city.mmdb"
-# dónde está el servidor en el mapa: [latitud, longitud]
+# dónde está el servidor en el mapa: [latitud, longitud]. Sin esto, el cloud lo ubica por su IP pública
 # location = [40.71, -74.01]
 
 # El panel. Lo pone install.sh con --url y --key; la llave va aparte, en /etc/waf/cloud.key (root, modo 600)

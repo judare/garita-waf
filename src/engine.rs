@@ -596,7 +596,7 @@ impl Engine {
             kept: Arc::new(Kept::open(&config.data_dir)),
             costs: Arc::default(),
             identities: Arc::new(Identities::new(&config)),
-            geo: Geo::new(config.geo_db.clone()),
+            geo: Geo::new(config.geo_db.clone(), &config.data_dir),
             activity: Activity::open(&config.data_dir),
             lists: Lists::new(config.lists.clone()),
             reputation: Arc::new(Reputation::new(&config.data_dir)),

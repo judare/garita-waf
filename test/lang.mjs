@@ -20,7 +20,7 @@ const said = [
   ...all(rust('admin'), String.raw`row\(rules::BEHAVIOR, rules::BEHAVIOR, TEXT\)`),
   ...all(rust('bots'), String.raw`bot\(\s*"[^"]+",\s*TEXT,\s*TEXT`),
   ...all(rust('identity'), String.raw`(?:String::from\(|Err\()TEXT`),
-  ...['server', 'team', 'users'].flatMap((f) => all(rust(`cloud/${f}`), String.raw`StatusCode::[A-Z_]+,\s*TEXT`)),
+  ...['server', 'team', 'users', 'places'].flatMap((f) => all(rust(`cloud/${f}`), String.raw`StatusCode::[A-Z_]+,\s*TEXT`)),
   ...all(rust('cloud/chat'), String.raw`(?:Err\(|ok_or\(|Kind::\w+ => |WRONG: &str = )TEXT`),
   ...all(rust('scripts'), String.raw`(?:plain\(|unwrap_or_else\(\|\| )TEXT`),
 ]

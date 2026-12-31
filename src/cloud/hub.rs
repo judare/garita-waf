@@ -11,6 +11,7 @@ use hyper::upgrade::Upgraded;
 use hyper_util::rt::TokioIo;
 use std::{
     collections::HashMap,
+    net::IpAddr,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -41,6 +42,8 @@ type Reply = (u16, String);
 
 pub struct Line {
     pub version: String,
+    /// Desde dónde se conecta: ahí está el servidor
+    pub ip: IpAddr,
     instance: String,
     orders: mpsc::Sender<Order>,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
@@ -89,6 +92,13 @@ impl Hub {
         }
     }
 
+    /// Le dice algo a todos los conectados.
+    pub async fn tell_all(&self, order: &Order) {
+        let lines: Vec<_> = lock(&self.lines).values().cloned().collect();
+        // uno trancado no demora a los demás
+        futures_util::future::join_all(lines.iter().map(|l| l.tell(order.clone()))).await;
+    }
+
     pub async fn ask(
         &self,
         agent: &str,
@@ -129,15 +139,15 @@ impl Hub {
     }
 
     /// Atiende la conexión de un agente hasta que se corte. `alert` manda un aviso y dice si pudo; `about_ip` contesta lo
-    /// de la reputación, y recibe lo del honeypot.
+    /// de la reputación, y recibe lo del honeypot. `first` es lo que se le dice al conectar.
     pub async fn serve(
         &self,
         agent: &str,
-        instance: String,
-        version: String,
+        (instance, version, ip): (String, String, IpAddr),
         io: Upgraded,
         alert: impl Fn(Arc<Line>, String, Alert),
         about_ip: impl Fn(Said) -> Option<Order>,
+        first: impl Fn() -> Order,
     ) {
         let limits = WebSocketConfig::default()
             .max_message_size(Some(LARGEST))
@@ -148,6 +158,7 @@ impl Hub {
         let (orders, mut order) = mpsc::channel(WAITING);
         let line = Arc::new(Line {
             version,
+            ip,
             instance,
             orders,
             waiting: Mutex::default(),
@@ -157,6 +168,8 @@ impl Hub {
         if let Some(before) = before {
             before.close();
         }
+        // ya está en la lista: lo que cambie desde aquí le llega por su fila
+        line.tell(first()).await;
         let (mut heard, mut beat) = (Instant::now(), interval(BEAT));
         let (mut minute, mut asked) = (Instant::now(), 0);
         loop {

@@ -8,6 +8,7 @@ pub mod lessons;
 pub mod mail;
 pub mod mcp;
 pub mod mfa;
+pub mod places;
 pub mod reputation;
 pub mod server;
 pub mod team;
@@ -144,6 +145,7 @@ pub struct Cloud {
     pub chats: chat::Chats,
     pub reputation: Arc<reputation::Reputation>,
     pub lessons: lessons::Lessons,
+    pub places: places::Places,
     pub geo: Geo,
     /// La última versión publicada; `None` mientras no se sepa
     latest: Arc<Mutex<Option<String>>>,
@@ -178,7 +180,8 @@ impl Cloud {
                 &config.reputation,
             )),
             lessons: lessons::Lessons::open(&config.data_dir)?,
-            geo: Geo::new(config.geo_db.clone()),
+            places: places::Places::open(&config.data_dir)?,
+            geo: Geo::new(config.geo_db.clone(), &config.data_dir),
             latest: Arc::default(),
             looked: AtomicU64::new(0),
             since: now(),

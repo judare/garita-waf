@@ -44,10 +44,11 @@ export function Teams({ home, reload }: { home: Home; reload: () => Promise<void
 }
 
 /** Quién lo ve, y con qué se invita a otros. */
-export function TeamList({ agent, project, home, reload, onLeave, focus }: { agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave?: () => void; /** Empezar escribiendo el correo */ focus?: boolean }) {
+export function TeamList({ agent, project, home, reload, onLeave }: { agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave?: () => void }) {
   const at = { agent: agent.id, app: project.id }
   const { value: team, error, reload: again } = useLoad<Team>('team', at, false)
   const [asking, setAsking] = useState<string | null>(null)
+  const [inviting, setInviting] = useState(false)
   const change = async (action: string, data: object, done: string) => {
     const ok = await act(action, { ...at, ...data }, done)
     setAsking(null)
@@ -71,9 +72,11 @@ export function TeamList({ agent, project, home, reload, onLeave, focus }: { age
   if (!team) return <Status loading error={error} empty={null} />
   return (
     <div className="space-y-8">
-      {team.manages && <InviteForm focus={focus} at={at} mail={home.mail} onDone={() => Promise.all([again(), reload()])} />}
       <section>
-        <Heading>{tr('Quién lo ve', 'Who can see it')}</Heading>
+        <div className="flex min-h-8 items-center justify-between gap-3">
+          <Heading>{tr('Quién lo ve', 'Who can see it')}</Heading>
+          {team.manages && <TextButton tone="accent" onClick={() => setInviting(true)}>{tr('Invitar', 'Invite')}</TextButton>}
+        </div>
         <div className="mt-2">
           <List>
             <Row>
@@ -117,6 +120,7 @@ export function TeamList({ agent, project, home, reload, onLeave, focus }: { age
           <p className="pt-2 text-[12.5px] leading-5 text-ink-3">{tr('Para mandarla otra vez, invita al mismo correo: la anterior deja de servir.', 'To send it again, invite the same email: the previous one stops working.')}</p>
         </section>
       )}
+      {inviting && <InviteSheet project={project} at={at} mail={home.mail} onDone={() => Promise.all([again(), reload()])} onClose={() => setInviting(false)} />}
     </div>
   )
 }
@@ -131,7 +135,7 @@ export const TeamSheet = ({ onClose, ...p }: { agent: Agent; project: Project; h
     }
     onClose={onClose}
   >
-    <TeamList {...p} focus onLeave={onClose} />
+    <TeamList {...p} onLeave={onClose} />
   </Sheet>
 )
 
@@ -145,7 +149,7 @@ const Email = ({ email, about, you }: { email: string; about?: string; you?: boo
   </span>
 )
 
-function InviteForm({ at, mail, focus, onDone }: { focus?: boolean; at: { agent: string; app: string }; mail: boolean; onDone: () => Promise<unknown> }) {
+function InviteSheet({ project, at, mail, onDone, onClose }: { project: Project; at: { agent: string; app: string }; mail: boolean; onDone: () => Promise<unknown>; onClose: () => void }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<Role>('view')
   const [link, setLink] = useState<string | null>(null)
@@ -159,40 +163,52 @@ function InviteForm({ at, mail, focus, onDone }: { focus?: boolean; at: { agent:
       toast(said.link ? tr('Invitación creada', 'Invitation created') : tr(`Le mandamos un correo a ${email.trim()}`, `We emailed ${email.trim()}`))
       setEmail('')
       await onDone()
+      // el enlace hay que copiarlo; un correo ya salió
+      if (!said.link) return onClose()
     } catch (err) {
       toast((err as Error).message, true)
     }
     setBusy(false)
   }
   return (
-    <form onSubmit={(e) => void send(e)} className="space-y-5">
-      <Part label={tr('Invitar a', 'Invite')}>
-        <Field autoFocus={focus} type="email" aria-label={tr('Correo', 'Email')} placeholder={tr('correo@empresa.com', 'email@company.com')} value={email} onChange={(e) => setEmail(e.target.value)} className="w-full border-b border-fill/[.14]" />
-      </Part>
-      <div role="radiogroup" aria-label={tr('Qué puede hacer', 'What they can do')} className="grid gap-2">
-        {ROLES.map(([id, name, about]) => (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={role === id}
-            onClick={() => setRole(id)}
-            className={`rounded-[14px] px-4 py-2.5 text-left transition-[background-color,box-shadow] ${role === id ? 'soft bg-accent/10 shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'bg-fill/[.035] shadow-[inset_0_0_0_.5px_var(--edge)] hover:bg-fill/[.07]'}`}
-          >
-            <span className="block text-[14px] font-medium leading-5">{name}</span>
-            <span className="block text-[12.5px] leading-[18px] text-ink-3">{about}</span>
-          </button>
-        ))}
-      </div>
-      <div className="-ml-2.5">
-        <TextButton submit tone="accent" disabled={busy || !email.trim()}>{busy ? tr('Un momento…', 'One moment…') : mail ? tr('Mandar invitación', 'Send invitation') : tr('Crear invitación', 'Create invitation')}</TextButton>
-      </div>
-      {link && (
-        <div>
-          <p className="text-[13px] leading-5 text-ink-2">{tr('Este panel no manda correos: pásale este enlace. Vence en 7 días.', 'This panel does not send emails: share this link. It expires in 7 days.')}</p>
-          <Snippet label={tr('Enlace', 'Link')} lang="shell" text={link} />
+    <Sheet
+      title={
+        <>
+          <h2 className="truncate text-[20px] font-bold tracking-[-0.02em]">{tr('Invitar', 'Invite')}</h2>
+          <p className="truncate pt-0.5 text-[13px] text-ink-3">{project.name}</p>
+        </>
+      }
+      onClose={onClose}
+    >
+      <form onSubmit={(e) => void send(e)} className="space-y-5">
+        <Part label={tr('A quién', 'Who')}>
+          <Field autoFocus type="email" aria-label={tr('Correo', 'Email')} placeholder={tr('correo@empresa.com', 'email@company.com')} value={email} onChange={(e) => setEmail(e.target.value)} className="w-full border-b border-fill/[.14]" />
+        </Part>
+        <div role="radiogroup" aria-label={tr('Qué puede hacer', 'What they can do')} className="grid gap-2">
+          {ROLES.map(([id, name, about]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={role === id}
+              onClick={() => setRole(id)}
+              className={`rounded-[14px] px-4 py-2.5 text-left transition-[background-color,box-shadow] ${role === id ? 'soft bg-accent/10 shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'bg-fill/[.035] shadow-[inset_0_0_0_.5px_var(--edge)] hover:bg-fill/[.07]'}`}
+            >
+              <span className="block text-[14px] font-medium leading-5">{name}</span>
+              <span className="block text-[12.5px] leading-[18px] text-ink-3">{about}</span>
+            </button>
+          ))}
         </div>
-      )}
-    </form>
+        <div className="-ml-2.5">
+          <TextButton submit tone="accent" disabled={busy || !email.trim()}>{busy ? tr('Un momento…', 'One moment…') : mail ? tr('Mandar invitación', 'Send invitation') : tr('Crear invitación', 'Create invitation')}</TextButton>
+        </div>
+        {link && (
+          <div>
+            <p className="text-[13px] leading-5 text-ink-2">{tr('Este panel no manda correos: pásale este enlace. Vence en 7 días.', 'This panel does not send emails: share this link. It expires in 7 days.')}</p>
+            <Snippet label={tr('Enlace', 'Link')} lang="shell" text={link} />
+          </div>
+        )}
+      </form>
+    </Sheet>
   )
 }

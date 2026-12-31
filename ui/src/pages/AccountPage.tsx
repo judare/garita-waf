@@ -18,7 +18,7 @@ const TABS = [
   ['equipo', tr('Equipo', 'Team')],
   ['asistentes', tr('Asistentes de IA', 'AI assistants')],
   // solo quien publica reglas para todos
-  ['revision', tr('Reglas para todos', 'Rules for everyone')],
+  ['revision', tr('Para todos', 'For everyone')],
 ] as const
 
 /** La cuenta, por pestañas: seguridad, dónde está abierta, con quién se comparte y qué asistentes entran. */

@@ -28,7 +28,7 @@ pub struct Config {
     /// Carpeta con las listas de Tor y VPN (`lists.rs`). Sin ellas, esas reglas no hacen nada
     #[serde(default = "lists")]
     pub lists: PathBuf,
-    /// Dónde está el servidor en el mapa: `[latitud, longitud]`
+    /// Dónde está el servidor en el mapa: `[latitud, longitud]`. Sin esto, el cloud lo ubica por su IP
     #[serde(default)]
     pub location: [f64; 2],
     /// El panel. Sin esto el WAF protege igual, pero nadie lo ve ni lo ajusta

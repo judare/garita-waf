@@ -1,7 +1,7 @@
 //! Lo que se dicen el agente y el cloud, por la conexión que abre el agente. El cloud pregunta lo que el panel quiere
 //! ver o cambiar, y lo que el agente contesta pasa derecho a quien preguntó: no se guarda.
 
-use crate::alerts::Alert;
+use crate::{alerts::Alert, geo::Fixed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -28,6 +28,8 @@ pub enum Order {
     Alerted { id: String, error: Option<String> },
     /// La respuesta a `Said::Reputation`
     Reputation(Score),
+    /// Todas las redes con el país corregido: al conectar y cuando cambian. Un agente viejo no hace nada con esto
+    Places(Vec<Fixed>),
 }
 
 /// Del agente al cloud.

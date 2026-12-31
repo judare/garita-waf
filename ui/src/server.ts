@@ -62,6 +62,8 @@ const EN: Record<string, string> = {
   'Pon la regla Países en Rechazar o Bloquear: tiene una lista guardada': 'Set the Countries rule to Reject or Block: it has a saved list',
   'Es el único país que entra': 'It is the only country allowed in',
   'Escríbela así: POST /v1/auth/login, /v1/auth/* para todo lo que cuelga, o /pago/{token} para un solo tramo': 'Write it like this: POST /v1/auth/login, /v1/auth/* for everything under it, or /pay/{token} for a single segment',
+  'Ya hay 2000 redes corregidas': 'There are already 2000 corrected networks',
+  'Escribe una IP o una red: 203.0.113.0/24. Lo más grande es /12, o /24 en IPv6': 'Write an IP or a network: 203.0.113.0/24. The largest is /12, or /24 in IPv6',
   'Ya hay 500 rutas con ajustes': 'There are already 500 routes with settings',
   'Ponle un nombre': 'Give it a name',
   'Son demasiadas: usa rangos': 'Too many: use ranges',

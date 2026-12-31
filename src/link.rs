@@ -8,6 +8,7 @@ use crate::{
     audit::Author,
     config::{Cloud, Config},
     engine::Engine,
+    geo::PLACES,
     reputation,
     store::{now, replace},
     wire::{LARGEST, LESSONS, OFFERS, Order, REPUTATION, Said, Score},
@@ -339,6 +340,13 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
                     Ok(Order::Reputation(score)) => {
                         if let Some(desk) = &desk {
                             let _ = desk.tell.send(score);
+                        }
+                    }
+                    Ok(Order::Places(all)) => {
+                        // el WAF lo lee de ahí, y le queda si se cae el cloud
+                        let text = serde_json::to_vec(&all).unwrap_or_default();
+                        if let Err(e) = replace(&data.join(PLACES), &text) {
+                            eprintln!("{}", serde_json::json!({ "level": "error", "msg": format!("países corregidos: {e}") }));
                         }
                     }
                     // de un cloud más nuevo

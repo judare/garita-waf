@@ -261,6 +261,33 @@ try {
   await setRule("off");
   await setRule("off", hers);
 
+  // dónde está el servidor: por la IP con la que se conecta
+  {
+    const at = async () => (await api("map", { app: "tienda" }, mine)).server.join();
+    ok("mapa: sin saber dónde está, en el mar", (await at()) === "20.5,-68", await at());
+    await api("set-place", { ip: "127.0.0.1", cc: "US", lat: 39, lon: -77.5 }, other);
+    ok("mapa: donde está su IP", (await at()) === "39,-77.5", await at());
+    await api("set-place", { ip: "127.0.0.1", cc: null }, other);
+  }
+
+  // una red que la base pone en otro país: se corrige una vez, para todos los servidores
+  {
+    const place = (ip, cc, who = other) => api("set-place", { ip, cc, lat: 4, lon: -73 }, who);
+    const enters = async (ip, s = uno) => (await s.visit("/", ip)).status;
+    const shut = (list, who) => api("set-app", { id: "tienda", countries: list, countries_only: false }, who);
+    for (const who of [mine, hers]) { await shut(["CU"], who); await api("set-rule", { app: "tienda", id: "country", mode: "deny" }, who); }
+    ok("país corregido: solo quien revisa", (await place("57.8.1.0/24", "CU", me)).status === 403 && (await api("places", {}, me)).status === 403 && (await place("57.8.1.0/24", "CU", {})).status === 401);
+    ok("país corregido: antes entra", (await enters("57.8.1.1")) === 200);
+    ok("país corregido: llega a todos los servidores", (await place("57.8.1.0/24", "CU")).status === 200 && !!(await until(async () => (await enters("57.8.1.1")) === 403 && (await enters("57.8.1.1", dos)) === 403)) && (await enters("57.8.2.1")) === 200);
+    ok("país corregido: la red más pequeña manda", (await place("57.8.1.1", "CO")).status === 200 && !!(await until(async () => (await enters("57.8.1.1")) === 200)) && (await enters("57.8.1.2")) === 403);
+    const refused = [await place("57.0.0.0/8", "CO"), await place("hola", "CO"), await place("57.8.1.9", "co"), await api("set-place", { ip: "57.8.1.9", cc: "CO", lat: 400, lon: 0 }, other)].map((x) => x.status).join();
+    ok("país corregido: lo que no sirve se rechaza", refused === "400,400,400,400" && (await api("places", {}, other)).places.map((p) => `${p.ip} ${p.cc}`).join() === "57.8.1.0/24 CU,57.8.1.1 CO", refused);
+    await place("57.8.1.0/24", null);
+    r = await place("57.8.1.1", null);
+    ok("país corregido: se quita", r.places.length === 0 && !!(await until(async () => (await enters("57.8.1.2")) === 200 && (await enters("57.8.1.2", dos)) === 200)));
+    for (const who of [mine, hers]) { await shut([], who); await api("set-rule", { app: "tienda", id: "country", mode: "off" }, who); }
+  }
+
   // de un honeypot a una regla para todos, si cada quien la acepta
   {
     const T = { agent: id, app: "tienda" };

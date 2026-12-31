@@ -6,7 +6,7 @@ use super::{
     files::{BANKS, BREACHES, FILES, FLAGS, HTML, LANDING, LANDING_EN, PHISHING, VERSUS},
     hub::{Failed, Line},
     lessons::Input,
-    mail, mfa,
+    mail, mfa, places,
     team::{self, Role},
     users,
 };
@@ -31,6 +31,8 @@ use tokio::sync::Semaphore;
 const JSON: &str = "application/json; charset=utf-8";
 /// Lo que sabe hacer este cloud (`wire::REPUTATION`, `wire::LESSONS`).
 const CAN: &str = "reputation,lessons";
+/// Dónde sale en el mapa un servidor que no se sabe dónde está: en el mar, al norte de República Dominicana.
+const AT_SEA: [f64; 2] = [20.5, -68.0];
 /// Lo que un agente cuenta de su honeypot en una hora.
 const LESSONS: usize = 60;
 /// Lo que un panel pide en un minuto. Stream pregunta cada segundo o dos.
@@ -295,7 +297,7 @@ impl Server {
                 full(StatusCode::OK, JSON, json!(place).to_string())
             }
             (&Method::GET, "/health") => full(StatusCode::OK, "text/plain", "ok"),
-            (&Method::GET, "/agent/connect") => return self.connect(req),
+            (&Method::GET, "/agent/connect") => return self.connect(req, peer),
             (&Method::POST, "/mcp") => {
                 let client = self.client(req.headers(), peer).to_string();
                 self.mcp(req, client).await
@@ -357,8 +359,9 @@ impl Server {
     }
 
     /// Un agente que se conecta. Queda así hasta que se corte: por ahí se le pregunta todo.
-    fn connect(&self, mut req: Request<Incoming>) -> Out {
+    fn connect(&self, mut req: Request<Incoming>, peer: IpAddr) -> Out {
         let headers = req.headers();
+        let ip = self.client(headers, peer);
         let text = |name: &str| {
             let value = headers.get(name).and_then(|v| v.to_str().ok());
             crate::stats::clip(value.unwrap_or(""), 100)
@@ -401,9 +404,11 @@ impl Server {
                 }
                 _ => None,
             };
+            let corrected = cloud.clone();
+            let places = move || Order::Places(corrected.places.all());
             cloud.users.seen(std::slice::from_ref(&id), None);
             (cloud.hub)
-                .serve(&id, instance, version, io, alert, about_ip)
+                .serve(&id, (instance, version, ip), io, alert, about_ip, places)
                 .await;
             cloud.users.seen(&[id], None);
         });
@@ -475,6 +480,10 @@ impl Server {
             users.gate("panel", &user.id, ASKS, MINUTE)?;
             let said = self.lessons(action, read(&body)?, &user, client.to_string());
             return Ok(answer(said.await));
+        }
+        if matches!(action, "places" | "set-place") {
+            users.gate("panel", &user.id, ASKS, MINUTE)?;
+            return Ok(answer(self.places(action, read(&body)?, &user).await));
         }
         if let Some(reply) = self.own(action, &body, &user, token).await {
             return Ok(answer(reply));
@@ -549,6 +558,20 @@ impl Server {
         Ok((status, said.to_string()))
     }
 
+    /// Pone el servidor en el mapa, si en su `waf.toml` no dice dónde está: por la IP con la que se conecta.
+    fn located(&self, agent: &str, said: String) -> String {
+        let Ok(mut map) = serde_json::from_str::<Value>(&said) else {
+            return said;
+        };
+        if map["server"] != json!([0.0, 0.0]) {
+            return said;
+        }
+        let ip = self.cloud.hub.line(agent).map(|l| l.ip);
+        let place = ip.and_then(|ip| self.cloud.geo.find(ip));
+        map["server"] = json!(place.map_or(AT_SEA, |p| [p.lat, p.lon]));
+        map.to_string()
+    }
+
     /// Sin revisar de quién es.
     async fn pass(
         &self,
@@ -559,7 +582,8 @@ impl Server {
     ) -> Result<(u16, String), (StatusCode, &'static str)> {
         let limit = Duration::from_secs(30);
         let asked = self.cloud.hub.ask(agent, action, body, author, limit);
-        asked.await.map_err(|failed| match failed {
+        let map = action == "map";
+        let (status, said) = asked.await.map_err(|failed| match failed {
             Failed::Offline => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "El servidor está sin conexión",
@@ -569,7 +593,11 @@ impl Server {
                 "Demasiados intentos. Espera un rato.",
             ),
             Failed::Late => (StatusCode::GATEWAY_TIMEOUT, "El servidor no contestó"),
-        })
+        })?;
+        if map && status == 200 {
+            return Ok((status, self.located(agent, said)));
+        }
+        Ok((status, said))
     }
 
     /// Cómo se llama un proyecto: aquí no se guarda. `None` si el servidor no tiene ese.
@@ -677,6 +705,31 @@ impl Server {
     fn reviews(&self, user: &users::User) -> bool {
         let mut all = self.cloud.config.reviewers.iter();
         all.any(|r| r.trim().eq_ignore_ascii_case(&user.email))
+    }
+
+    /// Las redes que la base de ubicación pone en otro país: se corrigen para todos los servidores.
+    async fn places(&self, action: &str, input: places::Input, user: &users::User) -> Reply {
+        let cloud = &self.cloud;
+        if !self.reviews(user) {
+            return Err((StatusCode::FORBIDDEN, "Solo lo ve quien revisa las reglas"));
+        }
+        if action == "set-place" {
+            let said = json!({ "level": "info", "msg": "país corregido", "user": user.id, "ip": input.ip, "cc": input.cc });
+            cloud.places.set(input)?;
+            println!("{said}");
+            cloud.geo.correct();
+            // sin esperar: un servidor lento no demora al panel
+            let cloud = cloud.clone();
+            tokio::spawn(async move {
+                let all = Order::Places(cloud.places.all());
+                cloud.hub.tell_all(&all).await;
+            });
+        }
+        let places = cloud.places.all().into_iter();
+        let places: Vec<_> = places
+            .map(|f| json!({ "ip": crate::ip::show(&f.net), "cc": f.cc }))
+            .collect();
+        Ok(json!({ "places": places }))
     }
 
     /// Lo que se aprende de los honeypots: quien revisa lo publica, y quien administra un proyecto lo acepta.

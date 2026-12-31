@@ -198,6 +198,8 @@ async fn serve(path: &str) -> Result<(), String> {
         } else {
             engine.stats().activity(&audits)
         };
+        // lo que el cloud corrige vale enseguida
+        engine.geo.correct();
         let unsaved = {
             let mut store = engine.store();
             if ticks % 12 == 0 {

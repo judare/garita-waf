@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Fault } from '../api'
-import { ago, plural } from '../format'
-import { act, Field, Heading, Hint, List, Mono, Part, Row, Sheet, Status, TextButton, toast, useLoad } from '../kit'
+import { ago, COUNTRIES, country, plural } from '../format'
+import { act, Field, Flag, Heading, Hint, List, Mono, Part, Row, Sheet, Status, TextButton, TextMenu, toast, useLoad } from '../kit'
 import { codeFrom, type Lesson, type Suggestion } from '../honeypot'
 import { tr } from '../lang'
 
@@ -57,8 +57,48 @@ export function Review() {
           {!value.suggestions.length && <p className="py-4 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>}
         </div>
       </section>
+      <Places />
       {open && <Publish heard={open === 'new' ? null : open} onDone={() => (setOpen(null), void reload())} onClose={() => setOpen(null)} />}
     </div>
+  )
+}
+
+/** Lo que la base de ubicación pone en otro país: se corrige una vez, para todos los servidores. */
+function Places() {
+  const { value, error, reload } = useLoad<{ places: { ip: string; cc: string }[] }>('places', {})
+  const [ip, setIp] = useState('')
+  const set = async (net: string, cc: string | null) => {
+    // el atlas pesa: se baja solo si hace falta
+    const at = cc ? (await import('../countries')).centerOf(cc) : {}
+    if (!(await act('set-place', { ip: net, cc, ...at }, cc ? tr(`${net} es de ${country(cc)}`, `${net} is from ${country(cc)}`) : tr('Corrección quitada', 'Correction removed')))) return
+    if (cc) setIp('')
+    await reload()
+  }
+  return (
+    <section>
+      <span className="flex items-center gap-1">
+        <Heading>{tr('Países corregidos', 'Corrected countries')}</Heading>
+        <Hint label={tr('Países corregidos', 'Corrected countries')}>{tr('Una red que cambió de dueño puede salir en otro país, y quedar por fuera. Lo que digas aquí manda sobre la base en todos los servidores, en segundos.', 'A network that changed owner can show up in another country, and be left out. What you say here wins over the database on every server, within seconds.')}</Hint>
+      </span>
+      <div className="mt-2 flex min-h-11 items-center gap-4 border-b border-fill/[.14]">
+        <Field className="min-w-0 flex-1 !text-[14px]" aria-label={tr('IP o red', 'IP or network')} placeholder="203.0.113.0/24" value={ip} onChange={(e) => setIp(e.target.value)} />
+        {ip.trim() && <TextMenu label={tr('Es de…', 'It is from…')} value="" icon={(cc) => <Flag cc={cc} className="h-[13px] w-[18px] rounded-[3px]" />} onChange={(cc) => void set(ip.trim(), cc)} options={COUNTRIES} />}
+      </div>
+      {!value ? (
+        <Status loading error={error} empty={null} />
+      ) : (
+        <List>
+          {value.places.map((p) => (
+            <Row key={p.ip}>
+              <span className="min-w-0 flex-1 truncate text-[14px]"><Mono>{p.ip}</Mono></span>
+              <Flag cc={p.cc} className="h-[13px] w-[18px] rounded-[3px]" />
+              <span className="text-[13px] text-ink-3">{country(p.cc)}</span>
+              <TextButton onClick={() => void set(p.ip, null)}>{tr('Quitar', 'Remove')}</TextButton>
+            </Row>
+          ))}
+        </List>
+      )}
+    </section>
   )
 }
 

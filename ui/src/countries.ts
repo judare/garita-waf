@@ -70,3 +70,12 @@ export function countryAt(lon: number, lat: number) {
     lat >= s && lat <= n && around.some((x) => x >= w && x <= e && rings.reduce((odd, ring) => odd !== crosses(ring, x, lat), false))
   return countries().find((c) => c.parts.some(inside))?.cc ?? null
 }
+
+/** El centro de su pedazo de tierra más grande. */
+export function centerOf(cc: string) {
+  const boxes = countries().find((c) => c.cc === cc)?.parts.map((p) => p.box) ?? []
+  const size = ([w, s, e, n]: (typeof boxes)[number]) => (e - w) * (n - s)
+  const [w, s, e, n] = boxes.sort((a, b) => size(b) - size(a))[0] ?? [0, 0, 0, 0]
+  const lon = (w + e) / 2
+  return { lat: (s + n) / 2, lon: lon > 180 ? lon - 360 : lon < -180 ? lon + 360 : lon }
+}
