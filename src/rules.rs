@@ -1218,24 +1218,33 @@ pub fn only_denied(id: &str) -> bool {
             || find(id).is_some_and(|r| r.kind == Kind::Encoded))
 }
 
-/// Cuántos días bloquea cada cosa la primera vez; `None` = hasta que alguien lo quite. Lo definitivo es solo para lo que
-/// nadie hace sin querer: detrás de una IP hay más gente.
-pub fn ban_days(rule: &str, kind: &str, body: bool) -> Option<u64> {
+/// Qué tan grave es lo que hizo, y de ahí cuánto dura su bloqueo (`store::Bans`, que cambia cada proyecto).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+/// Lo más grave es solo para lo que nadie hace sin querer: detrás de una IP hay más gente.
+pub fn severity(rule: &str, kind: &str, body: bool) -> Severity {
     // en un cuerpo cabe el código que alguien pega en un chat
     if body && kind != "file" {
-        return Some(1);
+        return Severity::Low;
     }
-    if rule == "trap" {
-        return None;
+    if rule == TRAP {
+        return Severity::Critical;
     }
     match kind {
-        "rce" | "tool" => None,
-        "sqli" | "traversal" | "operator" | "mongo" | "redis" | "elastic" => Some(30),
+        "rce" | "tool" => Severity::Critical,
+        "sqli" | "traversal" | "operator" | "mongo" | "redis" | "elastic" => Severity::High,
         // nadie tiene una sin habérsela llevado
-        _ if rule == DECOY => Some(30),
-        "probe" | "xss" | "file" | "tor" => Some(7),
-        _ if rule == "bot-fake" => Some(7),
-        _ => Some(1),
+        _ if rule == DECOY => Severity::High,
+        "probe" | "xss" | "file" | "tor" => Severity::Medium,
+        _ if rule == "bot-fake" => Severity::Medium,
+        _ => Severity::Low,
     }
 }
 

@@ -5,7 +5,7 @@ import { tr } from '../lang'
 type Limits = NonNullable<Rules['reputation']>
 
 /** Desde qué puntaje y cuántos reportes se rechaza o se bloquea una IP. */
-export function ReputationSheet({ mode, limits, onMode, onAmount, onClose }: { mode: Mode; limits: Limits; onMode: (m: Mode) => void; onAmount: (id: string, n: number | null) => void; onClose: () => void }) {
+export function ReputationSheet({ mode, limits, lasts, onMode, onAmount, onClose }: { mode: Mode; limits: Limits; /** Cuánto dura el bloqueo */ lasts: string; onMode: (m: Mode) => void; onAmount: (id: string, n: number | null) => void; onClose: () => void }) {
   const row = (title: string, about: string, id: string, score: Limits['deny'], reports: Limits['deny'], used: boolean) => (
     <div className={`flex items-center gap-3 border-b border-fill/[.07] py-3 transition-opacity ${used ? '' : 'opacity-45'}`}>
       <span className="min-w-0 flex-1">
@@ -36,7 +36,7 @@ export function ReputationSheet({ mode, limits, onMode, onAmount, onClose }: { m
         <Part label={tr('Desde cuánto', 'From how much')} hint={tr('se deben cumplir los dos números', 'both numbers must be met')}>
           <div className="border-t border-fill/[.09]">
             {row(tr('Rechazar', 'Reject'), tr('Solo esa solicitud', 'Only that request'), 'reputation-deny', limits.deny, limits.deny_reports, mode !== 'off')}
-            {row(tr('Bloquear la IP', 'Block the IP'), mode === 'block' ? tr('Por 24 horas, en este proyecto', 'For 24 hours, on this project') : tr('Solo con el estado en Bloquear', 'Only with the status on Block'), 'reputation-block', limits.block, limits.block_reports, mode === 'block')}
+            {row(tr('Bloquear la IP', 'Block the IP'), mode === 'block' ? tr(`${lasts}, en este proyecto`, `${lasts}, on this project`) : tr('Solo con el estado en Bloquear', 'Only with the status on Block'), 'reputation-block', limits.block, limits.block_reports, mode === 'block')}
           </div>
           <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
             {tr(

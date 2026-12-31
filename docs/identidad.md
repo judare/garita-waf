@@ -120,7 +120,7 @@ El WAF responde 404 a quien pida esa ruta desde afuera. Aun así el secreto es n
 - Para que en ese caso **no pase**, pon `on_failure = "reject"` en el archivo del proyecto (o Configuración › Proyecto): responde 503, no usa lo último que se supo y no deja de preguntar. Sin token, pasa igual.
 - El bloqueo de una IP también deja por fuera a los usuarios que se vieron en ella. Con `block_reach = "customer"`, al cliente completo del último que la usó.
 - **El máximo por minuto se cuenta por IP.** Con `flood_by = "user"` o `"customer"` (o en Reglas › Máximo por minuto) se cuenta por usuario o por cliente, use la IP que use, también en el límite de cada ruta. Si se pasa y la regla está en "Bloquear", cae la cuenta y no su IP. Si la app no manda ese dato se usa el otro, y sin sesión válida siempre se cuenta por IP.
-- `limits.requestsPerMinute` se cuenta por IP (o por lo que diga `flood_by`) y, aparte, sumando todas las de su cliente. Pasarlo es la regla "Exceso": según su modo, bloquea por 24 horas o responde 429. `limitPerMinute` es otra cosa: solo responde 429.
+- `limits.requestsPerMinute` se cuenta por IP (o por lo que diga `flood_by`) y, aparte, sumando todas las de su cliente. Pasarlo es la regla "Exceso": según su modo, bloquea (24 horas, si no lo cambias en Reglas › Cuánto dura un bloqueo) o responde 429. `limitPerMinute` es otra cosa: solo responde 429.
 - `limits.attacksBeforeBlock` es cuántos ataques dudosos en una hora bloquean, también en el cuerpo. Con `false` se rechazan, pero ni la IP ni la cuenta quedan bloqueadas por ellos: úsalo solo con cuentas propias.
 - La primera solicitud de cada token espera la respuesta: la ruta debe tardar pocos milisegundos.
 - Con el proyecto en `monitor`, todo lo de cuentas solo registra. Nada de esto aplica a IP de confianza, salvo "Solicitudes a la vez".
@@ -139,7 +139,7 @@ En Reglas › Cuentas sale cada una cuando la app ya mandó el dato que usa. Emp
 | Solicitudes a la vez | `userId` o `customerId` | Solo en las rutas que elijas: 429 a la segunda mientras la app no responda la primera |
 | Probar tokens | nada más | 20 distintos en `Authorization` que no abren sesión y a los que tu app responde 401 o 403, en 5 minutos: no pasa ninguno más hasta que terminen. La cookie y la dirección no cuentan |
 
-En "Bloquear", además, la IP queda por fuera 24 horas en ese proyecto, y con ella sus cuentas (ver abajo).
+En "Bloquear", además, la IP queda por fuera en ese proyecto 24 horas, si no lo cambias, y con ella sus cuentas (ver abajo).
 
 Los mismos datos salen como condiciones al crear una regla propia: cliente, usuario, rol, riesgo, equipo, sesión y lo que mandes en `extra`.
 

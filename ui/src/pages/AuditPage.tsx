@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
 import { download, isoDate } from '../csv'
-import { country, floodBy, fullDate, kindName, moment, number, ruleName } from '../format'
+import { country, floodBy, fullDate, kindName, lapse, moment, number, ruleName, SEVERITIES } from '../format'
 import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
 import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
@@ -11,7 +11,7 @@ type Page = { entries: Audited[]; more: boolean; people: string[] }
 
 /** Los filtros por tipo de cambio: qué acciones de `src/admin.rs` son de cada uno. */
 const GROUPS: [string, string, string[]][] = [
-  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-turns', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
+  ['rules', tr('Reglas', 'Rules'), ['set-rule', 'set-amount', 'set-normal', 'set-crowd', 'move-crowd', 'set-custom', 'remove-custom', 'set-traps', 'set-turns', 'set-bans', 'set-honeypot', 'clear-honeypot', 'set-country', 'set-network']],
   ['blocks', tr('Bloqueos', 'Blocks'), ['block', 'unblock', 'block-account', 'unblock-account', 'import']],
   ['trust', tr('Confianza', 'Trust'), ['trust', 'distrust', 'trust-account', 'distrust-account', 'set-group', 'remove-group']],
   ['cases', tr('Casos', 'Cases'), ['set-case']],
@@ -20,6 +20,7 @@ const GROUPS: [string, string, string[]][] = [
 ]
 
 const FIELDS: Record<string, string> = {
+  ...Object.fromEntries(SEVERITIES),
   blocked: tr('Bloqueado', 'Blocked'),
   trusted: tr('De confianza', 'Trusted'),
   for_trusted: tr('También a los de confianza', 'Trusted ones too'),
@@ -79,6 +80,7 @@ function show(field: string, v: unknown): string {
   if (field === 'flood_by') return floodBy(String(v))
   if (field === 'on_failure') return v === 'reject' ? tr('No pasa', 'Rejected') : tr('Pasa', 'Gets in')
   if (field === 'block_reach') return v === 'customer' ? tr('El cliente completo', 'The whole customer') : tr('Los usuarios de esa IP', 'The users on that IP')
+  if (SEVERITIES.some(([s]) => s === field)) return lapse(Number(v))
   if (field === 'at') return fullDate(Number(v))
   if (field === 'until') return v === 'forever' ? tr('Para siempre', 'Forever') : fullDate(Number(v))
   if (field === 'mode' || field === 'body') return MODES.find(([m]) => m === (v as Mode))?.[1] ?? String(v)
@@ -126,6 +128,8 @@ function done(e: Audited): string {
       return now('closed') === true || Number(now('cases')) > 0 ? tr('Cerró el caso', 'Closed the case') : now('closed') === false || now('cases') === 0 ? tr('Abrió otra vez el caso', 'Reopened the case') : tr('Dejó una nota en', 'Left a note on')
     case 'set-turns':
       return tr('Cambió cómo se turnan', 'Changed how they take turns')
+    case 'set-bans':
+      return tr('Cambió cuánto dura un bloqueo', 'Changed how long a block lasts')
     case 'set-traps':
       return tr('Cambió las rutas trampa', 'Changed the trap paths')
     case 'set-honeypot':

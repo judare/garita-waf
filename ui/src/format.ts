@@ -144,6 +144,16 @@ export const percent = (part: number, all: number) =>
 const FULL = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' })
 export const fullDate = (at: number) => FULL.format(at)
 
+/** Qué tan grave es lo que bloquea una regla. */
+export const SEVERITIES = [['low', tr('Leve', 'Low')], ['medium', tr('Media', 'Medium')], ['high', tr('Alta', 'High')], ['critical', tr('Crítica', 'Critical')]] as const
+/** Cuánto dura un bloqueo, en minutos; 0 = definitivo. */
+export function lapse(m: number) {
+  if (!m) return tr('Definitivo', 'Forever')
+  if (m % 60) return `${number(m)} min`
+  if (m <= 1440 || m % 1440) return plural(m / 60, tr('hora', 'hour'), tr('horas', 'hours'))
+  return plural(m / 1440, tr('día', 'day'), tr('días', 'days'))
+}
+
 function span(ms: number) {
   const m = Math.max(1, Math.round(ms / 60_000))
   if (m < 60) return `${m} min`

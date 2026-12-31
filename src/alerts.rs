@@ -210,6 +210,9 @@ pub struct Hit {
 pub struct Ban {
     /// Días; `None` = hasta que alguien la quite
     pub days: Option<u64>,
+    /// Si dura menos de un día; un agente anterior a la 1.18.0 no lo dice
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u64>,
     /// En todos los proyectos del servidor
     pub all: bool,
 }
@@ -307,8 +310,10 @@ fn hit(engine: &Engine, e: &Event, now: u64) -> Hit {
     let tries = tries.count();
     let block = net.and_then(|n| {
         let b = store.block_of(&n, &e.app)?;
+        let lasts = b.until.map(|u| u.saturating_sub(b.at));
         Some(Ban {
-            days: b.until.map(|u| (u.saturating_sub(b.at) + DAY / 2) / DAY),
+            days: lasts.map(|ms| (ms + DAY / 2) / DAY),
+            minutes: lasts.filter(|ms| *ms < DAY).map(|ms| ms / MINUTE),
             all: b.scope.is_none(),
         })
     });

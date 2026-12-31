@@ -304,6 +304,24 @@ try {
     ok("sin rutas elegidas no vale en ninguna", (await Promise.all([1, 2, 3].map((i) => send("viajera", `31.6.2.${i}`)))).every((x) => x === 200));
     await set("account-race", "off");
 
+    // cuánto dura un bloqueo, según lo grave
+    const bans = (set, app = "who") => api("set-bans", { app, ...set }, token).then((x) => x.status);
+    const rule = async (id) => (await mineOf("rules", {})).rules.find((x) => x.id === id);
+    const lasted = async (ip, path) => {
+      await call(path, { host: "who.co", ip });
+      const b = (await mineOf("blocks", {})).blocks.find((x) => x.ip === ip);
+      await api("unblock", { app: "who", ip }, token);
+      return b && (b.until ? Math.round((b.until - b.at) / 60_000) : "siempre");
+    };
+    const standard = { low: 1440, medium: 10_080, high: 43_200, critical: 0 };
+    ok("bloqueos: vienen como siempre", Object.entries((await mineOf("rules", {})).bans).every(([k, v]) => standard[k] === v) && (await lasted("31.7.1.1", "/.env")) === 10_080 && (await rule("flood")).severity === "low");
+    ok("bloqueos: lo que no sirve se rechaza", (await bans({ low: 5 })) === 400 && (await bans({ low: 600_000 })) === 400 && (await bans({ low: "x" })) === 400 && (await bans({ low: 60 }, "no")) !== 200);
+    ok("bloqueos: y no cambia nada", (await bans({ medium: 60, high: 5 })) === 400 && (await mineOf("rules", {})).bans.medium === 10_080);
+    ok("bloqueos: una hora los de nivel medio, lo demás igual", (await bans({ medium: 60 })) === 200 && (await lasted("31.7.1.2", "/.env")) === 60 && (await mineOf("rules", {})).bans.high === 43_200);
+    ok("bloqueos: o definitivo", (await bans({ medium: 0 })) === 200 && (await lasted("31.7.1.3", "/.env")) === "siempre");
+    ok("bloqueos: queda en la auditoría", (await mineOf("audit", {})).entries.some((x) => x.action === "set-bans" && x.changes.some((c) => c.field === "medium" && c.to === 0)));
+    await bans(standard);
+
     ok("para bloquear con su cuenta: entra", (await as("rica", { ip: "31.3.2.1" })).status === 200 && (await as("rica", { ip: "31.3.2.2" })).status === 200);
     await call("/.env", { host: "who.co", ip: "31.3.2.1" });
     ok("bloquear la IP deja por fuera a sus usuarios, desde cualquier otra", (await as("rica", { ip: "31.3.2.2" })).status === 403 && (await anon("31.3.2.2")) === 200);

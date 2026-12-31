@@ -21,8 +21,8 @@ use crate::{
     scripts,
     stats::{Find, Perf, among, route_of},
     store::{
-        AccountBlock, AccountTrust, Action, AppSettings, Block, Code, Custom, DAY, Event, Group,
-        HOUR, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, Turns, kind_name, now,
+        AccountBlock, AccountTrust, Action, AppSettings, Bans, Block, Code, Custom, DAY, Event,
+        Group, HOUR, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, Turns, kind_name, now,
     },
 };
 use http_body_util::{BodyExt, Limited};
@@ -65,7 +65,7 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 30] = [
+const EDITS: [&str; 31] = [
     "block",
     "block-account",
     "clear-honeypot",
@@ -78,6 +78,7 @@ const EDITS: [&str; 30] = [
     "set-alerts",
     "set-amount",
     "set-app",
+    "set-bans",
     "set-case",
     "set-code",
     "set-country",
@@ -363,6 +364,15 @@ struct SetTurns {
     app: String,
     #[serde(flatten)]
     turns: Turns,
+}
+/// Minutos; 0 = definitivo. Lo que no llega queda igual.
+#[derive(Deserialize)]
+struct SetBans {
+    app: String,
+    low: Option<u32>,
+    medium: Option<u32>,
+    high: Option<u32>,
+    critical: Option<u32>,
 }
 #[derive(Deserialize)]
 struct SetTraps {
@@ -745,6 +755,10 @@ impl Admin {
                 target = rules::RACE.into();
                 json!({ "turn_by": own.turns.by, "shared": own.turns.shared, "linger": own.turns.linger })
             }
+            "set-bans" => {
+                target.clear();
+                json!(own.bans)
+            }
             "set-honeypot" => json!({ "routes": own.honeypot }),
             "clear-honeypot" => json!({ "visits": self.engine.honeypot.count(app) }),
             "set-route" => {
@@ -1041,6 +1055,28 @@ impl Admin {
                 }
                 let mut store = self.engine.store();
                 store.state.apps.entry(app).or_default().turns = turns;
+                store.touch();
+                Ok(json!({}))
+            }
+            "set-bans" => {
+                let input: SetBans = read(body)?;
+                self.known(&input.app)?;
+                let mut store = self.engine.store();
+                let mut bans = store.state.apps.get(&input.app).map(|o| o.bans);
+                let bans = bans.get_or_insert_default();
+                for (own, new) in [
+                    (&mut bans.low, input.low),
+                    (&mut bans.medium, input.medium),
+                    (&mut bans.high, input.high),
+                    (&mut bans.critical, input.critical),
+                ] {
+                    let Some(new) = new else { continue };
+                    if new != Bans::FOREVER && !Bans::RANGE.contains(&new) {
+                        return Err(BAD);
+                    }
+                    *own = new;
+                }
+                store.state.apps.entry(input.app).or_default().bans = *bans;
                 store.touch();
                 Ok(json!({}))
             }
@@ -2559,13 +2595,22 @@ impl Admin {
         }
         let settings = store.state.apps.get(app).cloned().unwrap_or_default();
         let own = &settings.rules;
+        // un panel anterior a la 1.18.0 solo entiende días
+        let blocks = |rule: &mut Value, id: &str, kind: &str| {
+            let severity = rules::severity(id, kind, false);
+            let days = settings.bans.lasts(severity).map(|ms| ms.div_ceil(DAY));
+            rule["severity"] = json!(severity);
+            rule["days"] = json!(days);
+        };
         let row = |id: &str, kind: &str, about: &str| {
             let mode = own.get(id).copied().or(rules::default_mode(id));
             let amount = rules::amount_of(id).map(|a| {
                 let value = settings.amounts.get(id).copied().unwrap_or(a.normal);
                 json!({ "value": value, "normal": a.normal, "min": a.min, "max": a.max })
             });
-            json!({ "id": id, "kind": kind, "about": about, "mode": mode, "amount": amount, "count": seen.get(id).copied().unwrap_or(0), "days": rules::ban_days(id, kind, false) })
+            let mut rule = json!({ "id": id, "kind": kind, "about": about, "mode": mode, "amount": amount, "count": seen.get(id).copied().unwrap_or(0) });
+            blocks(&mut rule, id, kind);
+            rule
         };
         let mut flood = row(rules::FLOOD, rules::FLOOD, "Máximo por minuto");
         flood["limit"] = json!(limit);
@@ -2618,7 +2663,7 @@ impl Admin {
         list.push(behavior);
         for o in &rules::ORIGINS {
             let mut origin = row(o.id, "origin", o.about);
-            origin["days"] = json!(rules::ban_days(o.id, o.id, false));
+            blocks(&mut origin, o.id, o.id);
             origin["size"] = json!(self.engine.lists.size(o.id));
             list.push(origin);
         }
@@ -2659,7 +2704,7 @@ impl Admin {
             .filter(|(_, r)| r.single)
             .map(|(route, _)| route)
             .collect();
-        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "turns": settings.turns, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "code": self.engine.hooks.functions(app), "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
+        json!({ "rules": list, "custom": custom, "countries": settings.countries, "countries_only": settings.countries_only, "networks": settings.networks, "single": single, "turns": settings.turns, "bans": settings.bans, "traps": settings.traps, "honeypot": settings.honeypot, "strikes": strikes(rules::STRIKES), "strikes_body": strikes(rules::BODY_STRIKES), "strikes_sure": strikes(rules::SURE_STRIKES), "reputation": { "online": self.engine.reputation.online(), "deny": strikes(rules::DENY_SCORE), "deny_reports": strikes(rules::DENY_REPORTS), "block": strikes(rules::BLOCK_SCORE), "block_reports": strikes(rules::BLOCK_REPORTS) }, "code": self.engine.hooks.functions(app), "costs": self.engine.costs.of(app), "fields": has.then_some(settings.fields) })
     }
 }
 

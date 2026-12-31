@@ -161,6 +161,11 @@ fn outcome(l: &Line) -> &'static str {
 
 fn banned(ban: &Ban) -> String {
     let time = match ban.days {
+        _ if let Some(minutes) = ban.minutes => match minutes / 60 {
+            0 => format!("{minutes} minutos"),
+            1 => "1 hora".into(),
+            hours => format!("{hours} horas"),
+        },
         None => "sin fecha de salida".into(),
         Some(0 | 1) => "1 día".into(),
         Some(days) => format!("{days} días"),
@@ -371,6 +376,7 @@ pub fn trial(from: &str, to: &str, panel: &str) -> Value {
                 signed: false,
                 block: Some(Ban {
                     days: Some(30),
+                    minutes: None,
                     all: true,
                 }),
             }],

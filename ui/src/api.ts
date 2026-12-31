@@ -341,9 +341,10 @@ export type Trial = {
   faults: number
   last: Fault | null
 }
-export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez */ single: string[]; /** Cómo se turnan; un agente anterior a la 1.16.0 no lo dice */ turns?: Turns; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Las que contesta el honeypot; un agente viejo no lo dice */ honeypot?: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** De esos, los inconfundibles; un agente viejo no lo dice */ strikes_sure?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Las funciones del código del proyecto; `null` si no tiene o está apagado. Un agente anterior a la 1.15.0 no lo dice */ code?: Functions | null; /** Nanosegundos que suma cada regla a una solicitud; un agente viejo no lo dice */ costs?: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
+export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez */ single: string[]; /** Cómo se turnan; un agente anterior a la 1.16.0 no lo dice */ turns?: Turns; /** Minutos que dura un bloqueo según lo grave que fue; 0 = definitivo. Un agente anterior a la 1.18.0 no lo dice */ bans?: Record<Severity, number>; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Las que contesta el honeypot; un agente viejo no lo dice */ honeypot?: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** De esos, los inconfundibles; un agente viejo no lo dice */ strikes_sure?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Las funciones del código del proyecto; `null` si no tiene o está apagado. Un agente anterior a la 1.15.0 no lo dice */ code?: Functions | null; /** Nanosegundos que suma cada regla a una solicitud; un agente viejo no lo dice */ costs?: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
 /** Quién espera a quién, si el turno es uno para todas las rutas, y los segundos que sigue ocupado después de responder */
 export type Turns = { by: 'user' | 'customer'; shared: boolean; linger: number }
+export type Severity = 'low' | 'medium' | 'high' | 'critical'
 export type Functions = { request: boolean; response: boolean }
 export type Amount = { value: number; normal: number; min: number; max: number }
 export type Rule = {
@@ -356,6 +357,8 @@ export type Rule = {
   count: number
   /** Cuántos días bloquea; `null` = definitivo. Un agente viejo no lo dice */
   days?: number | null
+  /** Un agente anterior a la 1.18.0 no lo dice */
+  severity?: Severity
   /** Solo el exceso: solicitudes por minuto */
   limit?: number
   /** Las que cuentan algo: desde cuánto actúan */

@@ -175,6 +175,7 @@ try {
   r = await use(R, "list_honeypot", T);
   ok("quién cayó en el honeypot", r.visits?.[0]?.ip === "7.9.9.9" && (await use(R, "get_honeypot_visit", { ...T, id: r.visits[0].id })).requests[0].url === "/panel-viejo", r);
   await use(W, "set_rule", { ...T, id: "honeypot", mode: "off" });
+  ok("cuánto dura un bloqueo", (await use(W, "set_block_times", { ...T, low: 60 })).text === "Done" && (r = (await use(R, "list_rules", T)).bans)?.low === 60 && r.medium === 10_080, r);
   ok("turnos", (await use(W, "set_turns", { ...T, by: "customer", shared: true, linger: 2 })).text === "Done");
   ok("trampas y confianza", (await use(W, "set_traps", { ...T, traps: ["/viejo/*"] })).text === "Done" && (await use(W, "trust_ip", { ...T, ip: "7.6.6.6" })).text === "Done" && (await use(W, "untrust_ip", { ...T, ip: "7.6.6.6" })).text === "Done");
 

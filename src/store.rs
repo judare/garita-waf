@@ -9,7 +9,7 @@ use crate::{
     config::{Counted, Failure, Mode, Reach},
     identity::Who,
     ip,
-    rules::{self, Kind, Part},
+    rules::{self, Kind, Part, Severity},
 };
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
@@ -207,6 +207,8 @@ pub struct AppSettings {
     /// Cómo se turnan en las rutas con `RouteSettings::single`
     #[serde(skip_serializing_if = "Turns::is_normal")]
     pub turns: Turns,
+    #[serde(skip_serializing_if = "Bans::is_normal")]
+    pub bans: Bans,
     pub custom: Vec<Custom>,
     /// El código del proyecto (`hooks.rs`)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -243,6 +245,56 @@ impl Turns {
 
     fn is_normal(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// Cuántos minutos dura un bloqueo según lo grave que fue; `Bans::FOREVER` = hasta que alguien lo quite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bans {
+    pub low: u32,
+    pub medium: u32,
+    pub high: u32,
+    pub critical: u32,
+}
+
+impl Default for Bans {
+    fn default() -> Self {
+        Self {
+            low: 24 * 60,
+            medium: 7 * 24 * 60,
+            high: 30 * 24 * 60,
+            critical: Self::FOREVER,
+        }
+    }
+}
+
+impl Bans {
+    pub const FOREVER: u32 = 0;
+    /// Lo que se puede poner, además de `FOREVER`: de 10 minutos a un año.
+    pub const RANGE: std::ops::RangeInclusive<u32> = 10..=365 * 24 * 60;
+
+    fn is_normal(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn minutes(&self, severity: Severity) -> u32 {
+        [self.low, self.medium, self.high, self.critical][severity as usize]
+    }
+
+    /// Cuánto dura, en milisegundos; `None` = definitivo.
+    pub fn lasts(&self, severity: Severity) -> Option<u64> {
+        let minutes = self.minutes(severity);
+        (minutes != Self::FOREVER).then(|| u64::from(minutes) * MINUTE)
+    }
+
+    /// Lo mismo para quien ya cayó `again` veces: sube un nivel cada vez, sin pasar de `High`. Repetir no lo vuelve
+    /// definitivo ni lo acorta: detrás de una IP de celular o de oficina hay más gente.
+    pub fn repeated(&self, severity: Severity, again: usize) -> Option<u64> {
+        let first = self.lasts(severity)?;
+        let steps = [Severity::Low, Severity::Medium, Severity::High];
+        let above = steps.iter().skip(severity as usize + 1).take(again);
+        Some(above.filter_map(|s| self.lasts(*s)).fold(first, u64::max))
     }
 }
 
@@ -700,9 +752,8 @@ impl Store {
         self.dirty = true;
     }
 
-    /// Cuánto dura un bloqueo de `days` días. Quien ya cayó en los últimos 30 días sube un escalón cada vez: 1, 7 y 30
-    /// días. Repetir no lo vuelve definitivo: detrás de una IP de celular o de oficina hay más gente.
-    pub fn next_ban(&mut self, net: &IpNet, days: u64) -> u64 {
+    /// Anota que cayó, y dice cuántas veces había caído ya en los últimos 30 días.
+    pub fn fell(&mut self, net: &IpNet) -> usize {
         let entry = self
             .state
             .incidences
@@ -710,10 +761,7 @@ impl Store {
             .or_insert((0, 0));
         *entry = (entry.0 + 1, now());
         self.dirty = true;
-        let again = entry.0.saturating_sub(1) as usize;
-        let steps = [1, 7, 30];
-        let first = steps.iter().position(|s| *s >= days).unwrap_or(2);
-        DAY * steps[(first + again).min(2)]
+        entry.0.saturating_sub(1) as usize
     }
 
     pub fn count(&mut self, app: &str, stopped: bool, attack: bool) {

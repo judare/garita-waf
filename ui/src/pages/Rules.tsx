@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { canEdit, api, stops, type Custom, type Find, type FloodBy, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Behavior, GENTLE } from './Behavior'
+import { BlockTimes } from './BlockTimes'
 import { HoneypotSheet } from './HoneypotSheet'
 import { HowItWorks } from './HowItWorks'
 import { Networks } from './Networks'
@@ -12,7 +13,7 @@ import { forgetReputation } from '../reputation'
 import { RuleEditor } from './RuleEditor'
 import { Suggestions } from './Suggestions'
 import type { Suggestion } from '../honeypot'
-import { country, FLOOD_BY, inText, kindName, number, plural } from '../format'
+import { country, FLOOD_BY, inText, kindName, lapse, number, plural, SEVERITIES } from '../format'
 import { act, Countries, Field, Heading, Hint, Locked, MODES, MODE_TONES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { EXAMPLES } from '../examples'
@@ -52,8 +53,10 @@ const LATE = MODES.filter(([m]) => m !== 'deny')
 const QUIET = MODES.filter(([m]) => !stops(m))
 
 /** Cuánto dura el bloqueo de una regla. */
-const lasts = (days?: number | null) =>
-  days === undefined ? '' : days === null ? tr('El bloqueo es definitivo', 'The block is permanent') : tr(`El bloqueo dura ${days === 1 ? '24 horas' : `${days} días`}`, `The block lasts ${days === 1 ? '24 hours' : `${days} days`}`)
+const lastsWith = (bans: Data['bans']) => (r: Pick<Rule, 'days' | 'severity'>) => {
+  const minutes = bans && r.severity ? bans[r.severity] : r.days === null ? 0 : r.days && r.days * 1440
+  return minutes === undefined ? '' : minutes ? tr(`El bloqueo dura ${lapse(minutes)}`, `The block lasts ${lapse(minutes)}`) : tr('El bloqueo es definitivo', 'The block is permanent')
+}
 const also = (...parts: (string | undefined)[]) => parts.filter(Boolean).join('. ')
 /** Las propias ya dicen en su código si rechazan o bloquean. */
 const CUSTOM_MODES = [
@@ -66,15 +69,17 @@ const CUSTOM_MODES = [
 export type RulePlace = { line: string } | { kind: string } | { custom: string }
 const URL_LINE = tr('Ataques en la dirección', 'Attacks in the URL')
 const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent')
+const TIMES_LINE = tr('Cuánto dura un bloqueo', 'How long a block lasts')
 const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
 /** Todas, con su nombre, para buscarlas. */
-export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
+export function findable({ rules, custom, bans }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
   const lines = rules.filter((r) => ['flood', 'scan', 'size', 'fields', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'honeypot'].includes(r.kind))
   const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
   return [
     ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
     { icon: 'url', title: URL_LINE, at: { line: URL_LINE } },
     ...(p.proxied ? [{ icon: 'body', title: BODY_LINE, at: { line: BODY_LINE } }] : []),
+    ...(bans ? [{ icon: 'duration', title: TIMES_LINE, at: { line: TIMES_LINE } }] : []),
     ...lines.map((r) => ({ icon: r.kind === 'origin' ? r.id : r.kind, title: r.about, at: { line: r.about } })),
     ...(rules.some((r) => r.kind === 'errors') ? [{ icon: 'errors', title: ERRORS_LINE, about: '401 · 403 · 500', at: { kind: 'errors' } }] : []),
     ...[...new Set(inside.map((r) => r.kind))].map((kind) => ({ icon: kind, title: kindName(kind), about: tr('Tipo de ataque', 'Attack type'), at: { kind } })),
@@ -91,6 +96,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
   const [single, setSingle] = useState(false)
   const [fame, setFame] = useState(false)
   const [counting, setCounting] = useState(false)
+  const [timing, setTiming] = useState(false)
   const [odd, setOdd] = useState(false)
   const [lure, setLure] = useState(false)
   const [how, setHow] = useState(false)
@@ -179,6 +185,8 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
       </>
     )
   const body = p.mode === 'off' ? 'off' : p.body
+  const { bans } = value
+  const lasts = lastsWith(bans)
   // sin la ruta que dice de quién es cada sesión solo se puede por IP
   const counts = !!p.identity && p.flood_by !== undefined
   const strict = rules.filter((r) => r.kind === open && r.strict)
@@ -196,7 +204,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
         key={kind}
         icon={kind}
         title={kindName(kind)}
-        detail={also(ABOUT[kind], own[0] && lasts(own[0].days))}
+        detail={also(ABOUT[kind], own[0] && lasts(own[0]))}
         more={extra.some((r) => r.mode !== 'off') ? tr('Exigente', 'Strict') : plural(own.filter((r) => r.id !== 'trap').length, tr('regla', 'rule'), tr('reglas', 'rules'))}
         count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
         onCount={() => find({ kind })}
@@ -295,7 +303,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             key={r.id}
             icon="country"
             title={r.about}
-            detail={also(describe(value), lasts(r.days))}
+            detail={also(describe(value), lasts(r))}
             more={tr('Elegir', 'Choose')}
             onOpen={() => setChoosing(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
@@ -319,7 +327,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             key={r.id}
             icon="reputation"
             title={r.about}
-            detail={also(tr('Le pregunta a Garita qué tan mala es cada IP que llega, y la rechaza o la bloquea desde el puntaje y los reportes que pongas', 'Asks Garita how bad each arriving IP is, and rejects or blocks it from the score and reports you set'), lasts(r.days))}
+            detail={also(tr('Le pregunta a Garita qué tan mala es cada IP que llega, y la rechaza o la bloquea desde el puntaje y los reportes que pongas', 'Asks Garita how bad each arriving IP is, and rejects or blocks it from the score and reports you set'), lasts(r))}
             more={r.mode === 'off' || !value.reputation ? tr('Umbrales', 'Thresholds') : r.mode === 'block' ? tr(`Rechaza en ${value.reputation.deny.value}, bloquea en ${value.reputation.block.value}`, `Rejects at ${value.reputation.deny.value}, blocks at ${value.reputation.block.value}`) : tr(`Desde ${value.reputation.deny.value}`, `From ${value.reputation.deny.value}`)}
             warning={r.mode !== 'off' && value.reputation?.online === false ? tr('El servicio no responde: por ahora todas pasan', 'The service is not answering: for now, everyone gets in') : undefined}
             onOpen={() => setFame(true)}
@@ -342,7 +350,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
                   : r.size
                     ? tr(`${plural(r.size, 'red conocida', 'redes conocidas')}: ${MEANS[r.mode]}`, `${plural(r.size, 'known network', 'known networks')}: ${MEANS[r.mode]}`)
                     : undefined),
-              lasts(r.days),
+              lasts(r),
             )}
             warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
             count={r.count} onCount={() => find({ rule: r.id })}
@@ -363,7 +371,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           <Line
             icon="errors"
             title={ERRORS_LINE}
-            detail={also(ABOUT.errors, lasts(errors[0]!.days))}
+            detail={also(ABOUT.errors, lasts(errors[0]!))}
             more={errors.map((r) => `${r.id.slice(7)}: ${r.amount?.value}`).join(' · ')}
             onOpen={() => setOpen('errors')}
             count={errors.reduce((sum, r) => sum + r.count, 0)} onCount={() => find({ kind: 'errors' })}
@@ -380,7 +388,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
               key={r.id}
               icon="identity"
               title={r.about}
-              detail={also(r.detail, lasts(r.days))}
+              detail={also(r.detail, lasts(r))}
               more={value.single.length ? plural(value.single.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
               onOpen={() => setSingle(true)}
               count={r.count} onCount={() => find({ rule: r.id })}
@@ -388,22 +396,32 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
               end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => (m !== 'off' && !value.single.length ? setSingle(true) : void setRules([r], m))} />}
             />
           ) : (
-            <Line key={r.id} icon="identity" title={r.about} detail={also(r.detail, lasts(r.days))} count={r.count} onCount={() => find({ rule: r.id })} mode={r.mode} number={amount(r)} end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />} />
+            <Line key={r.id} icon="identity" title={r.about} detail={also(r.detail, lasts(r))} count={r.count} onCount={() => find({ rule: r.id })} mode={r.mode} number={amount(r)} end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />} />
           ))}
         </Table>
       )}
 
-      {honey && (
+      {(honey || bans) && (
         <Table title={tr('Después de bloquear', 'After blocking')}>
-          <Line
+          {bans && (
+            <Line
+              icon="duration"
+              title={TIMES_LINE}
+              detail={tr('Según lo grave que fue: leve, media, alta o crítica', 'By how serious it was: low, medium, high or critical')}
+              more={SEVERITIES.map(([s]) => lapse(bans[s])).join(' · ')}
+              onOpen={() => setTiming(true)}
+              end={null}
+            />
+          )}
+          {honey && <Line
             icon="honeypot"
             title={honey.about}
             detail={tr('Le sigue la corriente a toda IP bloqueada, a los ataques claros y a la mala reputación con respuestas inventadas, para ver qué buscan. A tu app no le llega nada', 'Plays along with every blocked IP, clear attack and badly reputed IP using made-up answers, to see what they are after. Nothing reaches your app')}
             more={honey.mode === 'off' ? tr('Qué hace', 'What it does') : value.honeypot?.length ? plural(value.honeypot.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
             onOpen={() => setLure(true)}
             end={<ModeMenu label={honey.about} value={honey.mode} options={[['block', tr('Prendido', 'On')], ['off', tr('Apagado', 'Off')]]} onChange={(m) => (honey.mode === 'off' && setLure(true), void setRules([honey], m))} />}
-          />
-          {honey.mode !== 'off' && <div className="-ml-2.5 pt-1"><TextButton tone="accent" onClick={onHoneypot}>{tr('Ver quién ha caído', 'See who fell for it')}</TextButton></div>}
+          />}
+          {honey && honey.mode !== 'off' && <div className="-ml-2.5 pt-1"><TextButton tone="accent" onClick={onHoneypot}>{tr('Ver quién ha caído', 'See who fell for it')}</TextButton></div>}
         </Table>
       )}
 
@@ -428,7 +446,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             key={r.id}
             icon="bot"
             title={r.about}
-            detail={r.sure ? also(r.detail, lasts(r.days)) : r.detail}
+            detail={r.sure ? also(r.detail, lasts(r)) : r.detail}
             count={r.count} onCount={() => find({ rule: r.id })}
             mode={r.mode}
             end={
@@ -530,6 +548,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           </Locked>
         </Sheet>
       )}
+      {timing && bans && <BlockTimes app={app} bans={bans} rules={rules} onChange={() => void reload()} onClose={() => setTiming(false)} />}
       {single && (
         <Single
           app={app}
@@ -544,6 +563,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
         <ReputationSheet
           mode={rules.find((r) => r.id === 'reputation')?.mode ?? 'off'}
           limits={value.reputation}
+          lasts={lasts(rules.find((r) => r.id === 'reputation') ?? {})}
           onMode={(m) => void setRules(rules.filter((r) => r.id === 'reputation'), m)}
           onAmount={(id, n) => void setAmount({ id }, n)}
           onClose={() => setFame(false)}
@@ -571,7 +591,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
                 <Line
                   key={r.id}
                   title={r.about}
-                  detail={open === 'errors' ? tr('Cuántas en 5 minutos. Vacío vuelve al normal', 'How many in 5 minutes. Empty goes back to the default') : <About id={r.id} blocks={r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} days={r.days} />}
+                  detail={open === 'errors' ? tr('Cuántas en 5 minutos. Vacío vuelve al normal', 'How many in 5 minutes. Empty goes back to the default') : <About id={r.id} blocks={r.kind === 'file' ? after(inBody) : r.instant ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : blocksAt} lasts={lasts(r)} />}
                   count={r.count} onCount={() => find({ rule: r.id })}
                   number={amount(r)}
                   end={<ModeMenu label={r.about} value={r.mode} options={open === 'errors' ? LATE : undefined} onChange={(m) => void setRules([r], m)} />}
@@ -591,7 +611,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
                   <Line
                     key={r.id}
                     title={r.about}
-                    detail={<About id={r.id} blocks={blocksAt} days={r.days} />}
+                    detail={<About id={r.id} blocks={blocksAt} lasts={lasts(r)} />}
                     warning={r.uses?.length ? tr(`Tu app sí usa ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` y ${r.uses.length - 3} más` : ''}`, `Your app does use ${r.uses.slice(0, 3).join(', ')}${r.uses.length > 3 ? ` and ${r.uses.length - 3} more` : ''}`) : undefined}
                     count={r.count} onCount={() => find({ rule: r.id })}
                     end={<ModeMenu label={r.about} value={r.mode} onChange={(m) => void setRules([r], m)} />}
@@ -608,9 +628,9 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
 }
 
 /** Lo que sale en la "i" de una regla. Una más nueva que el panel solo dice cuándo bloquea. */
-function About({ id, blocks: when, days }: { id: string; blocks: string; days?: number | null }) {
+function About({ id, blocks: when, lasts }: { id: string; blocks: string; lasts: string }) {
   const e = EXAMPLES[id]
-  const blocks = tr(`En Bloquear: ${also(when, lasts(days))}`, `On Block: ${also(when, lasts(days))}`)
+  const blocks = tr(`En Bloquear: ${also(when, lasts)}`, `On Block: ${also(when, lasts)}`)
   if (!e) return blocks
   return (
     <span className="block py-0.5">

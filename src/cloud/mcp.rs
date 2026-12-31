@@ -452,6 +452,18 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["id"],
         ),
         set(
+            "set_block_times",
+            "How long new blocks last, in minutes, by how serious what they did was; each rule in list_rules says its `severity`. 0 = forever, until someone lifts it. What is not sent stays the same. Attacks in a request body count as low (except uploads). Repeating an attack goes up one level, up to high and never to forever.",
+            true,
+            json!({
+                "low": number("1440 unless changed. Flooding, guessing routes, countries, accounts and custom rules: there may be a whole office behind that IP"),
+                "medium": number("10080 unless changed. Scans, XSS, uploads, Tor"),
+                "high": number("43200 unless changed. SQL injection, path traversal, tampered objects or tokens"),
+                "critical": number("0 unless changed. Remote execution, attack tools and trap paths"),
+            }),
+            &[],
+        ),
+        set(
             "set_traps",
             "Replaces the trap paths: whoever asks for one is blocked at once. It is the whole list.",
             true,
@@ -878,6 +890,13 @@ impl Call<'_> {
                 self.mine("rules", "custom", args.text("id")).await?;
                 self.ask("remove-custom", json!({ "id": args.get("id") }))
                     .await
+            }
+            "set_block_times" => {
+                let mut body = json!({});
+                for name in ["low", "medium", "high", "critical"] {
+                    body[name] = args.get(name);
+                }
+                self.ask("set-bans", body).await
             }
             "set_traps" => {
                 self.ask("set-traps", json!({ "traps": args.get("traps") }))
