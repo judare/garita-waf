@@ -6,7 +6,7 @@ import { NORMAL } from './Routes'
 import { tr } from '../lang'
 
 /** En qué rutas solo puede haber una solicitud a la vez, y de quién. Los GET no cambian datos: no salen. */
-export function Single({ app, mode, turns, onMode, onChange, onClose }: { app: string; mode: Mode; turns?: Turns; onMode: (m: Mode) => void; onChange: () => void; onClose: () => void }) {
+export function Single({ app, mode, turns, onMode, onChange, onClose }: { app: string; mode: Mode; turns: Turns; onMode: (m: Mode) => void; onChange: () => void; onClose: () => void }) {
   const [q, setQ] = useState('')
   const { value, reload } = useLoad<{ routes: Route[] }>('routes', { app }, false)
   const all = (value?.routes ?? []).filter((r) => r.settings?.single || !/^(GET|HEAD|OPTIONS) /.test(r.route))
@@ -34,7 +34,7 @@ export function Single({ app, mode, turns, onMode, onChange, onClose }: { app: s
       <input type="checkbox" checked={!!r.settings?.single} onChange={() => void toggle(r)} className="h-4 w-4 shrink-0 accent-accent" />
       <span className="min-w-0 flex-1 break-all"><Mono>{r.route}</Mono></span>
     </label>
-      {turns && r.settings?.single && (
+      {r.settings?.single && (
         <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-3">
           <input type="checkbox" checked={!!r.settings.parallel} onChange={() => void save(r, { parallel: !r.settings?.parallel })} className="h-3.5 w-3.5 accent-accent" />
           {tr('Menos integraciones', 'Except integrations')}
@@ -52,25 +52,23 @@ export function Single({ app, mode, turns, onMode, onChange, onClose }: { app: s
         <Part label={tr('Estado', 'Status')}>
           <Segmented small label={tr('Estado', 'Status')} options={MODES} value={mode} onChange={onMode} />
         </Part>
-        {turns && (
-          <Part label={tr('El turno', 'The turn')}>
-            {line(
-              tr('Uno por', 'One per'),
-              tr('Con Cliente, lo que haga una persona hace esperar a toda la gente de su cliente.', 'With Customer, what one person does makes everyone in their customer wait.'),
-              <Segmented small label={tr('Uno por', 'One per')} options={[['user', tr('Usuario', 'User')], ['customer', tr('Cliente', 'Customer')]]} value={turns.by} onChange={(by) => void turn({ by })} />,
-            )}
-            {line(
-              tr('Vale en', 'Applies to'),
-              tr('En todas: un pago también hace esperar un retiro. En cada ruta: solo espera lo que va a la misma.', 'All: a payment also makes a withdrawal wait. Each route: only what goes to the same one waits.'),
-              <Segmented small label={tr('Vale en', 'Applies to')} options={[['each', tr('Cada ruta', 'Each route')], ['all', tr('Todas juntas', 'All together')]]} value={turns.shared ? 'all' : 'each'} onChange={(v) => void turn({ shared: v === 'all' })} />,
-            )}
-            {line(
-              tr('Segundos después de responder', 'Seconds after the answer'),
-              tr('Contra el doble toque. Si la app nunca responde, el turno se libera a los 60 segundos. Las integraciones (limits.parallel) no esperan estos segundos.', 'Against double taps. If the app never answers, the turn is freed after 60 seconds. Integrations (limits.parallel) do not wait these seconds.'),
-              <NumberField key={turns.linger} label={tr('Segundos después de responder', 'Seconds after the answer')} value={turns.linger || null} min={0} max={59} placeholder="0" className="!w-[72px]" onSave={(n) => void turn({ linger: n ?? 0 })} />,
-            )}
-          </Part>
-        )}
+        <Part label={tr('El turno', 'The turn')}>
+          {line(
+            tr('Uno por', 'One per'),
+            tr('Con Cliente, lo que haga una persona hace esperar a toda la gente de su cliente.', 'With Customer, what one person does makes everyone in their customer wait.'),
+            <Segmented small label={tr('Uno por', 'One per')} options={[['user', tr('Usuario', 'User')], ['customer', tr('Cliente', 'Customer')]]} value={turns.by} onChange={(by) => void turn({ by })} />,
+          )}
+          {line(
+            tr('Vale en', 'Applies to'),
+            tr('En todas: un pago también hace esperar un retiro. En cada ruta: solo espera lo que va a la misma.', 'All: a payment also makes a withdrawal wait. Each route: only what goes to the same one waits.'),
+            <Segmented small label={tr('Vale en', 'Applies to')} options={[['each', tr('Cada ruta', 'Each route')], ['all', tr('Todas juntas', 'All together')]]} value={turns.shared ? 'all' : 'each'} onChange={(v) => void turn({ shared: v === 'all' })} />,
+          )}
+          {line(
+            tr('Segundos después de responder', 'Seconds after the answer'),
+            tr('Contra el doble toque. Si la app nunca responde, el turno se libera a los 60 segundos. Las integraciones (limits.parallel) no esperan estos segundos.', 'Against double taps. If the app never answers, the turn is freed after 60 seconds. Integrations (limits.parallel) do not wait these seconds.'),
+            <NumberField key={turns.linger} label={tr('Segundos después de responder', 'Seconds after the answer')} value={turns.linger || null} min={0} max={59} placeholder="0" className="!w-[72px]" onSave={(n) => void turn({ linger: n ?? 0 })} />,
+          )}
+        </Part>
         <Part label={tr('En qué rutas', 'On which routes')}>
           {chosen.map(row)}
           <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar una ruta', 'Search a route')} value={q} onChange={(e) => setQ(e.target.value)} />

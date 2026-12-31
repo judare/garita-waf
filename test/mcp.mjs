@@ -25,7 +25,7 @@ const app = await listen(5852, (req, res) => { req.resume(); res.writeHead(200).
 
 const BASE = "http://127.0.0.1:5850";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5850"\ndata_dir="${dir}/cloud"\nurl="${BASE}"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5851/"\n[reputation]\nabuseipdb=""\nipsum=""\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5850"\ndata_dir="${dir}/cloud"\nurl="${BASE}"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5851/"\n[reputation]\nabuseipdb=""\nipsum=""\n[location]\ncloudflare=""\napple=""\nstarlink=""\n`);
 const home = join(dir, "uno");
 mkdirSync(home);
 const project = (id, name, host) => `[[apps]]\nid="${id}"\nname="${name}"\nhosts=["${host}"]\nupstream="127.0.0.1:5852"\n`;

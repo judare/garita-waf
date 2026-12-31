@@ -49,7 +49,7 @@ const short = (title: string) => /^([^:]{4,}): /.exec(title)?.[1] ?? title
 /** Cuánto le suma cada regla activa a una solicitud, de la más lenta a la más rápida. */
 export function Performance({ rules, onClose }: { rules: Rules; onClose: () => void }) {
   const costs = rules.costs
-  const ready = !!costs?.requests
+  const ready = costs.requests > 0
   const rows = ready ? rowsOf(rules) : []
   const sum = rows.reduce((all, r) => all + r.ns, 0)
   const most = rows[0]?.ns || 1
@@ -59,7 +59,7 @@ export function Performance({ rules, onClose }: { rules: Rules; onClose: () => v
         <Status
           loading={false}
           error={null}
-          empty={costs ? tr('Aún no hay solicitudes medidas', 'No requests measured yet') : tr('Actualiza Garita en el servidor para medirlas', 'Update Garita on the server to measure them')}
+          empty={tr('Aún no hay solicitudes medidas', 'No requests measured yet')}
         />
       ) : (
         <>

@@ -8,7 +8,7 @@ use crate::{
     audit::Author,
     config::{Cloud, Config},
     engine::Engine,
-    geo::PLACES,
+    geo::{AREAS, PLACES},
     reputation,
     store::{now, replace},
     wire::{LARGEST, LESSONS, OFFERS, Order, REPUTATION, Said, Score},
@@ -343,12 +343,9 @@ async fn line(cloud: &Cloud, key: &str, me: &str, data: &Path) -> Result<(), Err
                         }
                     }
                     Ok(Order::Places(all)) => {
-                        // el WAF lo lee de ahí, y le queda si se cae el cloud
-                        let text = serde_json::to_vec(&all).unwrap_or_default();
-                        if let Err(e) = replace(&data.join(PLACES), &text) {
-                            eprintln!("{}", serde_json::json!({ "level": "error", "msg": format!("países corregidos: {e}") }));
-                        }
+                        keep(&data.join(PLACES), &all);
                     }
+                    Ok(Order::Areas(all)) => keep(&data.join(AREAS), &*all),
                     // de un cloud más nuevo
                     Err(_) => {}
                 }
@@ -389,4 +386,18 @@ fn waiting(data: &Path) -> Option<(String, Alert)> {
         }
     }
     None
+}
+
+/// Lo que corrige el cloud: el WAF lo lee de ahí, y le queda si se cae. Lo que no cambió no se toca: lo volvería a leer.
+fn keep(path: &Path, all: &impl serde::Serialize) {
+    let text = serde_json::to_vec(all).unwrap_or_default();
+    if fs::read(path).is_ok_and(|old| old == text) {
+        return;
+    }
+    if let Err(e) = replace(path, &text) {
+        eprintln!(
+            "{}",
+            serde_json::json!({ "level": "error", "msg": format!("países corregidos: {e}") })
+        );
+    }
 }

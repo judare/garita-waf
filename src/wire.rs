@@ -1,9 +1,13 @@
 //! Lo que se dicen el agente y el cloud, por la conexión que abre el agente. El cloud pregunta lo que el panel quiere
 //! ver o cambiar, y lo que el agente contesta pasa derecho a quien preguntó: no se guarda.
 
-use crate::{alerts::Alert, geo::Fixed};
+use crate::{
+    alerts::Alert,
+    geo::{Area, Fixed},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 /// Lo que cabe en un mensaje: una descarga de ataques es lo más grande.
 pub const LARGEST: usize = 32 * 1024 * 1024;
@@ -30,6 +34,8 @@ pub enum Order {
     Reputation(Score),
     /// Todas las redes con el país corregido: al conectar y cuando cambian. Un agente viejo no hace nada con esto
     Places(Vec<Fixed>),
+    /// Las listas de quien reparte sus IP entre países, enteras: al conectar y cuando cambian
+    Areas(Arc<Vec<Area>>),
 }
 
 /// Del agente al cloud.

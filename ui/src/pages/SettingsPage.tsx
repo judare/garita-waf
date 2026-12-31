@@ -19,7 +19,7 @@ const TABS = [
 export function SettingsPage({ part, agent, project, home, reload, onLeave }: { /** `/app/<servidor>/tienda/configuracion/<pestaña>` */ part: string; agent: Agent; project: Project; home: Home; reload: () => Promise<void>; onLeave: () => void }) {
   // los avisos son del servidor, y los maneja su dueño
   // el código ve cada solicitud en claro: también es solo de su dueño
-  const fits = (id: string) => (id === 'avisos' ? !agent.owner : id === 'codigo' ? !agent.owner && !!project.on_failure && project.proxied : id === 'memoria' ? !!project.on_failure && canEdit() : true)
+  const fits = (id: string) => (id === 'avisos' ? !agent.owner : id === 'codigo' ? !agent.owner && project.proxied : id === 'memoria' ? canEdit() : true)
   const tabs = TABS.filter(([id]) => fits(id))
   const tab = tabs.find(([id]) => id === part)?.[0] ?? 'proyecto'
   return (
@@ -45,7 +45,7 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
               </Prop>
             </dl>
             <p className="pt-2.5 text-[12.5px] leading-5 text-ink-3">{tr('El nombre y los dominios se cambian en el archivo del proyecto, en su servidor.', "The name and domains are changed in the project's file, on its server.")}</p>
-            {project.on_failure && project.proxied && <Decides project={project} reload={reload} />}
+            {project.proxied && <Decides project={project} reload={reload} />}
           </>
         )}
         {tab === 'equipo' && (
@@ -85,7 +85,7 @@ function Decides({ project: p, reload }: { project: Project; reload: () => Promi
             </>
           }
         >
-          <Segmented small label={tr('Si algo falla', 'If something fails')} options={FAILS} value={p.on_failure ?? 'pass'} onChange={(on_failure) => void set({ on_failure })} />
+          <Segmented small label={tr('Si algo falla', 'If something fails')} options={FAILS} value={p.on_failure} onChange={(on_failure) => void set({ on_failure })} />
         </Setting>
         {p.identity && (
           <Setting
@@ -96,7 +96,7 @@ function Decides({ project: p, reload }: { project: Project; reload: () => Promi
               </>
             }
           >
-            <Segmented small label={tr('A quién se lleva el bloqueo', 'Who the block takes')} options={REACH} value={p.block_reach ?? 'user'} onChange={(block_reach) => void set({ block_reach })} />
+            <Segmented small label={tr('A quién se lleva el bloqueo', 'Who the block takes')} options={REACH} value={p.block_reach} onChange={(block_reach) => void set({ block_reach })} />
           </Setting>
         )}
       </Locked>

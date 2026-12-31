@@ -405,7 +405,12 @@ impl Server {
                 _ => None,
             };
             let corrected = cloud.clone();
-            let places = move || Order::Places(corrected.places.all());
+            let places = move || {
+                [
+                    Order::Places(corrected.places.all()),
+                    Order::Areas(corrected.areas.all()),
+                ]
+            };
             cloud.users.seen(std::slice::from_ref(&id), None);
             (cloud.hub)
                 .serve(&id, (instance, version, ip), io, alert, about_ip, places)
@@ -729,7 +734,7 @@ impl Server {
         let places: Vec<_> = places
             .map(|f| json!({ "ip": crate::ip::show(&f.net), "cc": f.cc }))
             .collect();
-        Ok(json!({ "places": places }))
+        Ok(json!({ "places": places, "lists": cloud.areas.told() }))
     }
 
     /// Lo que se aprende de los honeypots: quien revisa lo publica, y quien administra un proyecto lo acepta.

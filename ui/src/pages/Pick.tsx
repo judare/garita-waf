@@ -64,8 +64,8 @@ export function Pick(p: { home: Home; reload: () => Promise<void>; onPick: (agen
 }
 
 /** Cómo le fue en el día, sin la hora de ahora: va a medias y siempre parecería una caída. */
-function Pulse({ hours }: { hours?: number[] }) {
-  const all = hours?.slice(0, -1) ?? []
+function Pulse({ hours }: { hours: number[] }) {
+  const all = hours.slice(0, -1)
   const top = Math.max(...all)
   if (!(top > 0)) return null
   const line = all.map((n, i) => `${i ? 'L' : 'M'}${((i * 88) / (all.length - 1)).toFixed(1)} ${(25 - (n / top) * 22).toFixed(1)}`).join('')

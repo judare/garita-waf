@@ -1070,7 +1070,7 @@ export const NameInput = ({ label, value, autoFocus, onChange }: { label: string
 )
 
 /** Escoger de una lista larga: lo elegido, con su equis, y un menú para agregar. */
-export function PickMany(p: { label: string; add: string; value: string; options: Option[]; icon?: (value: string) => ReactNode; name?: (value: string) => string; several: boolean; onChange: (value: string) => void }) {
+export function PickMany(p: { label: string; add: string; value: string; options: Option[]; icon?: (value: string) => ReactNode; name?: (value: string) => string; onChange: (value: string) => void }) {
   const on = many(p.value)
   const left = p.options.filter(([v]) => !on.includes(v))
   return (
@@ -1083,7 +1083,7 @@ export function PickMany(p: { label: string; add: string; value: string; options
           </span>
         </Chip>
       ))}
-      {left.length > 0 && <TextMenu filled={!on.length} label={on.length ? (p.several ? p.add : tr('Cambiar', 'Change')) : p.label} icon={p.icon} value="" options={left} onChange={(v) => p.onChange((p.several ? [...on, v] : [v]).join('\n'))} />}
+      {left.length > 0 && <TextMenu filled={!on.length} label={on.length ? p.add : p.label} icon={p.icon} value="" options={left} onChange={(v) => p.onChange([...on, v].join('\n'))} />}
     </div>
   )
 }

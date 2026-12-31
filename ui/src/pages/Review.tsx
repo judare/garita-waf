@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, type Fault } from '../api'
-import { ago, COUNTRIES, country, plural } from '../format'
+import { ago, COUNTRIES, country, number, plural } from '../format'
 import { act, Field, Flag, Heading, Hint, List, Mono, Part, Row, Sheet, Status, TextButton, TextMenu, toast, useLoad } from '../kit'
 import { codeFrom, type Lesson, type Suggestion } from '../honeypot'
 import { tr } from '../lang'
@@ -65,7 +65,7 @@ export function Review() {
 
 /** Lo que la base de ubicación pone en otro país: se corrige una vez, para todos los servidores. */
 function Places() {
-  const { value, error, reload } = useLoad<{ places: { ip: string; cc: string }[] }>('places', {})
+  const { value, error, reload } = useLoad<{ places: { ip: string; cc: string }[]; lists: { name: string; nets: number; at: number }[] }>('places', {})
   const [ip, setIp] = useState('')
   const set = async (net: string, cc: string | null) => {
     // el atlas pesa: se baja solo si hace falta
@@ -87,6 +87,7 @@ function Places() {
       {!value ? (
         <Status loading error={error} empty={null} />
       ) : (
+        <>
         <List>
           {value.places.map((p) => (
             <Row key={p.ip}>
@@ -97,6 +98,23 @@ function Places() {
             </Row>
           ))}
         </List>
+        {value.lists.length > 0 && (
+          <div className="pt-6">
+            <span className="flex items-center gap-1 pb-2">
+              <Heading>{tr('Listas automáticas', 'Automatic lists')}</Heading>
+              <Hint label={tr('Listas automáticas', 'Automatic lists')}>{tr('Estas redes reparten sus IP entre países y publican dónde está cada una. Se revisan cada 6 horas y le llegan a todos los servidores. Lo que corrijas arriba manda sobre ellas.', 'These networks spread their IPs across countries and publish where each one is. They are checked every 6 hours and reach every server. What you correct above wins over them.')}</Hint>
+            </span>
+            <List>
+              {value.lists.map((l) => (
+                <Row key={l.name}>
+                  <span className="min-w-0 flex-1 truncate text-[14px]">{l.name}</span>
+                  <span className="text-[13px] text-ink-3">{l.at ? <>{tr(`${number(l.nets)} redes`, `${number(l.nets)} networks`)} · {ago(l.at)}</> : tr('Sin descargar', 'Not downloaded')}</span>
+                </Row>
+              ))}
+            </List>
+          </div>
+        )}
+        </>
       )}
     </section>
   )

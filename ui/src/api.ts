@@ -168,7 +168,7 @@ export type Me = {
   at: number
   /** Códigos de respaldo que quedan; `null` = sin verificación en dos pasos */
   mfa: number | null
-  sessions: { /** Un cloud anterior no lo dice */ id?: string; at: number; ip: string; agent: string; this: boolean }[]
+  sessions: { id: string; at: number; ip: string; agent: string; this: boolean }[]
 }
 export type Project = {
   id: string
@@ -182,24 +182,24 @@ export type Project = {
   photo?: boolean
   hosts: string[]
   proxied: boolean
-  /** Tiene prendido el honeypot; un agente anterior a la 1.11.0 no lo dice */
-  honeypot?: boolean
+  /** Tiene prendido el honeypot */
+  honeypot: boolean
   /** No guarda la IP ni la ubicación de quien visita */
   private: boolean
   mode: Mode
   body: Mode
   flood_per_minute: number
-  /** Por quién se cuentan; un agente anterior a la 1.17.0 no lo manda: por IP */
-  flood_by?: FloodBy
-  /** Qué se hace si falla su código o no se sabe de quién es la sesión, y a quién se lleva el bloqueo de una IP. Un agente anterior a la 1.14.0 no los manda */
-  on_failure?: 'pass' | 'reject'
-  block_reach?: 'user' | 'customer'
-  /** Tamaño máximo del cuerpo; `null` = sin límite. Un agente anterior a la 1.2.0 no lo manda */
-  max_mb?: number | null
+  /** Por quién se cuentan */
+  flood_by: FloodBy
+  /** Qué se hace si falla su código o no se sabe de quién es la sesión, y a quién se lleva el bloqueo de una IP. */
+  on_failure: 'pass' | 'reject'
+  block_reach: 'user' | 'customer'
+  /** Tamaño máximo del cuerpo; `null` = sin límite. */
+  max_mb: number | null
   /** Cómo va la ruta que dice de quién es cada sesión; `null` si no tiene */
   identity: { asked: number; failed: number; failing: boolean; message: string | null } | null
-  /** `hours`: solicitudes en cada una de las 24; un agente anterior a la 1.11.1 no las manda */
-  day: Traffic & { errors: number; hours?: number[] }
+  /** `hours`: solicitudes en cada una de las 24 */
+  day: Traffic & { errors: number; hours: number[] }
 }
 /** Lo que corre alrededor de cada solicitud. */
 export type ProjectCode = { /** Un sitio estático no puede */ fits: boolean; code: { text: string; on: boolean; at: number } | null; failing: (Fault & { count: number; at: number }) | null; secrets: string[] }
@@ -329,8 +329,8 @@ export type Custom = {
   /** `null` si el código se escribió a mano */
   conditions: Conditions | null
   mode: Mode
-  /** También para los de confianza; un agente anterior a la 1.16.0 no lo dice */
-  trusted?: boolean
+  /** También para los de confianza */
+  trusted: boolean
   count: number
   failing: (Fault & { count: number; at: number }) | null
 }
@@ -341,7 +341,7 @@ export type Trial = {
   faults: number
   last: Fault | null
 }
-export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez */ single: string[]; /** Cómo se turnan; un agente anterior a la 1.16.0 no lo dice */ turns?: Turns; /** Minutos que dura un bloqueo según lo grave que fue; 0 = definitivo. Un agente anterior a la 1.18.0 no lo dice */ bans?: Record<Severity, number>; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Las que contesta el honeypot; un agente viejo no lo dice */ honeypot?: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo; un agente viejo no lo dice */ strikes_body?: Amount; /** De esos, los inconfundibles; un agente viejo no lo dice */ strikes_sure?: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea; un agente viejo no lo dice */ reputation?: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Las funciones del código del proyecto; `null` si no tiene o está apagado. Un agente anterior a la 1.15.0 no lo dice */ code?: Functions | null; /** Nanosegundos que suma cada regla a una solicitud; un agente viejo no lo dice */ costs?: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
+export type Rules = { rules: Rule[]; custom: Custom[]; countries: string[]; countries_only: boolean; networks: string[]; /** Rutas con una solicitud a la vez */ single: string[]; /** Cómo se turnan */ turns: Turns; /** Minutos que dura un bloqueo según lo grave que fue; 0 = definitivo */ bans: Record<Severity, number>; /** Rutas falsas: quien pida una queda bloqueado */ traps: string[]; /** Las que contesta el honeypot */ honeypot: string[]; /** Ataques dudosos en una hora que bloquean una IP */ strikes: Amount; /** Los que llegan en el cuerpo */ strikes_body: Amount; /** De esos, los inconfundibles */ strikes_sure: Amount; /** Si el servicio responde, y desde cuánto se rechaza o se bloquea */ reputation: { online: boolean; deny: Amount; deny_reports: Amount; block: Amount; block_reports: Amount }; /** Las funciones del código del proyecto; `null` si no tiene o está apagado */ code: Functions | null; /** Nanosegundos que suma cada regla a una solicitud */ costs: { requests: number; since: number | null; ns: Record<string, number> }; /** Datos de la cuenta que manda la app; `null` si no tiene la ruta */ fields: string[] | null }
 /** Quién espera a quién, si el turno es uno para todas las rutas, y los segundos que sigue ocupado después de responder */
 export type Turns = { by: 'user' | 'customer'; shared: boolean; linger: number }
 export type Severity = 'low' | 'medium' | 'high' | 'critical'
@@ -355,9 +355,7 @@ export type Rule = {
   instant?: boolean
   mode: Mode
   count: number
-  /** Cuántos días bloquea; `null` = definitivo. Un agente viejo no lo dice */
-  days?: number | null
-  /** Un agente anterior a la 1.18.0 no lo dice */
+  /** Solo las que bloquean: qué tan grave es, y de ahí cuánto dura (`bans`) */
   severity?: Severity
   /** Solo el exceso: solicitudes por minuto */
   limit?: number

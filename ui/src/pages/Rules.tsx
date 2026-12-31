@@ -53,8 +53,8 @@ const LATE = MODES.filter(([m]) => m !== 'deny')
 const QUIET = MODES.filter(([m]) => !stops(m))
 
 /** Cuánto dura el bloqueo de una regla. */
-const lastsWith = (bans: Data['bans']) => (r: Pick<Rule, 'days' | 'severity'>) => {
-  const minutes = bans && r.severity ? bans[r.severity] : r.days === null ? 0 : r.days && r.days * 1440
+const lastsWith = (bans: Data['bans']) => (r: Pick<Rule, 'severity'>) => {
+  const minutes = r.severity && bans[r.severity]
   return minutes === undefined ? '' : minutes ? tr(`El bloqueo dura ${lapse(minutes)}`, `The block lasts ${lapse(minutes)}`) : tr('El bloqueo es definitivo', 'The block is permanent')
 }
 const also = (...parts: (string | undefined)[]) => parts.filter(Boolean).join('. ')
@@ -72,14 +72,14 @@ const BODY_LINE = tr('Ataques en los datos enviados', 'Attacks in the data sent'
 const TIMES_LINE = tr('Cuánto dura un bloqueo', 'How long a block lasts')
 const ERRORS_LINE = tr('Muchos errores de una IP', 'Many errors from one IP')
 /** Todas, con su nombre, para buscarlas. */
-export function findable({ rules, custom, bans }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
+export function findable({ rules, custom }: Data, p: Project): { icon: string; title: string; about?: string; at: RulePlace }[] {
   const lines = rules.filter((r) => ['flood', 'scan', 'size', 'fields', 'country', 'network', 'reputation', 'origin', 'identity', 'behavior', 'bot', 'honeypot'].includes(r.kind))
   const inside = rules.filter((r) => !lines.includes(r) && r.kind !== 'errors')
   return [
     ...custom.map((c) => ({ icon: 'custom', title: c.name, about: tr('Tuya', 'Yours'), at: { custom: c.id } })),
     { icon: 'url', title: URL_LINE, at: { line: URL_LINE } },
     ...(p.proxied ? [{ icon: 'body', title: BODY_LINE, at: { line: BODY_LINE } }] : []),
-    ...(bans ? [{ icon: 'duration', title: TIMES_LINE, at: { line: TIMES_LINE } }] : []),
+    { icon: 'duration', title: TIMES_LINE, at: { line: TIMES_LINE } },
     ...lines.map((r) => ({ icon: r.kind === 'origin' ? r.id : r.kind, title: r.about, at: { line: r.about } })),
     ...(rules.some((r) => r.kind === 'errors') ? [{ icon: 'errors', title: ERRORS_LINE, about: '401 · 403 · 500', at: { kind: 'errors' } }] : []),
     ...[...new Set(inside.map((r) => r.kind))].map((kind) => ({ icon: kind, title: kindName(kind), about: tr('Tipo de ataque', 'Attack type'), at: { kind } })),
@@ -188,10 +188,10 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
   const { bans } = value
   const lasts = lastsWith(bans)
   // sin la ruta que dice de quién es cada sesión solo se puede por IP
-  const counts = !!p.identity && p.flood_by !== undefined
+  const counts = !!p.identity
   const strict = rules.filter((r) => r.kind === open && r.strict)
   const after = (n: number) => (n === 1 ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : tr(`Bloquea la IP a las ${n} en una hora`, `Blocks the IP after ${n} in an hour`))
-  const inBody = value.strikes_body?.value ?? 10
+  const inBody = value.strikes_body.value
   const blocksAt =
     value.strikes.value === inBody ? after(inBody) : `${after(value.strikes.value)}; ${tr(`en los datos enviados, ${inBody === 1 ? 'a la primera' : `a las ${inBody}`}`, `in the data sent, ${inBody === 1 ? 'the first time' : `after ${inBody}`}`)}`
   /** Un tipo, con todas sus reglas adentro. */
@@ -328,8 +328,8 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             icon="reputation"
             title={r.about}
             detail={also(tr('Le pregunta a Garita qué tan mala es cada IP que llega, y la rechaza o la bloquea desde el puntaje y los reportes que pongas', 'Asks Garita how bad each arriving IP is, and rejects or blocks it from the score and reports you set'), lasts(r))}
-            more={r.mode === 'off' || !value.reputation ? tr('Umbrales', 'Thresholds') : r.mode === 'block' ? tr(`Rechaza en ${value.reputation.deny.value}, bloquea en ${value.reputation.block.value}`, `Rejects at ${value.reputation.deny.value}, blocks at ${value.reputation.block.value}`) : tr(`Desde ${value.reputation.deny.value}`, `From ${value.reputation.deny.value}`)}
-            warning={r.mode !== 'off' && value.reputation?.online === false ? tr('El servicio no responde: por ahora todas pasan', 'The service is not answering: for now, everyone gets in') : undefined}
+            more={r.mode === 'off' ? tr('Umbrales', 'Thresholds') : r.mode === 'block' ? tr(`Rechaza en ${value.reputation.deny.value}, bloquea en ${value.reputation.block.value}`, `Rejects at ${value.reputation.deny.value}, blocks at ${value.reputation.block.value}`) : tr(`Desde ${value.reputation.deny.value}`, `From ${value.reputation.deny.value}`)}
+            warning={r.mode !== 'off' && !value.reputation.online ? tr('El servicio no responde: por ahora todas pasan', 'The service is not answering: for now, everyone gets in') : undefined}
             onOpen={() => setFame(true)}
             count={r.count} onCount={() => find({ rule: r.id })}
             mode={r.mode}
@@ -344,7 +344,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             detail={also(
               r.detail ??
                 (r.limit !== undefined
-                  ? (p.flood_by ?? 'ip') === 'ip'
+                  ? p.flood_by === 'ip'
                     ? tr('Solicitudes de una IP en un minuto', 'Requests from one IP in a minute')
                     : tr(`Solicitudes de un ${inText(p.flood_by)} en un minuto, sumando sus IP. Sin sesión, por IP`, `Requests from one ${inText(p.flood_by)} in a minute, adding up its IPs. With no session, by IP`)
                   : r.size
@@ -401,29 +401,25 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
         </Table>
       )}
 
-      {(honey || bans) && (
-        <Table title={tr('Después de bloquear', 'After blocking')}>
-          {bans && (
-            <Line
-              icon="duration"
-              title={TIMES_LINE}
-              detail={tr('Según lo grave que fue: leve, media, alta o crítica', 'By how serious it was: low, medium, high or critical')}
-              more={SEVERITIES.map(([s]) => lapse(bans[s])).join(' · ')}
-              onOpen={() => setTiming(true)}
-              end={null}
-            />
-          )}
-          {honey && <Line
-            icon="honeypot"
-            title={honey.about}
-            detail={tr('Le sigue la corriente a toda IP bloqueada, a los ataques claros y a la mala reputación con respuestas inventadas, para ver qué buscan. A tu app no le llega nada', 'Plays along with every blocked IP, clear attack and badly reputed IP using made-up answers, to see what they are after. Nothing reaches your app')}
-            more={honey.mode === 'off' ? tr('Qué hace', 'What it does') : value.honeypot?.length ? plural(value.honeypot.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
-            onOpen={() => setLure(true)}
-            end={<ModeMenu label={honey.about} value={honey.mode} options={[['block', tr('Prendido', 'On')], ['off', tr('Apagado', 'Off')]]} onChange={(m) => (honey.mode === 'off' && setLure(true), void setRules([honey], m))} />}
-          />}
-          {honey && honey.mode !== 'off' && <div className="-ml-2.5 pt-1"><TextButton tone="accent" onClick={onHoneypot}>{tr('Ver quién ha caído', 'See who fell for it')}</TextButton></div>}
-        </Table>
-      )}
+      <Table title={tr('Después de bloquear', 'After blocking')}>
+        <Line
+          icon="duration"
+          title={TIMES_LINE}
+          detail={tr('Según lo grave que fue: leve, media, alta o crítica', 'By how serious it was: low, medium, high or critical')}
+          more={SEVERITIES.map(([s]) => lapse(bans[s])).join(' · ')}
+          onOpen={() => setTiming(true)}
+          end={null}
+        />
+        {honey && <Line
+          icon="honeypot"
+          title={honey.about}
+          detail={tr('Le sigue la corriente a toda IP bloqueada, a los ataques claros y a la mala reputación con respuestas inventadas, para ver qué buscan. A tu app no le llega nada', 'Plays along with every blocked IP, clear attack and badly reputed IP using made-up answers, to see what they are after. Nothing reaches your app')}
+          more={honey.mode === 'off' ? tr('Qué hace', 'What it does') : value.honeypot.length ? plural(value.honeypot.length, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Elegir rutas', 'Choose routes')}
+          onOpen={() => setLure(true)}
+          end={<ModeMenu label={honey.about} value={honey.mode} options={[['block', tr('Prendido', 'On')], ['off', tr('Apagado', 'Off')]]} onChange={(m) => (honey.mode === 'off' && setLure(true), void setRules([honey], m))} />}
+        />}
+        {honey && honey.mode !== 'off' && <div className="-ml-2.5 pt-1"><TextButton tone="accent" onClick={onHoneypot}>{tr('Ver quién ha caído', 'See who fell for it')}</TextButton></div>}
+      </Table>
 
       {brain && (
         <Table title={tr('Comportamiento', 'Behavior')}>
@@ -473,18 +469,16 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           icon="body"
           title={tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP')}
           detail={tr('En una hora, en formularios, JSON y archivos. Si tu app recibe código o texto libre, como un chat, un número bajo puede bloquear a alguien que solo lo pegó', 'Within an hour, in forms, JSON and files. If your app takes code or free text, like a chat, a low number can block someone who only pasted it')}
-          number={amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body ?? null })}
-          end={value.strikes_body ? <span className="w-[126px] max-sm:w-[114px]" /> : <span className="text-right text-[13px] text-ink-3">{tr('10 · Para cambiarlo, actualiza Garita en el servidor', '10 · To change it, update Garita on the server')}</span>}
+          number={amount({ id: 'strikes-body', about: tr('Ataques en los datos antes de bloquear la IP', 'Attacks in the data before blocking the IP'), amount: value.strikes_body })}
+          end={<span className="w-[126px] max-sm:w-[114px]" />}
         />
-        {value.strikes_sure && (
-          <Line
-            icon="body"
-            title={tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP')}
-            detail={tr('En una hora. Con 1 bloquea a la primera, como en la URL. En 100 cuenta igual que los demás', 'Within an hour. With 1 it blocks the first time, as in the URL. At 100 it counts like the rest')}
-            number={amount({ id: 'strikes-body-sure', about: tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP'), amount: value.strikes_sure })}
-            end={<span className="w-[126px] max-sm:w-[114px]" />}
-          />
-        )}
+        <Line
+          icon="body"
+          title={tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP')}
+          detail={tr('En una hora. Con 1 bloquea a la primera, como en la URL. En 100 cuenta igual que los demás', 'Within an hour. With 1 it blocks the first time, as in the URL. At 100 it counts like the rest')}
+          number={amount({ id: 'strikes-body-sure', about: tr('Lo inconfundible en los datos antes de bloquear la IP', 'The unmistakable in the data before blocking the IP'), amount: value.strikes_sure })}
+          end={<span className="w-[126px] max-sm:w-[114px]" />}
+        />
         {kinds.filter((k) => !TOOLS.includes(k)).map(group)}
       </Table>
       {tools.length > 0 && (
@@ -536,10 +530,10 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
         <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Máximo por minuto', 'Limit per minute')}</h2>} onClose={() => setCounting(false)}>
           <Locked>
             <Part label={tr('Se cuenta por', 'Counted by')}>
-              <Segmented small label={tr('Se cuenta por', 'Counted by')} options={FLOOD_BY} value={p.flood_by ?? 'ip'} onChange={(by) => void setFloodBy(by)} />
+              <Segmented small label={tr('Se cuenta por', 'Counted by')} options={FLOOD_BY} value={p.flood_by} onChange={(by) => void setFloodBy(by)} />
             </Part>
             <p className="mt-6 text-[13px] leading-5 text-ink-3">
-              {(p.flood_by ?? 'ip') === 'ip'
+              {p.flood_by === 'ip'
                 ? tr('Quienes comparten una IP comparten el límite. También en el de cada ruta.', "People sharing an IP share the limit. The same goes for each route's.")
                 : p.flood_by === 'user'
                   ? tr('Cada usuario tiene el suyo, use la IP que use, y si se pasa cae él y no la IP. Sin sesión se cuenta por IP. También en el límite de cada ruta.', "Each user has their own, whatever IP they use, and going over it blocks them and not the IP. With no session it is counted by IP. The same goes for each route's limit.")
@@ -548,7 +542,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           </Locked>
         </Sheet>
       )}
-      {timing && bans && <BlockTimes app={app} bans={bans} rules={rules} onChange={() => void reload()} onClose={() => setTiming(false)} />}
+      {timing && <BlockTimes app={app} bans={bans} rules={rules} onChange={() => void reload()} onClose={() => setTiming(false)} />}
       {single && (
         <Single
           app={app}
@@ -559,7 +553,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           onClose={() => setSingle(false)}
         />
       )}
-      {fame && value.reputation && (
+      {fame && (
         <ReputationSheet
           mode={rules.find((r) => r.id === 'reputation')?.mode ?? 'off'}
           limits={value.reputation}
@@ -569,7 +563,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           onClose={() => setFame(false)}
         />
       )}
-      {lure && honey && <HoneypotSheet key={(value.honeypot ?? []).join()} app={app} proxied={p.proxied} mode={honey.mode} routes={value.honeypot ?? []} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
+      {lure && honey && <HoneypotSheet key={value.honeypot.join()} app={app} proxied={p.proxied} mode={honey.mode} routes={value.honeypot} onMode={(m) => void setRules([honey], m)} onChange={() => void reload()} onClose={() => setLure(false)} />}
       {how && <HowItWorks project={p} rules={value} onClose={() => setHow(false)} />}
       {speed && <Performance rules={value} onClose={() => setSpeed(false)} />}
       {odd && <Behavior app={app} onChange={() => void reload()} onStream={onStream} onClose={() => setOdd(false)} />}

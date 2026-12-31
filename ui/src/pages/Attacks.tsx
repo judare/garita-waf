@@ -76,7 +76,6 @@ export function Attacks(p: {
   setSearch: (s: Search) => void
   nameOf: (app: string) => string
   /** El agente entiende un filtro con varias opciones */
-  several: boolean
   onHoneypot: (visit: string) => void
   /** La app dice de quién es cada sesión: también se bloquean usuarios y clientes */
   accounts: boolean
@@ -108,8 +107,6 @@ export function Attacks(p: {
   }, [q, search, setSearch])
 
   const filtered = Object.entries(search).some(([key, value]) => key !== 'logged' && value)
-  // un agente anterior a la 1.1.0 los manda igual
-  const kept = (list: Attack[]) => (search.logged || search.action ? list : list.filter((e) => e.action !== 'monitored'))
   // un bloqueo automático cierra todos los proyectos, pero se lista donde pasó. Al buscar una IP exacta sale
   // aunque venga de otro: es como se averigua por qué alguien no puede entrar, y se le abre
   const blocks = (held?.blocks ?? []).filter((b) => b.app === app || b.ip === search.q.trim())
@@ -122,7 +119,7 @@ export function Attacks(p: {
     const alone = blocks.filter((b) => b.at >= since && fits(b, search) && !list.some((e) => caused(e, b)))
     // lo guardado antes trae la misma cuenta una vez por cada IP: se muestra la primera de cada hora
     const seen = new Set<string>()
-    const once = kept(list).filter((e) => {
+    const once = list.filter((e) => {
       if (e.kind !== 'identity' || !e.who?.userId || e.action === 'blocked') return true
       const key = [e.rule, e.action, e.who.userId, Math.floor(e.at / HOUR)].join('\n')
       return !seen.has(key) && seen.add(key)
@@ -288,7 +285,6 @@ export function Attacks(p: {
       {choosing && (
         <Choose
           search={search}
-          several={p.several}
           counts={{ kind: counted('kind'), action: results, cc: countries, isp: isps, net: nets }}
           onPick={pick}
           onClear={() => setSearch({ ...ANYTHING, q, logged: search.logged })}
@@ -301,11 +297,11 @@ export function Attacks(p: {
 }
 
 /** Los de un mismo tipo se suman entre sí, y cada tipo le quita a los demás; tocar el que ya está lo quita. Cada opción dice cuántos quedarían. */
-function Choose({ search, several, counts, onPick, onClear, onClose }: { search: Search; several: boolean; counts: Record<Facet, Count[]>; onPick: (key: Picked, value: string) => void; onClear: () => void; onClose: () => void }) {
+function Choose({ search, counts, onPick, onClear, onClose }: { search: Search; counts: Record<Facet, Count[]>; onPick: (key: Picked, value: string) => void; onClear: () => void; onClose: () => void }) {
   const chips = (key: Picked, list: { name: string; count?: number }[], label: (id: string) => string, icon?: (id: string) => ReactNode) => (
     <div className="flex flex-wrap gap-1.5">
       {[...list, ...many(search[key]).filter((v) => !list.some((c) => c.name === v)).map((name) => ({ name, count: 0 }))].map(({ name, count }) => (
-        <Chip key={name} on={many(search[key]).includes(name)} onClick={() => onPick(key, flip(search[key], name, several && key !== 'hours' && name !== NOW && search[key] !== NOW))}>
+        <Chip key={name} on={many(search[key]).includes(name)} onClick={() => onPick(key, flip(search[key], name, key !== 'hours' && name !== NOW && search[key] !== NOW))}>
           <span className="flex items-center gap-1.5">
             {icon?.(name)}
             {label(name)}
@@ -319,7 +315,7 @@ function Choose({ search, several, counts, onPick, onClear, onClose }: { search:
     // un proyecto privado no guarda la IP: no hay por dónde filtrar
     (counts[key].length > 0 || search[key]) && (
       <Part label={label}>
-        <PickMany label={any} add={tr('Agregar', 'Add')} several={several} icon={key === 'cc' ? flagOf : undefined} name={name} value={search[key]} options={counts[key].map((c) => [c.name, name?.(c.name) ?? c.name, c.count])} onChange={(v) => onPick(key, v)} />
+        <PickMany label={any} add={tr('Agregar', 'Add')} icon={key === 'cc' ? flagOf : undefined} name={name} value={search[key]} options={counts[key].map((c) => [c.name, name?.(c.name) ?? c.name, c.count])} onChange={(v) => onPick(key, v)} />
       </Part>
     )
   return (

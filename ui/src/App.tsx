@@ -7,7 +7,7 @@ import { Account, Busy, DropMenu, Logo, MENU_ROW, Solo, Status, Toaster, TextBut
 import { ProjectMenu } from './ProjectMenu'
 import { AccountPage } from './pages/AccountPage'
 import { AccountSheet, type AccountId } from './pages/AccountSheet'
-import { older, pending, UpdateSheet } from './pages/UpdateSheet'
+import { pending, UpdateSheet } from './pages/UpdateSheet'
 import { Attacks } from './pages/Attacks'
 import { AuditPage } from './pages/AuditPage'
 import { Finder } from './pages/Finder'
@@ -203,8 +203,6 @@ function Panel({ onExit }: { onExit: () => void }) {
   const pendingRules = suggested.of === place ? suggested.list : []
   // los filtros son de un proyecto
   const other = (server: string, app: string, tab: Tab) => (setFilters(START), open(server, app, tab, START))
-  // un agente anterior no entiende un filtro con varias opciones
-  const several = !agent.version || !older(agent.version, '1.7.0')
   // de un proyecto privado no se guarda desde dónde llegan
   const hasMap = at.tab === 'trafico' && !project.private
   const nameOf = (other: string) => projects.find((p) => p.id === other)?.name ?? other
@@ -299,14 +297,14 @@ function Panel({ onExit }: { onExit: () => void }) {
           </div>
         )}
         {at.tab === 'trafico' && <TrafficPage project={project} onFind={(f) => toStream(f)} />}
-        {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={filters.stream} onWanted={setWanted} several={several} onRoute={(route) => toRoute(route)} />}
+        {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={filters.stream} onWanted={setWanted} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'rutas' && <Routes project={project} first={route} onFirst={() => setRoute(null)} find={find} onStream={(f) => toStream(f)} />}
-        {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} several={several} onHoneypot={toHoneypot} accounts={!!project.identity} />}
+        {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} onHoneypot={toHoneypot} accounts={!!project.identity} />}
         {at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} reload={load} />}
         {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} onRoute={(route) => toRoute(route)} />}
-        {at.tab === 'auditoria' && <AuditPage app={id} old={!!agent.version && older(agent.version, '1.2.0')} several={several} find={filters.auditoria} setFind={setAudit} />}
+        {at.tab === 'auditoria' && <AuditPage app={id} find={filters.auditoria} setFind={setAudit} />}
         {at.tab === 'configuracion' && <SettingsPage part={at.part} agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
-        {at.tab === 'reglas' && <Rules project={project} agent={agent.id} suggested={pendingRules} onSuggested={() => void askSuggestions()} onHoneypot={() => toHoneypot(null)} onCode={!agent.owner && project.on_failure && project.proxied ? () => goTo(`${agent.id}/${id}/configuracion/codigo`) : undefined} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}
+        {at.tab === 'reglas' && <Rules project={project} agent={agent.id} suggested={pendingRules} onSuggested={() => void askSuggestions()} onHoneypot={() => toHoneypot(null)} onCode={!agent.owner && project.proxied ? () => goTo(`${agent.id}/${id}/configuracion/codigo`) : undefined} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}
       </main>
       {finding && (
         <Finder

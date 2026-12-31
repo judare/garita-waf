@@ -147,7 +147,7 @@ impl Hub {
         io: Upgraded,
         alert: impl Fn(Arc<Line>, String, Alert),
         about_ip: impl Fn(Said) -> Option<Order>,
-        first: impl Fn() -> Order,
+        first: impl Fn() -> [Order; 2],
     ) {
         let limits = WebSocketConfig::default()
             .max_message_size(Some(LARGEST))
@@ -169,7 +169,9 @@ impl Hub {
             before.close();
         }
         // ya está en la lista: lo que cambie desde aquí le llega por su fila
-        line.tell(first()).await;
+        for order in first() {
+            line.tell(order).await;
+        }
         let (mut heard, mut beat) = (Instant::now(), interval(BEAT));
         let (mut minute, mut asked) = (Instant::now(), 0);
         loop {

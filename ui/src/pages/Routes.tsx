@@ -55,7 +55,7 @@ export function Routes({ project, first, onFirst, find, onStream }: {
   find: (s: Partial<Search>) => void
   onStream: (f: Find) => void
 }) {
-  const { value, error, reload } = useLoad<{ routes: Route[]; /** El agente sabe abrir una ruta dentro de lo cerrado */ open?: boolean; /** Y rutas con `{token}` */ slots?: boolean }>('routes', { app: project.id })
+  const { value, error, reload } = useLoad<{ routes: Route[] }>('routes', { app: project.id })
   const trust = useLoad<Trusted>('trusted', { app: project.id })
   const people = trust.value?.groups ?? []
   const [view, setView] = useState<'all' | 'special'>('all')
@@ -100,7 +100,7 @@ export function Routes({ project, first, onFirst, find, onStream }: {
       ...(!canEdit()
         ? []
         : ([
-            ...(value?.open && route !== WHOLE && whole?.access === 'trusted' && s?.access !== 'open'
+            ...(route !== WHOLE && whole?.access === 'trusted' && s?.access !== 'open'
               ? [{ label: tr('Abrir a todo internet', 'Open to the whole internet'), onPick: sure(tr(`¿Abrir ${where} a todo internet? Entrará cualquiera, no solo tus grupos.`, `Open ${where} to the whole internet? Anyone will get in, not only your groups.`), () => change({ access: 'open', groups: [] })) }]
               : []),
             ...(s?.access === 'open' ? [{ label: tr('Dejar de abrirla a todo internet', 'Stop opening it to the whole internet'), onPick: () => change({ access: 'all' }) }] : []),
@@ -145,10 +145,9 @@ export function Routes({ project, first, onFirst, find, onStream }: {
             {tr('Quién entra', 'Who gets in')}
             <span className="block text-[13px] text-ink-3">
               {whole?.access === 'trusted' ? special({ ...NORMAL, access: 'trusted', groups: whole.groups }, people) + (opened ? tr(` · ${plural(opened, 'abierta', 'abiertas')} a todo internet`, ` · ${number(opened)} open to the whole internet`) : '') : tr('Todo internet', 'Everyone')}
-              {!value.open && tr(' · Para cerrar todo menos unas rutas, actualiza Garita en el servidor', ' · To close everything except some routes, update Garita on the server')}
             </span>
           </p>
-          {value.open && <TextButton edits tone="accent" onClick={() => setChoosing(true)}>{tr('Cambiar', 'Change')}</TextButton>}
+          <TextButton edits tone="accent" onClick={() => setChoosing(true)}>{tr('Cambiar', 'Change')}</TextButton>
         </div>
       )}
       <div className="mt-5 flex items-center border-b border-fill/[.09] pb-1">
@@ -196,7 +195,7 @@ export function Routes({ project, first, onFirst, find, onStream }: {
         </div>
       )}
 
-      {choosing && <AccessSheet slots={!!value?.slots} project={project} routes={all} people={people} you={trust.value?.you} onPeople={() => void trust.reload()} onDone={reload} onClose={() => setChoosing(false)} />}
+      {choosing && <AccessSheet project={project} routes={all} people={people} you={trust.value?.you} onPeople={() => void trust.reload()} onDone={reload} onClose={() => setChoosing(false)} />}
       {adding && <Add onAdd={add} onClose={() => setAdding(false)} />}
       {menu && value && <PointMenu at={menu} label={menu.route} items={menuOf(menu.route)} onClose={() => setMenu(null)} />}
       {editing && value && (
@@ -206,7 +205,6 @@ export function Routes({ project, first, onFirst, find, onStream }: {
           project={project}
           people={people}
           you={trust.value?.you}
-          canOpen={!!value?.open}
           onPeople={() => void trust.reload()}
           onSave={(s) => void save(editing, s)}
           onClose={() => setEditing(null)}
@@ -505,7 +503,6 @@ function Editor(p: {
   project: Project
   people: Group[]
   you?: string
-  canOpen: boolean
   onPeople: () => void
   onSave: (s: RouteSettings) => void
   onClose: () => void
@@ -534,7 +531,7 @@ function Editor(p: {
   const access = accessAbove
     ? accessAbove.settings!.access === 'open'
       ? ([['all', tr(`Como ${nameOf(accessAbove)}: todo internet`, `Like ${nameOf(accessAbove)}: everyone`)], ACCESS[1]] as const)
-      : ([['all', tr(`Como ${nameOf(accessAbove)}: solo grupos`, `Like ${nameOf(accessAbove)}: groups only`)], ...(p.canOpen ? [OPEN] : []), ACCESS[1]] as const)
+      : ([['all', tr(`Como ${nameOf(accessAbove)}: solo grupos`, `Like ${nameOf(accessAbove)}: groups only`)], OPEN, ACCESS[1]] as const)
     : s.access === 'open'
       ? [OPEN, ACCESS[1]]
       : ACCESS
@@ -593,7 +590,7 @@ function Editor(p: {
               <Row label={floodLimit(p.project.flood_by)} hint={!s.limit && limitAbove ? tr(`El de ${nameOf(limitAbove)}`, `From ${nameOf(limitAbove)}`) : undefined}>
                 <NumberField key={s.limit} label={floodLimit(p.project.flood_by)} value={s.limit} min={1} placeholder={limitAbove ? number(limitAbove.settings!.limit!) : tr('Sin límite', 'No limit')} onSave={(limit) => set({ limit })} />
               </Row>
-              {p.project.proxied && p.project.max_mb !== undefined && !['GET', 'HEAD', 'OPTIONS'].includes(methodOf(r.route)) && (
+              {p.project.proxied && !['GET', 'HEAD', 'OPTIONS'].includes(methodOf(r.route)) && (
                 <Row
                   label={tr('Tamaño máximo, en MB', 'Largest body, in MB')}
                   hint={s.max_mb ? tr('Lo más grande se rechaza', 'Anything larger is rejected') : sizeAbove ? tr(`El de ${nameOf(sizeAbove)}`, `From ${nameOf(sizeAbove)}`) : tr('El de Reglas', 'From Rules')}

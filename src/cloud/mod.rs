@@ -1,6 +1,7 @@
 //! El cloud: donde se registra la gente, saca la llave de cada agente y abre su panel. Lo que ese panel muestra vive en
 //! el servidor del agente: aquí pasa (`hub.rs`), pero no se guarda. Si el cloud se cae, los agentes protegen igual.
 
+pub mod areas;
 pub mod chat;
 pub mod files;
 pub mod hub;
@@ -17,6 +18,7 @@ pub mod users;
 use crate::{
     geo::Geo,
     store::{HOUR, MINUTE, now},
+    wire::Order,
 };
 use hub::Hub;
 use mail::Mailer;
@@ -66,6 +68,9 @@ pub struct Config {
     /// De dónde salen las listas de IP malas
     #[serde(default)]
     pub reputation: ReputationConfig,
+    /// De dónde salen las listas de quien reparte sus IP entre países (`areas.rs`)
+    #[serde(default)]
+    pub location: LocationConfig,
     /// Los correos de quienes revisan lo que llega de los honeypots y publican reglas para todos (`lessons.rs`). Sin
     /// `mail` nadie confirma su correo: crea esa cuenta antes de abrir el registro
     #[serde(default)]
@@ -86,6 +91,25 @@ impl Default for ReputationConfig {
         Self {
             abuseipdb: from("borestad/blocklist-abuseipdb/main/abuseipdb-s100-7d.ipv4"),
             ipsum: from("stamparm/ipsum/master/ipsum.txt"),
+        }
+    }
+}
+
+/// Cada lista con su dirección (RFC 8805); vacía = no se usa.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LocationConfig {
+    pub cloudflare: String,
+    pub apple: String,
+    pub starlink: String,
+}
+
+impl Default for LocationConfig {
+    fn default() -> Self {
+        Self {
+            cloudflare: "https://api.cloudflare.com/local-ip-ranges.csv".into(),
+            apple: "https://mask-api.icloud.com/egress-ip-ranges.csv".into(),
+            starlink: "https://geoip.starlinkisp.net/feed.csv".into(),
         }
     }
 }
@@ -146,6 +170,7 @@ pub struct Cloud {
     pub reputation: Arc<reputation::Reputation>,
     pub lessons: lessons::Lessons,
     pub places: places::Places,
+    pub areas: areas::Areas,
     pub geo: Geo,
     /// La última versión publicada; `None` mientras no se sepa
     latest: Arc<Mutex<Option<String>>>,
@@ -181,6 +206,7 @@ impl Cloud {
             )),
             lessons: lessons::Lessons::open(&config.data_dir)?,
             places: places::Places::open(&config.data_dir)?,
+            areas: areas::Areas::open(&config.data_dir, &config.location),
             geo: Geo::new(config.geo_db.clone(), &config.data_dir),
             latest: Arc::default(),
             looked: AtomicU64::new(0),
@@ -243,6 +269,24 @@ impl Cloud {
         });
     }
 
+    /// Cada 6 horas, y en su hilo: las listas de ubicación, y lo que cambie, a todos los servidores.
+    fn locate(self: &Arc<Self>) {
+        // al apagarse también hay `tick`, y ya nadie escucha
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if !self.areas.due() {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if me.areas.refresh(|ip| me.geo.base(ip)) {
+                me.geo.correct();
+                runtime.block_on(me.hub.tell_all(&Order::Areas(me.areas.all())));
+            }
+        });
+    }
+
     /// Cada minuto: limpia lo vencido, y avisa quién se apagó o volvió.
     pub fn tick(self: &Arc<Self>) {
         self.users.sweep();
@@ -250,6 +294,7 @@ impl Cloud {
         self.reputation.tick();
         self.lessons.tick();
         self.geo.refresh();
+        self.locate();
         let (mut here, mut gone, mut back) = (vec![], vec![], vec![]);
         // recién prendido, nadie ha alcanzado a conectarse
         let settled = now().saturating_sub(self.since) > AWAY;

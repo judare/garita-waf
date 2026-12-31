@@ -42,7 +42,6 @@ async function flush() {
     const ips = [...set]
     for (let i = 0; i < ips.length && (quiet.get(place) ?? 0) < Date.now(); i += MOST) {
       const some = ips.slice(i, i + MOST)
-      // un agente anterior no sabe de esto
       const said = await api<{ on: boolean; ips: Record<string, Reputation> }>('reputation', { app, ips: some }).catch(() => null)
       if (!said?.on) quiet.set(place, Date.now() + REST)
       else for (const ip of some) known.set(`${place}/${ip}`, { value: said.ips[ip] ?? null, until: Date.now() + (said.ips[ip] ? 600_000 : 20_000) })

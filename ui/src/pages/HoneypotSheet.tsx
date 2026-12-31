@@ -41,8 +41,8 @@ export function HoneypotSheet({ app, proxied, mode, routes, onMode, onChange, on
           </p>
           {!proxied && (
             <p className="flex items-center gap-0.5 text-[12.5px] text-ink-3">
-              {tr('Necesita nginx al día', 'Needs nginx up to date')}
-              <Hint label="nginx">{tr('En un sitio estático contesta nginx. Copia waf.conf, waf-errors.conf y waf-error-page.conf de la versión 1.11.1; con los de antes sigue saliendo el 403.', 'On a static site nginx answers. Copy waf.conf, waf-errors.conf and waf-error-page.conf from version 1.11.1; with the older ones the 403 still shows.')}</Hint>
+              {tr('Necesita sus archivos en nginx', 'Needs its files in nginx')}
+              <Hint label="nginx">{tr('En un sitio estático contesta nginx. Copia waf.conf, waf-errors.conf y waf-error-page.conf de la carpeta deploy/nginx.', 'On a static site nginx answers. Copy waf.conf, waf-errors.conf and waf-error-page.conf from the deploy/nginx folder.')}</Hint>
             </p>
           )}
         </div>

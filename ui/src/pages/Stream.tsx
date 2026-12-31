@@ -53,7 +53,7 @@ const isBad = (r: Live) => r.stopped || !['clean', 'trusted', 'origin'].includes
 const names = (list?: Count[]) => list?.map(({ name }) => ({ name })) ?? []
 
 /** Cada solicitud apenas termina, con su etiqueta. */
-export function Stream({ app, accounts, find, wanted, onWanted, onRoute, several }: {
+export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
   app: string
   /** La app dice de quién es cada sesión */
   accounts: boolean
@@ -63,7 +63,6 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute, several
   /** Abre los ajustes de una ruta */
   onRoute: (route: string) => void
   /** El agente entiende un filtro con varias opciones */
-  several: boolean
 }) {
   const [playing, setPlaying] = useState(true)
   const [list, setList] = useState<Live[] | null>(null)
@@ -190,7 +189,7 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute, several
       {!shown.length && (
         <Status loading={!list} error={null} empty={q || filtered || show !== 'all' ? tr('Nada coincide', 'No matches') : tr('Esperando solicitudes', 'Waiting for requests')} />
       )}
-      {choosing && <Choose app={app} several={several} accounts={accounts} wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
+      {choosing && <Choose app={app} accounts={accounts} wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
       {open && <RequestSheet r={open} app={app} onWanted={onWanted} find={find} onClose={() => setOpen(null)} />}
       {menu && <RowMenu key={menu.r.id} at={menu} app={app} wanted={wanted} onWanted={onWanted} find={find} onOpen={setOpen} onRoute={onRoute} onAccount={(id, block) => setAccount({ id, block })} onClose={() => setMenu(null)} />}
       {account && (account.block ? <BlockAccount app={app} account={account.id} onDone={() => {}} onClose={() => setAccount(null)} /> : <AccountSheet app={app} account={account.id} onStream={(f) => (onWanted(f), setAccount(null))} onChange={() => {}} onClose={() => setAccount(null)} />)}
@@ -246,9 +245,9 @@ function RowMenu(p: {
 const short = (name: string) => (name.length > 26 ? `${name.slice(0, 25)}…` : name)
 
 /** Los de un mismo tipo se suman entre sí, y cada tipo le quita a los demás; tocar el que ya está lo quita. Lo de atrás cambia de una vez. */
-function Choose({ app, several, accounts, wanted, countries, onWanted, onClose }: { app: string; several: boolean; accounts: boolean; wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
+function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: string; accounts: boolean; wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
   const chip = (key: 'device' | 'system' | 'browser' | 'net' | 'method' | 'reply', value: string, icon: ReactNode, label = value) => (
-    <Chip key={value} on={many(wanted[key]).includes(value)} onClick={() => onWanted({ ...wanted, [key]: flip(wanted[key], value, several || key !== 'device') })}>
+    <Chip key={value} on={many(wanted[key]).includes(value)} onClick={() => onWanted({ ...wanted, [key]: flip(wanted[key], value) })}>
       <span className="flex items-center gap-1.5">
         {icon}
         {label}
@@ -262,7 +261,7 @@ function Choose({ app, several, accounts, wanted, countries, onWanted, onClose }
         <Part label="IP">
           <Typed key={`ip ${wanted.ip}`} label="IP" placeholder={tr('Completa, como 203.0.113.7', 'In full, like 203.0.113.7')} value={wanted.ip} onDone={(ip) => onWanted({ ...wanted, ip })} />
         </Part>
-        {accounts && <PickUser app={app} several={several} value={wanted.user ?? ''} onPick={(user) => onWanted({ ...wanted, user })} />}
+        {accounts && <PickUser app={app} value={wanted.user ?? ''} onPick={(user) => onWanted({ ...wanted, user })} />}
         <Part label={tr('VPN y Tor', 'VPN and Tor')}>
           <div className="flex flex-wrap gap-1.5">{NETS.map(([id, label]) => chip('net', id, null, label))}</div>
         </Part>
@@ -283,7 +282,6 @@ function Choose({ app, several, accounts, wanted, countries, onWanted, onClose }
             <PickMany
               label={tr('Todos los países', 'All countries')}
               add={tr('Agregar', 'Add')}
-              several={several}
               icon={flagOf}
               name={country}
               value={wanted.cc ?? ''}
@@ -318,7 +316,7 @@ function Typed({ label, placeholder, value = '', onDone }: { label: string; plac
 }
 
 /** Los de más actividad en 30 días; los demás, buscándolos. */
-function PickUser({ app, several, value, onPick }: { app: string; several: boolean; value: string; onPick: (ids: string) => void }) {
+function PickUser({ app, value, onPick }: { app: string; value: string; onPick: (ids: string) => void }) {
   const [q, setQ] = useState('')
   const { value: v } = useLoad<{ accounts: AccountRow[] }>('accounts', { app, by: 'user', q }, false)
   const top = v?.accounts.slice(0, 8) ?? []
@@ -329,7 +327,7 @@ function PickUser({ app, several, value, onPick }: { app: string; several: boole
       <Field type="search" className="w-full border-b border-fill/[.14] !text-[14px]" placeholder={tr('Buscar nombre, ID o IP', 'Search name, ID or IP')} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="flex flex-wrap gap-1.5 pt-2.5">
         {list.map((u) => (
-          <Chip key={u.id} on={many(value).includes(u.id)} onClick={() => onPick(flip(value, u.id, several))}>
+          <Chip key={u.id} on={many(value).includes(u.id)} onClick={() => onPick(flip(value, u.id))}>
             {u.name}
           </Chip>
         ))}

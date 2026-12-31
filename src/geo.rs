@@ -5,6 +5,7 @@ use ipnet::IpNet;
 use maxminddb::{Mmap, Reader, geoip2};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     net::IpAddr,
     path::{Path, PathBuf},
     sync::{PoisonError, RwLock},
@@ -23,6 +24,14 @@ pub struct Place {
 /// Lo corregido, en la carpeta de datos: el cloud lo escribe en la suya (`cloud/places.rs`) y `waf connect`, en la del WAF.
 pub const PLACES: &str = "places.json";
 
+/// Las listas de quien reparte sus IP entre países, igual (`cloud/areas.rs`).
+pub const AREAS: &str = "areas.json";
+
+/// Una red más grande se llevaría por delante a medio mundo.
+pub fn is_small(net: &IpNet) -> bool {
+    net.prefix_len() >= if net.addr().is_ipv4() { 12 } else { 24 }
+}
+
 /// Una red que la base pone en otro país.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fixed {
@@ -34,25 +43,104 @@ pub struct Fixed {
 }
 
 impl Fixed {
-    /// Una red más grande se llevaría por delante a medio mundo.
-    pub fn is_small(&self) -> bool {
-        self.net.prefix_len() >= if self.net.addr().is_ipv4() { 12 } else { 24 }
-    }
-
     pub fn fits(&self) -> bool {
-        self.is_small()
-            && self.cc.len() == 2
-            && self.cc.bytes().all(|b| b.is_ascii_uppercase())
-            && (-90.0..=90.0).contains(&self.lat)
-            && (-180.0..=180.0).contains(&self.lon)
+        is_small(&self.net) && fits(&self.cc, Some((self.lat, self.lon)))
     }
 
-    /// Sin archivo no hay nada corregido.
     pub fn read(path: &Path) -> std::io::Result<Vec<Self>> {
-        match std::fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
-            Err(e) => Err(e),
+        read(path)
+    }
+}
+
+/// Las redes de un país, según quien las reparte.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub cc: String,
+    /// Dónde sale en el mapa. `None` = donde diga la base
+    pub at: Option<(f64, f64)>,
+    pub nets: Vec<IpNet>,
+}
+
+impl Area {
+    pub fn read(path: &Path) -> std::io::Result<Vec<Self>> {
+        read(path)
+    }
+}
+
+fn fits(cc: &str, at: Option<(f64, f64)>) -> bool {
+    cc.len() == 2
+        && cc.bytes().all(|b| b.is_ascii_uppercase())
+        && at.is_none_or(|(lat, lon)| {
+            (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
+        })
+}
+
+/// Sin archivo no hay nada corregido.
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> std::io::Result<Vec<T>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e),
+    }
+}
+
+/// Miles de redes, y se busca en cada petición: por eso no se recorren.
+#[derive(Default)]
+struct Index {
+    /// Los tamaños que hay, IPv4 y IPv6: el más pequeño primero, que es el que manda
+    sizes: [Vec<u8>; 2],
+    nets: HashMap<IpNet, usize>,
+    /// País, y dónde sale en el mapa
+    spots: Vec<(String, Option<(f64, f64)>)>,
+}
+
+impl Index {
+    fn new(areas: Vec<Area>) -> Self {
+        let mut index = Self::default();
+        for area in areas.into_iter().filter(|a| fits(&a.cc, a.at)) {
+            for net in area.nets.iter().filter(|n| is_small(n)) {
+                index.nets.insert(net.trunc(), index.spots.len());
+                index.sizes[usize::from(net.addr().is_ipv6())].push(net.prefix_len());
+            }
+            index.spots.push((area.cc, area.at));
+        }
+        for sizes in &mut index.sizes {
+            sizes.sort_unstable_by(|a, b| b.cmp(a));
+            sizes.dedup();
+        }
+        index
+    }
+
+    fn find(&self, ip: IpAddr) -> Option<&(String, Option<(f64, f64)>)> {
+        let mut sizes = self.sizes[usize::from(ip.is_ipv6())].iter();
+        let at = sizes.find_map(|size| {
+            let net = IpNet::new(ip, *size).ok()?;
+            self.nets.get(&net.trunc())
+        })?;
+        self.spots.get(*at)
+    }
+}
+
+/// Un archivo de redes, y cuándo cambió.
+struct Listed {
+    path: PathBuf,
+    read: fn(&Path) -> std::io::Result<Vec<Area>>,
+    open: RwLock<(Option<SystemTime>, Index)>,
+}
+
+impl Listed {
+    /// Lo lee si cambió. Uno ilegible deja lo anterior.
+    fn refresh(&self) {
+        let changed = self.path.metadata().and_then(|m| m.modified()).ok();
+        if (self.open.read().unwrap_or_else(PoisonError::into_inner)).0 == changed {
+            return;
+        }
+        let found = (self.read)(&self.path).map(Index::new);
+        let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
+        open.0 = changed;
+        match found {
+            Ok(index) => open.1 = index,
+            Err(e) => eprintln!("{{\"level\":\"error\",\"msg\":\"países corregidos: {e}\"}}"),
         }
     }
 }
@@ -85,15 +173,11 @@ impl Base {
     }
 }
 
-/// Cuándo cambió el archivo, y las redes: la más pequeña primero, que es la que manda.
-type Corrected = (Option<SystemTime>, Vec<Fixed>);
-
-#[derive(Default)]
 pub struct Geo {
     cities: Base,
     networks: Base,
-    places: PathBuf,
-    fixed: RwLock<Corrected>,
+    /// Lo corregido a mano, y las listas: manda lo primero que la tenga
+    listed: [Listed; 2],
 }
 
 impl Geo {
@@ -103,11 +187,26 @@ impl Geo {
             path,
             open: RwLock::default(),
         };
+        let listed = |name, read| Listed {
+            path: data.join(name),
+            read,
+            open: RwLock::default(),
+        };
         let geo = Self {
             networks: base(path.as_ref().map(|p| p.with_file_name("asn.mmdb"))),
             cities: base(path),
-            places: data.join(PLACES),
-            fixed: RwLock::default(),
+            listed: [
+                listed(PLACES, |path| {
+                    let fixed = Fixed::read(path)?.into_iter().filter(Fixed::fits);
+                    let area = |f: Fixed| Area {
+                        cc: f.cc,
+                        at: Some((f.lat, f.lon)),
+                        nets: vec![f.net],
+                    };
+                    Ok(fixed.map(area).collect())
+                }),
+                listed(AREAS, Area::read),
+            ],
         };
         geo.refresh();
         geo
@@ -119,25 +218,9 @@ impl Geo {
         self.correct();
     }
 
-    /// Lee lo corregido si cambió. Uno ilegible deja lo anterior.
+    /// Lee lo corregido si cambió.
     pub fn correct(&self) {
-        let changed = self.places.metadata().and_then(|m| m.modified()).ok();
-        let same = |c: &Corrected| c.0 == changed;
-        if same(&self.fixed.read().unwrap_or_else(PoisonError::into_inner)) {
-            return;
-        }
-        let mut found = match Fixed::read(&self.places) {
-            Ok(found) => found,
-            Err(e) => {
-                eprintln!("{{\"level\":\"error\",\"msg\":\"países corregidos: {e}\"}}");
-                let mut fixed = self.fixed.write().unwrap_or_else(PoisonError::into_inner);
-                fixed.0 = changed;
-                return;
-            }
-        };
-        found.retain(Fixed::fits);
-        found.sort_by_key(|f| std::cmp::Reverse(f.net.prefix_len()));
-        *self.fixed.write().unwrap_or_else(PoisonError::into_inner) = (changed, found);
+        self.listed.iter().for_each(Listed::refresh);
     }
 
     /// Quién le da internet: `(7922, "Comcast Cable")`.
@@ -155,20 +238,28 @@ impl Geo {
     pub fn find(&self, ip: IpAddr) -> Option<Place> {
         let ip = ip.to_canonical();
         let place = self.base(ip);
-        let open = self.fixed.read().unwrap_or_else(PoisonError::into_inner);
-        match open.1.iter().find(|f| f.net.contains(&ip)) {
+        for listed in &self.listed {
+            let open = listed.open.read().unwrap_or_else(PoisonError::into_inner);
+            let Some((cc, at)) = open.1.find(ip) else {
+                continue;
+            };
             // si la base ya lo dice igual, sabe más: la ciudad
-            Some(f) if place.as_ref().is_none_or(|p| p.cc != f.cc) => Some(Place {
-                lat: f.lat,
-                lon: f.lon,
-                cc: f.cc.clone(),
+            if place.as_ref().is_some_and(|p| p.cc == *cc) {
+                return place;
+            }
+            let (lat, lon) = at.or(place.map(|p| (p.lat, p.lon))).unwrap_or_default();
+            return Some(Place {
+                lat,
+                lon,
+                cc: cc.clone(),
                 city: String::new(),
-            }),
-            _ => place,
+            });
         }
+        place
     }
 
-    fn base(&self, ip: IpAddr) -> Option<Place> {
+    /// Lo que dice la base, sin corregir.
+    pub fn base(&self, ip: IpAddr) -> Option<Place> {
         let open = self.cities.open.read();
         let open = open.unwrap_or_else(PoisonError::into_inner);
         let (_, reader) = open.as_ref()?;
@@ -218,11 +309,21 @@ mod tests {
         assert_eq!(cc("::ffff:198.51.101.7").as_deref(), Some("CO"));
         assert_eq!(cc("2001:db8::1").as_deref(), Some("PE"));
         assert_eq!(cc("200.1.1.1").or(cc("203.0.113.1")), None);
+        // las listas llenan lo que falta, y lo corregido a mano manda aunque su red sea más grande
+        let lists = r#"[{"cc":"VE","at":null,"nets":["198.51.100.7/32","192.0.2.0/25"]},
+            {"cc":"BO","at":[-17.0,-65.0],"nets":["192.0.2.9/32","2001:db9::/48"]}]"#;
+        crate::store::replace(&dir.join(AREAS), lists.as_bytes()).unwrap();
+        geo.correct();
+        assert_eq!(cc("198.51.100.7").as_deref(), Some("EC"));
+        assert_eq!(cc("192.0.2.8").as_deref(), Some("VE"));
+        assert_eq!(cc("192.0.2.9").as_deref(), Some("BO"));
+        assert_eq!(cc("2001:db9::5").as_deref(), Some("BO"));
+        assert_eq!(cc("192.0.2.200"), None);
         write("dañado");
         assert_eq!(cc("198.51.100.7").as_deref(), Some("EC"));
         std::fs::remove_file(dir.join(PLACES)).unwrap();
         geo.correct();
-        assert_eq!(cc("198.51.100.7"), None);
+        assert_eq!(cc("198.51.100.7").as_deref(), Some("VE"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

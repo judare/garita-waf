@@ -255,18 +255,18 @@ const dayOf = (at: number) => {
   return day[0]!.toUpperCase() + day.slice(1)
 }
 
-/** Quién cambió qué en Garita. Lo guarda el agente, desde la 1.2.0. */
-export function AuditPage({ app, old, several, find, setFind }: { app: string; old: boolean; /** El agente entiende un filtro con varias opciones */ several: boolean; find: AuditFind; setFind: (f: AuditFind) => void }) {
+/** Quién cambió qué en Garita. Lo guarda el agente. */
+export function AuditPage({ app, find, setFind }: { app: string; find: AuditFind; setFind: (f: AuditFind) => void }) {
   return (
     <>
       <PageTitle>{tr('Auditoría', 'Audit log')}</PageTitle>
       <Summary>{tr('Los cambios que hizo una persona o un asistente. Lo que Garita bloquea sola está en Ataques.', 'Changes made by a person or an assistant. What Garita blocks on its own is in Attacks.')}</Summary>
-      {old ? <Status loading={false} error={null} empty={tr('Este servidor aún no la guarda: actualiza Garita a la 1.2.0', 'This server does not keep it yet: update Garita to 1.2.0')} /> : <Entries app={app} several={several} find={find} setFind={setFind} />}
+      <Entries app={app} find={find} setFind={setFind} />
     </>
   )
 }
 
-function Entries({ app, several, find, setFind }: { app: string; several: boolean; find: AuditFind; setFind: (f: AuditFind) => void }) {
+function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind: (f: AuditFind) => void }) {
   const [choosing, setChoosing] = useState(false)
   const [q, setQ] = useState(find.q)
   const [older, setOlder] = useState<Page | null>(null)
@@ -366,7 +366,7 @@ function Entries({ app, several, find, setFind }: { app: string; several: boolea
               <Part label={tr('Quién', 'Who')}>
                 <div className="flex flex-wrap gap-1.5">
                   {people.map((name) => (
-                    <Chip key={name} on={many(find.by).includes(name)} onClick={() => setFind({ ...find, q, by: flip(find.by, name, several) })}>
+                    <Chip key={name} on={many(find.by).includes(name)} onClick={() => setFind({ ...find, q, by: flip(find.by, name) })}>
                       {name}
                     </Chip>
                   ))}

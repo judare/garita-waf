@@ -8,7 +8,7 @@ import { Snippet } from './AddProject'
 const NOTES = INSTALLER.replace('/download/install.sh', '')
 
 /** ¿`a` es anterior a `b`? `1.9.0` lo es de `1.10.0`. */
-export const older = (a: string, b: string) => {
+const older = (a: string, b: string) => {
   const [x, y] = [a, b].map((v) => v.split('.').map(Number))
   const i = y!.findIndex((n, k) => n !== (x![k] ?? 0))
   return i >= 0 && (x![i] ?? 0) < y![i]!
@@ -27,8 +27,6 @@ export function UpdateSheet({ agent, home, reload, onClose }: { agent: Agent; ho
     const id = setInterval(() => void reload(), 2500)
     return () => clearInterval(id)
   }, [done, reload])
-  // `garita update` llegó en la 1.1.0
-  const old = !!agent.version && older(agent.version, '1.1.0')
   return (
     <Sheet
       title={
@@ -49,17 +47,11 @@ export function UpdateSheet({ agent, home, reload, onClose }: { agent: Agent; ho
       <div className="space-y-5 text-[13.5px] leading-5 text-ink-2">
         <div>
           <p>{tr('Entra a ese servidor por SSH y corre:', 'Connect to that server over SSH and run:')}</p>
-          <Snippet label={tr('Terminal', 'Terminal')} lang="shell" text={old ? `curl -fsSL ${INSTALLER} \\\n  | sudo bash` : 'sudo garita update'} />
-          {old && (
-            <p className="pt-3 text-[13px] text-ink-3">
-              {tr('Solo esta vez: desde la próxima basta con ', 'Just this once: from the next one on, all it takes is ')}
-              <code className="font-mono text-[12px] text-ink-2">sudo garita update</code>.
-            </p>
-          )}
+          <Snippet label={tr('Terminal', 'Terminal')} lang="shell" text="sudo garita update" />
         </div>
         <ul className="list-disc space-y-1.5 pl-4 marker:text-ink-4">
           <li>{tr('Tus ajustes, reglas, bloqueos e historial se quedan como están.', 'Your settings, rules, blocks and history stay as they are.')}</li>
-          <li>{tr('Desde la 1.5.0 no corta a nadie: deja de recibir, nginx manda lo nuevo directo a tu app y se reinicia cuando no queda nada abierto, o a los 2 minutos. Mientras tanto nada se revisa. Si vienes de una anterior, esta vez sí corta los WebSocket abiertos.', 'From 1.5.0 on it cuts nobody off: it stops accepting, nginx sends what is new straight to your app, and it restarts once nothing is open, or after 2 minutes. Meanwhile nothing is inspected. If you come from an earlier one, this time it does cut open WebSockets.')}</li>
+          <li>{tr('No corta a nadie: el nuevo recibe los puertos del que está corriendo. Lo que llegue en ese momento espera uno o dos segundos.', 'It cuts nobody off: the new one takes over the ports of the one running. What arrives at that moment waits a second or two.')}</li>
           <li>{tr('Si la nueva no arranca, vuelve sola la anterior.', 'If the new one does not start, the previous one comes back on its own.')}</li>
         </ul>
         <p role="status" className="flex items-center gap-2.5 text-[14px] font-medium text-ink">

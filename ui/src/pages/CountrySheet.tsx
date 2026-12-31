@@ -11,8 +11,8 @@ type Data = {
   total: number
   stopped: number
   ips: number
-  /** Los que la app dijo quiénes son, en 30 días. Un agente viejo no lo manda */
-  users?: number
+  /** Los que la app dijo quiénes son, en 30 días */
+  users: number
   cities: Count[]
   isps: Count[]
   attacks: Count[]
@@ -83,7 +83,7 @@ export function CountrySheet({ project, cc, onChange, onStream, onAttacks, onClo
               {[tr('En 24 h', 'In 24 h'), v.requests > 0 && tr(`${percent(v.requests, v.total)} de todo lo que llega`, `${percent(v.requests, v.total)} of all traffic`), v.last && tr(`último ataque ${ago(v.last)}`, `last attack ${ago(v.last)}`)].filter(Boolean).join(' · ')}
             </p>
           </div>
-          {(v.requests > 0 || !!v.users) && (
+          {(v.requests > 0 || v.users > 0) && (
             <Segmented small label={tr('Qué ver', 'What to see')} options={[['about', tr('Resumen', 'Overview')], ['ips', tr('Listar IP', 'List IPs')], ...(v.users ? [['users', tr('Listar usuarios', 'List users')] as const] : [])]} value={tab} onChange={setTab} />
           )}
           {tab === 'ips' && <Ips app={project.id} cc={cc} onChange={onChange} />}

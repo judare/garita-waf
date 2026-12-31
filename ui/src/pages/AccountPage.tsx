@@ -85,23 +85,23 @@ export function AccountPage({ tab: wanted, home, reload: reloadHome, onGone }: {
                   {me.sessions.length > 1 && <TextButton onClick={() => void act('close-others', {}, tr('Las demás quedaron cerradas', 'The others were closed')).then(reload)}>{tr('Cerrar las demás', 'Close the others')}</TextButton>}
                 </div>
                 <List>
-                  {me.sessions.map((s, i) => {
+                  {me.sessions.map((s) => {
                     const from = readAgent(s.agent)
                     return (
-                      <Row key={s.id ?? i}>
+                      <Row key={s.id}>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[14px]">{[from?.name, from?.system].filter(Boolean).join(' · ') || tr('Un programa', 'A program')}</span>
                           <span className="block text-[12.5px] text-ink-3">{s.ip} · {tr('entró', 'signed in')} {ago(s.at)}</span>
                         </span>
                         {s.this ? (
                           <span className="shrink-0 text-[12.5px] text-good">{tr('Esta', 'This one')}</span>
-                        ) : !s.id ? null : closing === s.id ? (
+                        ) : closing === s.id ? (
                           <span className="flex shrink-0">
-                            <TextButton tone="bad" onClick={() => void closeSession(s.id!)}>{tr('Sí, cerrar', 'Yes, close')}</TextButton>
+                            <TextButton tone="bad" onClick={() => void closeSession(s.id)}>{tr('Sí, cerrar', 'Yes, close')}</TextButton>
                             <TextButton onClick={() => setClosing(null)}>{tr('No', 'No')}</TextButton>
                           </span>
                         ) : (
-                          <TextButton onClick={() => setClosing(s.id!)}>{tr('Cerrar', 'Close')}</TextButton>
+                          <TextButton onClick={() => setClosing(s.id)}>{tr('Cerrar', 'Close')}</TextButton>
                         )}
                       </Row>
                     )

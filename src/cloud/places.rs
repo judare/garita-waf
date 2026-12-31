@@ -3,7 +3,7 @@
 
 use super::server::BAD;
 use crate::{
-    geo::{Fixed, PLACES},
+    geo::{Fixed, PLACES, is_small},
     ip,
     store::replace,
 };
@@ -63,7 +63,7 @@ impl Places {
         if let Some(cc) = input.cc {
             let (lat, lon) = (input.lat, input.lon);
             let made = Fixed { net, cc, lat, lon };
-            if !made.is_small() {
+            if !is_small(&made.net) {
                 return Err(WRONG);
             }
             if !made.fits() {

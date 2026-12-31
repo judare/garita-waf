@@ -7,7 +7,7 @@ import { tr } from '../lang'
 const TIMES = [60, 720, 1440, 4320, 10_080, 43_200, 129_600, 0]
 
 /** Cuánto dura un bloqueo según lo grave que fue. */
-export function BlockTimes({ app, bans, rules, onChange, onClose }: { app: string; bans: NonNullable<Rules['bans']>; rules: Rule[]; onChange: () => void; onClose: () => void }) {
+export function BlockTimes({ app, bans, rules, onChange, onClose }: { app: string; bans: Rules['bans']; rules: Rule[]; onChange: () => void; onClose: () => void }) {
   const save = async (severity: Severity, minutes: number) => {
     if (await act('set-bans', { app, [severity]: minutes }, tr('Guardado', 'Saved'))) onChange()
   }

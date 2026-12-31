@@ -11,7 +11,7 @@ import { GroupSheet } from './TrustedIps'
 const IDEAS = 12
 
 /** Quién entra a todo el proyecto y, si es solo de unos grupos, qué sigue abierto a internet. */
-export function AccessSheet(p: { /** El agente entiende `{token}` */ slots: boolean; project: Project; routes: Route[]; people: Group[]; you?: string; onPeople: () => void; onDone: () => Promise<unknown>; onClose: () => void }) {
+export function AccessSheet(p: { project: Project; routes: Route[]; people: Group[]; you?: string; onPeople: () => void; onDone: () => Promise<unknown>; onClose: () => void }) {
   const whole = p.routes.find((r) => r.route === WHOLE)?.settings
   const before = p.routes.filter((r) => r.settings?.access === 'open' && r.route !== WHOLE).map((r) => r.route)
   const [closed, setClosed] = useState<'yes' | 'no'>(whole?.access === 'trusted' ? 'yes' : 'no')
@@ -21,7 +21,7 @@ export function AccessSheet(p: { /** El agente entiende `{token}` */ slots: bool
   const [busy, setBusy] = useState(false)
 
   const lines = text.split('\n').map(clean).filter(Boolean)
-  const wrong = lines.find((l) => !routeNamed(l) || routeNamed(l) === WHOLE || (!p.slots && l.includes('{')))
+  const wrong = lines.find((l) => !routeNamed(l) || routeNamed(l) === WHOLE)
   /** Una que deja sin efecto a las demás de su método */
   const loose = lines.find((l) => routeNamed(l) !== WHOLE && isGroup(routeNamed(l) ?? '') && pathOf(routeNamed(l)!) === '/*')
   const open = [...new Set(lines.map(routeNamed).filter((r) => r !== null))]
@@ -95,7 +95,7 @@ export function AccessSheet(p: { /** El agente entiende `{token}` */ slots: bool
                 <p className="pt-2 text-[12.5px] leading-5 text-ink-3">
                   {tr('/pago/* es toda la carpeta; /pago/{token}, un solo tramo; /{token:24+}, uno de 24 o más letras y números. Una página también necesita sus archivos (estilos, imágenes) y las rutas que llama. No olvides los webhooks, como los de pagos.', '/pay/* is the whole folder; /pay/{token}, a single segment; /{token:24+}, one of 24 or more letters and digits. A page also needs its files (styles, images) and the routes it calls. Do not forget webhooks, like payment ones.')}
                 </p>
-                {wrong && <p className="pt-2 text-[12.5px] leading-5 text-bad">{!p.slots && wrong.includes('{') ? tr(`Para usar ${wrong}, actualiza Garita en el servidor`, `To use ${wrong}, update Garita on the server`) : tr(`Revisa esta línea: ${wrong}`, `Check this line: ${wrong}`)}</p>}
+                {wrong && <p className="pt-2 text-[12.5px] leading-5 text-bad">{tr(`Revisa esta línea: ${wrong}`, `Check this line: ${wrong}`)}</p>}
                 {loose && <p className="pt-2 text-[12.5px] leading-5 text-warn">{tr(`${loose} abre todo el sitio, también lo que quieres cerrar`, `${loose} opens the whole site, including what you want closed`)}</p>}
               </Part>
               {out.length > 0 && (

@@ -89,8 +89,6 @@ const EN: Record<string, string> = {
   'La ruta no respondió a tiempo': 'The route did not answer in time',
   // reglas
   'Máximo por minuto': 'Limit per minute',
-  // un agente anterior a la 1.17.0
-  'Máximo por minuto e IP': 'Limit per minute and IP',
   'Buscar rutas a ciegas': 'Guessing routes',
   'Red neuronal': 'Neural network',
   'Aprende sola cómo se usa tu app y le pone a cada cuenta o IP un puntaje de rareza, de 0 a 100. Rechaza hasta que acabe la hora; nunca bloquea la IP': 'Learns on its own how your app is used and gives each account or IP an oddity score, from 0 to 100. It rejects until the hour ends; it never blocks the IP',

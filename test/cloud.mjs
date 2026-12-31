@@ -15,6 +15,8 @@ const until = async (check, ms = 10_000) => {
   return false;
 };
 const listen = (port, handler) => new Promise((r) => { const s = http.createServer(handler).listen(port, "127.0.0.1", () => r(s)); });
+let arrive;
+const feed = new Promise((done) => (arrive = done));
 const letters = [];
 /** Lo que llegó a los chats */
 const said = [];
@@ -29,6 +31,9 @@ const resend = await listen(5811, async (req, res) => {
     said.push({ url: req.url, ...JSON.parse(text) });
     return res.writeHead(broken && req.url.includes("discord") ? 404 : 200).end("ok");
   }
+  // llega cuando los servidores ya están conectados
+  if (req.url === "/networks") return void feed.then(() => res.end("# red,país\n57.9.1.0/25,CU,,La Habana,\n57.9.1.128/25,CU,,,\n57.9.1.7/32,CO,,,\n10.0.0.0/8,CU,,,\n"));
+  if (req.url === "/nothing") return res.end("<html>");
   if (req.url === "/ipsum") return res.end("# nota\n6.6.6.1\t3\n6.6.6.3\t1\n");
   let text = "";
   for await (const p of req) text += p;
@@ -39,7 +44,7 @@ const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).
 
 const URL_ = "http://127.0.0.1:5810/garita";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreviewers=["Beto@x.co"]\nchats="http://127.0.0.1:5811/"\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreviewers=["Beto@x.co"]\nchats="http://127.0.0.1:5811/"\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[location]\ncloudflare="http://127.0.0.1:5811/networks"\napple="http://127.0.0.1:5811/nothing"\nstarlink=""\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
 const running = new Set();
 const run = (bin, args, env) => {
   const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
@@ -85,7 +90,7 @@ const totp = (secret, step = 0) => {
   return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 };
 /** Lo que hay en su carpeta, sin las listas públicas. */
-const inCloud = () => readdirSync(join(dir, "cloud")).filter((f) => f !== "reputation").join();
+const inCloud = () => readdirSync(join(dir, "cloud")).filter((f) => !["reputation", "location"].includes(f)).join();
 let failed = 0;
 const ok = (name, pass, extra = "") => { if (!pass) failed++; console.log(pass ? "ok  " : "FALLA", name, pass ? "" : JSON.stringify(extra)); };
 
@@ -227,7 +232,7 @@ try {
   await stop(tls);
 
   // nada de lo que protegen queda en el cloud
-  const kept = () => readdirSync(join(dir, "cloud"), { recursive: true }).filter((f) => f !== "reputation").map((f) => readFileSync(join(dir, "cloud", f), "utf8")).join();
+  const kept = () => readdirSync(join(dir, "cloud"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).map((f) => readFileSync(f, "utf8")).join();
   ok("el cloud no guarda nada de los proyectos", !/Tienda|7\.1\.1|7\.2\.2|cerrado|script/.test(kept()) && inCloud() === "users.json");
 
   // reputación
@@ -285,6 +290,15 @@ try {
     await place("57.8.1.0/24", null);
     r = await place("57.8.1.1", null);
     ok("país corregido: se quita", r.places.length === 0 && !!(await until(async () => (await enters("57.8.1.2")) === 200 && (await enters("57.8.1.2", dos)) === 200)));
+    // las listas de quien reparte sus IP entre países, que el cloud baja solo
+    ok("listas: sin ellas, entra", (await enters("57.9.1.1")) === 200 && (await enters("57.9.1.200", dos)) === 200);
+    arrive();
+    ok("listas: llegan a todos los servidores", !!(await until(async () => (await enters("57.9.1.1")) === 403 && (await enters("57.9.1.200", dos)) === 403)));
+    ok("listas: la red más pequeña manda, y lo de afuera sigue igual", (await enters("57.9.1.7")) === 200 && (await enters("57.9.2.1")) === 200);
+    ok("listas: lo corregido a mano manda", (await place("57.9.0.0/16", "CO")).status === 200 && !!(await until(async () => (await enters("57.9.1.1")) === 200)));
+    r = await place("57.9.0.0/16", null);
+    ok("listas: quien revisa las ve", r.lists.map((l) => `${l.name} ${l.nets} ${l.at > 0}`).join() === "Cloudflare 3 true,Apple 0 false", r.lists);
+    ok("listas: quedan guardadas en el servidor, unidas", /"CU"/.test(readFileSync(join(uno.home, "data/areas.json"), "utf8")) && readFileSync(join(uno.home, "data/areas.json"), "utf8").includes("57.9.1.0/24"));
     for (const who of [mine, hers]) { await shut([], who); await api("set-rule", { app: "tienda", id: "country", mode: "off" }, who); }
   }
 
