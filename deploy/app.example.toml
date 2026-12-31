@@ -9,6 +9,7 @@ private = false                        # true: no guarda la IP ni la ubicación 
 mode = "monitor"                       # block (por defecto) · deny (rechaza sin bloquear la IP) · monitor · off
 body = "monitor"
 flood_per_minute = 1200
+# flood_by = "user"                    # con [identity], por quién se cuentan: "ip" (por defecto), "user" o "customer". Sin sesión, siempre por IP
 # on_failure = "reject"                # si falla el código del proyecto (docs/codigo.md) o no se sabe de quién es la sesión: 503. "pass" (por defecto) deja pasar
 # block_reach = "customer"             # con [identity], a quién se lleva el bloqueo de una IP: "user" (por defecto) o su cliente completo
 # sign = true                          # le manda a la app x-waf-secret en cada solicitud: así puede rechazar lo que no pasó por aquí

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type MouseEvent, type Rea
 import { canEdit } from '../api'
 import type { Access, Find, Group, Mode, Project, Route, RouteSettings, Search, Trusted } from '../api'
 import { download, isoDate } from '../csv'
-import { ago, KINDS, kindName, millis, number, plural } from '../format'
+import { ago, floodLimit, KINDS, kindName, millis, number, plural } from '../format'
 import { act, Chip, copy, Download, Field, Heading, Locked, type MenuItem, menuPoint, Mono, NumberField, PageTitle, Part, PointMenu, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad } from '../kit'
 import { GroupSheet } from './TrustedIps'
 import { FormatIcon, formatName } from '../FormatIcon'
@@ -590,8 +590,8 @@ function Editor(p: {
                   {!s.groups.length && <p className="pt-2 text-[13px] text-ink-3">{tr('Por ahora solo entra quien tenga confianza total.', 'For now only fully trusted people get in.')}</p>}
                 </Under>
               )}
-              <Row label={tr('Máximo por minuto e IP', 'Limit per minute and IP')} hint={!s.limit && limitAbove ? tr(`El de ${nameOf(limitAbove)}`, `From ${nameOf(limitAbove)}`) : undefined}>
-                <NumberField key={s.limit} label={tr('Máximo por minuto e IP', 'Limit per minute and IP')} value={s.limit} min={1} placeholder={limitAbove ? number(limitAbove.settings!.limit!) : tr('Sin límite', 'No limit')} onSave={(limit) => set({ limit })} />
+              <Row label={floodLimit(p.project.flood_by)} hint={!s.limit && limitAbove ? tr(`El de ${nameOf(limitAbove)}`, `From ${nameOf(limitAbove)}`) : undefined}>
+                <NumberField key={s.limit} label={floodLimit(p.project.flood_by)} value={s.limit} min={1} placeholder={limitAbove ? number(limitAbove.settings!.limit!) : tr('Sin límite', 'No limit')} onSave={(limit) => set({ limit })} />
               </Row>
               {p.project.proxied && p.project.max_mb !== undefined && !['GET', 'HEAD', 'OPTIONS'].includes(methodOf(r.route)) && (
                 <Row

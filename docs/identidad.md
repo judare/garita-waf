@@ -119,7 +119,8 @@ El WAF responde 404 a quien pida esa ruta desde afuera. Aun así el secreto es n
 - **Si la ruta falla o se demora, la solicitud pasa** sin saber de quién es (`request.session` es `'unknown'`), o con lo último que se supo. Tras 3 fallas seguidas se deja de preguntar 10 segundos, y el Resumen lo avisa.
 - Para que en ese caso **no pase**, pon `on_failure = "reject"` en el archivo del proyecto (o Configuración › Proyecto): responde 503, no usa lo último que se supo y no deja de preguntar. Sin token, pasa igual.
 - El bloqueo de una IP también deja por fuera a los usuarios que se vieron en ella. Con `block_reach = "customer"`, al cliente completo del último que la usó.
-- `limits.requestsPerMinute` se cuenta por IP y, aparte, sumando todas las de su cliente. Pasarlo es la regla "Exceso": según su modo, bloquea por 24 horas o responde 429. `limitPerMinute` es otra cosa: solo responde 429.
+- **El máximo por minuto se cuenta por IP.** Con `flood_by = "user"` o `"customer"` (o en Reglas › Máximo por minuto) se cuenta por usuario o por cliente, use la IP que use, también en el límite de cada ruta. Si se pasa y la regla está en "Bloquear", cae la cuenta y no su IP. Si la app no manda ese dato se usa el otro, y sin sesión válida siempre se cuenta por IP.
+- `limits.requestsPerMinute` se cuenta por IP (o por lo que diga `flood_by`) y, aparte, sumando todas las de su cliente. Pasarlo es la regla "Exceso": según su modo, bloquea por 24 horas o responde 429. `limitPerMinute` es otra cosa: solo responde 429.
 - `limits.attacksBeforeBlock` es cuántos ataques dudosos en una hora bloquean, también en el cuerpo. Con `false` se rechazan, pero ni la IP ni la cuenta quedan bloqueadas por ellos: úsalo solo con cuentas propias.
 - La primera solicitud de cada token espera la respuesta: la ruta debe tardar pocos milisegundos.
 - Con el proyecto en `monitor`, todo lo de cuentas solo registra. Nada de esto aplica a IP de confianza, salvo "Solicitudes a la vez".

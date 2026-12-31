@@ -6,7 +6,7 @@ use crate::{
     accounts::By,
     activity::Audit,
     alerts::{self, News},
-    config::{Failure, Mode, Reach},
+    config::{Counted, Failure, Mode, Reach},
     identity::Who,
     ip,
     rules::{self, Kind, Part},
@@ -191,6 +191,7 @@ pub struct AppSettings {
     pub mode: Option<Mode>,
     pub body: Option<Mode>,
     pub flood_per_minute: Option<u32>,
+    pub flood_by: Option<Counted>,
     pub on_failure: Option<Failure>,
     pub block_reach: Option<Reach>,
     /// Reglas cambiadas; las demás, como en `rules::default_mode`
@@ -283,7 +284,7 @@ pub enum Access {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RouteSettings {
-    /// Peticiones por minuto de una IP a esta ruta
+    /// Peticiones por minuto a esta ruta, de una IP o de quien diga `flood_by`
     pub limit: Option<u32>,
     pub access: Access,
     /// Apagada: nadie entra, ni los de confianza, y la app no se entera

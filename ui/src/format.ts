@@ -32,6 +32,15 @@ export const KINDS: Record<string, string> = {
   bot: 'Bot',
   manual: tr('A mano', 'Manual'),
 }
+/** Por quién se cuentan las solicitudes de un minuto. */
+export const FLOOD_BY = [['ip', 'IP'], ['user', tr('Usuario', 'User')], ['customer', tr('Cliente', 'Customer')]] as const
+export const floodBy = (by: string = 'ip') => FLOOD_BY.find(([v]) => v === by)?.[1] ?? 'IP'
+/** En medio de una frase. */
+export const inText = (by?: string) => (by === 'user' || by === 'customer' ? floodBy(by).toLowerCase() : 'IP')
+/** El nombre del límite, con quién lo gasta. */
+export const floodLimit = (by?: string) =>
+  by === 'user' ? tr('Máximo por minuto y usuario', 'Limit per minute and user') : by === 'customer' ? tr('Máximo por minuto y cliente', 'Limit per minute and customer') : tr('Máximo por minuto e IP', 'Limit per minute and IP')
+
 export const kindName = (kind: string) => KINDS[kind] ?? kind
 
 /** La etiqueta de una petición en Stream y en el mapa. */

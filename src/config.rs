@@ -108,6 +108,17 @@ pub enum Reach {
     Customer,
 }
 
+/// Por quién se cuentan las solicitudes de un minuto. Sin sesión, o si la app no dice ese dato, se usa el siguiente:
+/// cliente, usuario y, al final, siempre la IP.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Counted {
+    #[default]
+    Ip,
+    User,
+    Customer,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
@@ -129,9 +140,11 @@ pub struct App {
     /// en HTML mandan a propósito lo mismo que un ataque
     #[serde(default = "monitor")]
     pub body: Mode,
-    /// Peticiones por minuto de una IP antes de frenarla
+    /// Peticiones por minuto de una IP, o de quien diga `flood_by`, antes de frenarla
     #[serde(default = "flood")]
     pub flood_per_minute: u32,
+    #[serde(default)]
+    pub flood_by: Counted,
     #[serde(default)]
     pub on_failure: Failure,
     #[serde(default)]

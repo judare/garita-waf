@@ -7,7 +7,7 @@ use crate::{
     alerts,
     audit::{Author, Log, Picture},
     bots,
-    config::{Failure, Mode, Reach},
+    config::{Counted, Failure, Mode, Reach},
     decoy,
     engine::Engine,
     geo::Place,
@@ -217,6 +217,7 @@ struct SetApp {
     mode: Option<Mode>,
     body: Option<Mode>,
     flood_per_minute: Option<u32>,
+    flood_by: Option<Counted>,
     on_failure: Option<Failure>,
     block_reach: Option<Reach>,
     countries: Option<Vec<String>>,
@@ -667,7 +668,7 @@ impl Admin {
             "set-app" => {
                 target.clear();
                 let project = json!(project);
-                json!({ "mode": project[0], "body": project[1], "flood_per_minute": project[2], "on_failure": own.on_failure, "block_reach": own.block_reach, "countries": own.countries, "countries_only": own.countries_only })
+                json!({ "mode": project[0], "body": project[1], "flood_per_minute": project[2], "flood_by": own.flood_by, "on_failure": own.on_failure, "block_reach": own.block_reach, "countries": own.countries, "countries_only": own.countries_only })
             }
             "set-country" => {
                 target = text("cc").into();
@@ -861,6 +862,7 @@ impl Admin {
                 own.mode = input.mode.or(own.mode);
                 own.body = input.body.or(own.body);
                 own.flood_per_minute = input.flood_per_minute.or(own.flood_per_minute);
+                own.flood_by = input.flood_by.or(own.flood_by);
                 own.on_failure = input.on_failure.or(own.on_failure);
                 own.block_reach = input.block_reach.or(own.block_reach);
                 if let Some(only) = input.countries_only {
@@ -2537,7 +2539,7 @@ impl Admin {
                 let (mode, body, flood) = self.engine.settings(a);
                 let (day, hours) = self.engine.stats().day(&a.id);
                 let max_mb = self.engine.max_mb(&a.id);
-                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "on_failure": if self.engine.strict(a) { "reject" } else { "pass" }, "block_reach": self.engine.reach(a), "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3], "hours": hours } })
+                json!({ "id": a.id, "name": a.name, "icon": a.icon, "hosts": a.hosts, "private": a.private, "proxied": a.upstream.is_some(), "honeypot": self.engine.lures(a), "mode": mode, "body": body, "flood_per_minute": flood, "flood_by": self.engine.flood_by(a), "on_failure": if self.engine.strict(a) { "reject" } else { "pass" }, "block_reach": self.engine.reach(a), "max_mb": max_mb, "identity": a.identity.as_ref().map(|_| self.engine.identities.health(&a.id)), "day": { "requests": day.requests, "stopped": day.stopped, "attacks": day.attacks, "errors": day.status[3], "hours": hours } })
             })
             .collect();
         json!({ "version": env!("CARGO_PKG_VERSION"), "apps": list })
@@ -2565,7 +2567,7 @@ impl Admin {
             });
             json!({ "id": id, "kind": kind, "about": about, "mode": mode, "amount": amount, "count": seen.get(id).copied().unwrap_or(0), "days": rules::ban_days(id, kind, false) })
         };
-        let mut flood = row(rules::FLOOD, rules::FLOOD, "Máximo por minuto e IP");
+        let mut flood = row(rules::FLOOD, rules::FLOOD, "Máximo por minuto");
         flood["limit"] = json!(limit);
         let mut list = vec![flood];
         let mut scan = row(rules::SCAN, rules::SCAN, "Buscar rutas a ciegas");

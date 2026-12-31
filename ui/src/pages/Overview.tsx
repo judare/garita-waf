@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { stops, type Attack, type Overview as Data, type Project, type Rules, type Search, type TrafficDetail } from '../api'
 import type { Tab } from '../App'
-import { ACTIONS, ago, country, kindName, millis, number, percent, plural } from '../format'
+import { ACTIONS, ago, country, floodLimit, kindName, millis, number, percent, plural } from '../format'
 import { barDate, CARD, Flag, Heading, Ip, Metrics, type Metric, Mono, MODES, PageTitle, Segmented, Status, TextButton, Title, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { Score } from './Score'
@@ -294,7 +294,7 @@ function Protection({ project: p, rules: { rules, custom, countries } }: { proje
   const rows: [string, string, string][] = [
     [tr('Ataques en la dirección', 'Attacks in the URL'), ...state(p.mode)],
     ...(p.proxied ? [[tr('Ataques en los datos', 'Attacks in the data'), ...state(p.body)] as [string, string, string]] : []),
-    [tr('Máximo por minuto e IP', 'Limit per minute and IP'), ...((of('flood')?.mode === 'off' ? [tr('Sin límite', 'No limit'), 'bg-fill/25'] : [number(p.flood_per_minute), 'bg-good']) as [string, string])],
+    [floodLimit(p.flood_by), ...((of('flood')?.mode === 'off' ? [tr('Sin límite', 'No limit'), 'bg-fill/25'] : [number(p.flood_per_minute), 'bg-good']) as [string, string])],
     [tr('Países', 'Countries'), open ? tr('Entran todos', 'All allowed') : plural(countries.length, tr('elegido', 'chosen'), tr('elegidos', 'chosen')), open ? 'bg-fill/25' : 'bg-good'],
     ['Tor', ...state(of('tor')?.mode)],
     ['VPN', ...state(of('vpn')?.mode)],

@@ -86,6 +86,8 @@ const EN: Record<string, string> = {
   'La respuesta se cortó o es muy grande': 'The response was cut off or is too large',
   'La ruta no respondió a tiempo': 'The route did not answer in time',
   // reglas
+  'Máximo por minuto': 'Limit per minute',
+  // un agente anterior a la 1.17.0
   'Máximo por minuto e IP': 'Limit per minute and IP',
   'Buscar rutas a ciegas': 'Guessing routes',
   'Red neuronal': 'Neural network',

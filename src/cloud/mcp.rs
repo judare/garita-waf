@@ -413,7 +413,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "mode": one_of(&MODES, "block (rejects, and blocks the IP and the accounts seen on it), deny (only rejects), monitor (only records) or off"),
                 "body": one_of(&MODES, "The same, for request bodies"),
-                "flood_per_minute": number("Requests per minute allowed per IP, from 30"),
+                "flood_per_minute": number("Requests per minute allowed per IP, or per whoever `flood_by` says, from 30"),
+                "flood_by": one_of(&["ip", "user", "customer"], "Who requests per minute are counted by, also in the limits of each route. With user or customer, whoever has no session is still counted by IP. ip unless changed"),
                 "on_failure": one_of(&["pass", "reject"], "What happens when the project's code fails or nobody can say whose session it is"),
                 "block_reach": one_of(&["user", "customer"], "When an IP is blocked, who goes with it: the users seen on it, or the whole customer that used it last"),
             }),
@@ -496,7 +497,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "route": text("POST /v1/auth/login, or /v1/auth/* for everything under it. {name} is exactly one segment: /pay/{token}; {name:24+}, one of 24 or more letters, digits, - or _: GET /{token:24+}"),
                 "reset": flag("Back to normal: removes all its settings"),
-                "limit": number("Requests per minute per IP. 0 = no own limit"),
+                "limit": number("Requests per minute per IP, or per whoever the project's `flood_by` says. 0 = no own limit"),
                 "max_mb": number("Largest request body, in MB. 0 = like the project"),
                 "off": flag("Answers 503 to everyone"),
                 "access": one_of(&["all", "open", "trusted"], "trusted = only `groups` and full-trust IPs; all = like the folder above it, or everyone; open = everyone, even inside a folder that is only for groups. To close a project except some routes: `open` on those first, then `trusted` on `/*`"),
@@ -848,6 +849,7 @@ impl Call<'_> {
                     "mode",
                     "body",
                     "flood_per_minute",
+                    "flood_by",
                     "on_failure",
                     "block_reach",
                 ] {

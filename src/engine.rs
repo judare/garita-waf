@@ -5,7 +5,7 @@ use crate::{
     activity::Activity,
     behavior::{self, Behavior},
     bots,
-    config::{App, Config, Failure, Mode, Reach},
+    config::{App, Config, Counted, Failure, Mode, Reach},
     cost::{self, Costs, timed},
     crowds::Hand,
     fields::{self, Fields},
@@ -162,6 +162,7 @@ struct Policy {
     mode: Mode,
     body: Mode,
     flood: u32,
+    flood_by: Counted,
     rules: HashMap<String, Mode>,
     route: Special,
     countries: Vec<String>,
@@ -739,6 +740,13 @@ impl Engine {
         own.and_then(|o| o.block_reach).unwrap_or(app.block_reach)
     }
 
+    /// Por quién se cuentan las solicitudes de un minuto.
+    pub fn flood_by(&self, app: &App) -> Counted {
+        let store = self.store();
+        let own = store.state.apps.get(&app.id);
+        own.and_then(|o| o.flood_by).unwrap_or(app.flood_by)
+    }
+
     /// El tamaño máximo del proyecto en MB; `None` si la regla está apagada.
     pub fn max_mb(&self, app: &str) -> Option<usize> {
         let mode = {
@@ -760,6 +768,7 @@ impl Engine {
             mode: route.mode.unwrap_or(project),
             body: route.body.unwrap_or(body),
             flood,
+            flood_by: own.and_then(|o| o.flood_by).unwrap_or(r.app.flood_by),
             rules: own.map(|o| o.rules.clone()).unwrap_or_default(),
             countries: own.map(|o| o.countries.clone()).unwrap_or_default(),
             countries_only: own.is_some_and(|o| o.countries_only),
@@ -1178,8 +1187,14 @@ impl Engine {
                 }
             }
         }
+        let owner = owner_of(r, policy.flood_by);
+        // de su cuenta, venga de donde venga, o de su IP
+        let tally = |what: String| match &owner {
+            Some((by, id)) => self.bump(format!("{what} by {by:?} {id}"), EVERYONE),
+            None => self.bump(what, client),
+        };
         if let Some((route, limit)) = &policy.route.limit
-            && timed(rules::FLOOD, || self.bump(format!("{app} {route}"), client)) > *limit
+            && timed(rules::FLOOD, || tally(format!("{app} {route}"))) > *limit
         {
             let sample = format!("Más de {limit} por minuto en {route}");
             let action = if stop {
@@ -1197,21 +1212,30 @@ impl Engine {
             Cap::Never => format!("{app} free"),
             _ => app.clone(),
         };
+        // lo que ven las reglas propias: siempre lo de la IP
         let count = timed(rules::FLOOD, || self.bump(counted, client));
         if flood != Mode::Off && cap != Cap::Never {
             let most = match cap {
                 Cap::At(own) => own,
                 _ => policy.flood,
             };
-            if count > most {
+            // contando por cuenta, lo de las cuentas no le gasta el suyo a quien entra sin sesión por la misma IP
+            let used = match policy.flood_by {
+                Counted::Ip => count,
+                _ => timed(rules::FLOOD, || tally(format!("{app} own"))),
+            };
+            if used > most {
                 let act = flood.when(stop);
                 if act == Mode::Block {
-                    return self.flooded(r, client, most);
+                    return self.flooded(r, client, most, owner);
                 }
-                if count == most + 1 {
-                    let detail = too_many(most);
+                if used == most + 1 {
+                    let (part, detail) = match owner {
+                        Some(_) => ("account", among_all(most)),
+                        None => ("path", too_many(most)),
+                    };
                     let action = action_of(act);
-                    self.record(r, client, rules::FLOOD, "flood", "path", &detail, action);
+                    self.record(r, client, rules::FLOOD, "flood", part, &detail, action);
                 }
                 if act == Mode::Deny {
                     return refuse(Verdict::Wait, "flood");
@@ -1219,7 +1243,14 @@ impl Engine {
                 // sigue: pasarse del límite no puede apagar lo demás
                 seen = Seen::plain("flood", false);
             }
-            if let Some(found) = self.crowded(r, client, cap, flood.when(stop)) {
+            // contando por cliente ya se sumó todo arriba
+            let whole = owner.is_some_and(|(by, _)| {
+                by == By::Customer
+                    || r.session
+                        .account()
+                        .is_some_and(|a| a.who.customer_id.is_none())
+            });
+            if !whole && let Some(found) = self.crowded(r, client, cap, flood.when(stop)) {
                 if found.stopped {
                     self.store().count(app, true, false);
                     let verdict = match flood {
@@ -2437,29 +2468,15 @@ impl Engine {
         if count <= limit {
             return None;
         }
-        let detail = format!("{} entre todas sus IP", too_many(limit));
+        let detail = among_all(limit);
         if act == Mode::Block || count == limit + 1 {
             let action = action_of(act);
             self.record(r, client, rules::FLOOD, "flood", "account", &detail, action);
         }
-        if act == Mode::Block {
-            let known = [By::Customer, By::User]
-                .into_iter()
-                .find_map(|by| Some((by, by.id(&account.who)?.clone())));
-            if let Some((by, id)) = known {
-                self.store().block_account(AccountBlock {
-                    app: r.app.id.clone(),
-                    by,
-                    id,
-                    name: by.name(&account.who).cloned(),
-                    note: detail.clone(),
-                    at: now(),
-                    until: Some(now() + DAY),
-                    ips: false,
-                    hits: 1,
-                    nets: vec![],
-                });
-            }
+        if act == Mode::Block
+            && let Some(owner) = owner_of(r, Counted::Customer)
+        {
+            self.shut_flooder(r, &account.who, owner, &detail);
         }
         Some(Seen {
             kind: rules::FLOOD.into(),
@@ -2469,11 +2486,37 @@ impl Engine {
         })
     }
 
-    fn flooded(&self, r: &Request, client: IpNet, limit: u32) -> (Verdict, Seen) {
-        let detail = too_many(limit);
+    /// Deja un día por fuera a la cuenta que se pasó, entre por donde entre. Sus IP no: detrás puede haber más gente.
+    fn shut_flooder(&self, r: &Request, who: &Who, (by, id): (By, String), detail: &str) {
+        self.store().block_account(AccountBlock {
+            app: r.app.id.clone(),
+            by,
+            id,
+            name: by.name(who).cloned(),
+            note: detail.into(),
+            at: now(),
+            until: Some(now() + DAY),
+            ips: false,
+            hits: 1,
+            nets: vec![],
+        });
+    }
+
+    /// Se pasó y el exceso está en "Bloquear": cae `owner` o, si se contó por IP, la IP.
+    fn flooded(
+        &self,
+        r: &Request,
+        client: IpNet,
+        limit: u32,
+        owner: Option<(By, String)>,
+    ) -> (Verdict, Seen) {
+        let (part, detail) = match owner {
+            Some(_) => ("account", among_all(limit)),
+            None => ("path", too_many(limit)),
+        };
         let action = Action::Blocked;
-        self.record(r, client, rules::FLOOD, "flood", "path", &detail, action);
-        // lo de esta IP ya no cuenta para su cliente: por un equipo loco no cae toda la empresa
+        self.record(r, client, rules::FLOOD, "flood", part, &detail, action);
+        // lo de esta IP o este usuario ya no cuenta para su cliente: por un equipo loco no cae toda la empresa
         if let Some(account) = r.session.account() {
             let key = (everyone_of(r, account), EVERYONE);
             if let Some(count) = lock(&self.memory).requests.get_mut(&key) {
@@ -2481,7 +2524,10 @@ impl Engine {
             }
         }
         self.store().count(&r.app.id, true, true);
-        self.ban(r, client, rules::FLOOD, rules::FLOOD, detail, false);
+        match (owner, r.session.account()) {
+            (Some(owner), Some(account)) => self.shut_flooder(r, &account.who, owner, &detail),
+            _ => self.ban(r, client, rules::FLOOD, rules::FLOOD, detail, false),
+        }
         (Verdict::Slow, Seen::plain("flood", true))
     }
 
@@ -2633,6 +2679,23 @@ const EVERYONE: IpNet = IpNet::V4(ipnet::Ipv4Net::new_assert(
 
 fn everyone_of(r: &Request, account: &Account) -> String {
     format!("{} flood {}", r.app.id, account.key())
+}
+
+/// La cuenta por la que se cuenta el exceso; `None` = por su IP.
+fn owner_of(r: &Request, counted: Counted) -> Option<(By, String)> {
+    let order = match counted {
+        Counted::Ip => return None,
+        Counted::User => [By::User, By::Customer],
+        Counted::Customer => [By::Customer, By::User],
+    };
+    let who = &r.session.account()?.who;
+    order
+        .into_iter()
+        .find_map(|by| Some((by, by.id(who)?.clone())))
+}
+
+fn among_all(limit: u32) -> String {
+    format!("{} entre todas sus IP", too_many(limit))
 }
 
 fn too_many(limit: u32) -> String {
@@ -2851,6 +2914,109 @@ pub mod tests {
         }
         assert_eq!(with(&e, "4.4.4.2", "/", free()), Verdict::Pass);
         assert!((e.store().events.iter()).all(|v| v.ip != "4.4.4.2" || v.action == Action::Denied));
+    }
+
+    #[test]
+    fn exceso_por_usuario_o_cliente() {
+        let of = |user: Option<&str>, customer: Option<&str>, requests| {
+            let who = Arc::new(Who {
+                user_id: user.map(Into::into),
+                customer_id: customer.map(Into::into),
+                ..Who::default()
+            });
+            let limits = Limits {
+                requests,
+                ..Limits::default()
+            };
+            Session::Valid(Arc::new(Account {
+                who,
+                block: None,
+                limit: None,
+                limits,
+                shown: json!({}),
+                fields: vec![],
+            }))
+        };
+        let person = |user, customer| of(Some(user), Some(customer), Cap::General);
+        let times = |e: &Engine, n: u32, ip: &str, session: Session| {
+            let all = (0..n).map(|_| with(e, ip, "/", session.clone()));
+            all.collect::<Vec<_>>().pop().unwrap()
+        };
+        // sin decir nada, por IP: dos usuarios que la comparten suman
+        let e = engine("flood_per_minute=3");
+        assert_eq!(times(&e, 3, "3.3.3.1", person("a", "x")), Verdict::Pass);
+        assert_eq!(times(&e, 1, "3.3.3.1", person("b", "y")), Verdict::Slow);
+
+        // por usuario: compartir IP no suma, y cambiar de IP no lo salva
+        let e = engine("flood_per_minute=3\nflood_by='user'");
+        assert_eq!(times(&e, 3, "3.3.3.1", person("a", "x")), Verdict::Pass);
+        assert_eq!(times(&e, 3, "3.3.3.1", person("b", "x")), Verdict::Pass);
+        // sin sesión sigue siendo por IP, sin cargar con lo de las cuentas
+        assert_eq!(times(&e, 3, "3.3.3.1", Session::None), Verdict::Pass);
+        assert_eq!(times(&e, 1, "3.3.3.2", person("a", "x")), Verdict::Slow);
+        assert!(e.store().state.blocks.is_empty());
+        assert_eq!(times(&e, 1, "3.3.3.9", person("a", "x")), Verdict::Deny);
+        assert_eq!(times(&e, 1, "3.3.3.2", person("c", "x")), Verdict::Pass);
+        for (i, bad) in [Session::None, Session::Invalid, Session::Unknown]
+            .into_iter()
+            .enumerate()
+        {
+            let ip = format!("4.4.4.{i}");
+            assert_eq!(times(&e, 3, &ip, bad.clone()), Verdict::Pass);
+            assert_eq!(times(&e, 1, &ip, bad), Verdict::Slow);
+        }
+        // si la app no dice el usuario, el cliente
+        let nameless = || of(None, Some("z"), Cap::General);
+        assert_eq!(times(&e, 3, "3.3.3.5", nameless()), Verdict::Pass);
+        assert_eq!(times(&e, 1, "3.3.3.6", nameless()), Verdict::Slow);
+
+        // por cliente: suma toda su gente, y cae completo
+        let e = engine("flood_per_minute=3\nflood_by='customer'");
+        assert_eq!(times(&e, 2, "3.3.3.1", person("a", "x")), Verdict::Pass);
+        assert_eq!(times(&e, 1, "3.3.3.2", person("b", "x")), Verdict::Pass);
+        assert_eq!(times(&e, 3, "3.3.3.1", person("c", "y")), Verdict::Pass);
+        assert_eq!(times(&e, 1, "3.3.3.3", person("c", "x")), Verdict::Slow);
+        assert_eq!(times(&e, 1, "3.3.3.4", person("a", "x")), Verdict::Deny);
+        assert_eq!(times(&e, 3, "3.3.3.1", Session::None), Verdict::Pass);
+        // el límite que manda la app para él, y el que no tiene
+        let small = || of(Some("d"), Some("w"), Cap::At(1));
+        assert_eq!(times(&e, 1, "3.3.3.1", small()), Verdict::Pass);
+        assert_eq!(times(&e, 1, "3.3.3.7", small()), Verdict::Slow);
+        let free = of(Some("e"), Some("v"), Cap::Never);
+        assert_eq!(times(&e, 30, "3.3.3.1", free), Verdict::Pass);
+
+        // en "Rechazar" espera sin quedar bloqueado, y el panel manda sobre el archivo
+        let e = engine("flood_per_minute=3");
+        let mut store = e.store();
+        let own = store.state.apps.entry("a".into()).or_default();
+        own.flood_by = Some(Counted::Customer);
+        drop(store);
+        set_rule(&e, "flood", Mode::Deny);
+        assert_eq!(times(&e, 3, "3.3.3.1", person("a", "x")), Verdict::Pass);
+        assert_eq!(times(&e, 2, "3.3.3.2", person("b", "x")), Verdict::Wait);
+        assert!(e.store().state.accounts.is_empty());
+        assert_eq!(e.store().events.len(), 1);
+
+        // el límite de una ruta se cuenta igual
+        let e = engine("flood_by='user'");
+        let two = RouteSettings {
+            limit: Some(2),
+            ..Default::default()
+        };
+        route(&e, "* /pagar", two);
+        let pay = |ip: &str, user| with(&e, ip, "/pagar", person(user, "x"));
+        assert_eq!(
+            (pay("5.5.5.1", "a"), pay("5.5.5.1", "b")),
+            (Verdict::Pass, Verdict::Pass)
+        );
+        assert_eq!(
+            (pay("5.5.5.2", "a"), pay("5.5.5.1", "b")),
+            (Verdict::Pass, Verdict::Pass)
+        );
+        assert_eq!(
+            (pay("5.5.5.3", "a"), pay("5.5.5.1", "c")),
+            (Verdict::Wait, Verdict::Pass)
+        );
     }
 
     #[test]

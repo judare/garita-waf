@@ -53,6 +53,7 @@ export type Who = {
 }
 /** Un usuario, o un cliente con toda su gente. */
 export type By = 'user' | 'customer'
+export type FloodBy = 'ip' | By
 export type AccountRow = { id: string; who: Who; users: number; requests: number; stopped: number; ips: number; last: number; blocked: boolean }
 type Used = Count & { last: number }
 type Named = { id: string; name: string | null; requests: number; last: number }
@@ -188,6 +189,8 @@ export type Project = {
   mode: Mode
   body: Mode
   flood_per_minute: number
+  /** Por quién se cuentan; un agente anterior a la 1.17.0 no lo manda: por IP */
+  flood_by?: FloodBy
   /** Qué se hace si falla su código o no se sabe de quién es la sesión, y a quién se lleva el bloqueo de una IP. Un agente anterior a la 1.14.0 no los manda */
   on_failure?: 'pass' | 'reject'
   block_reach?: 'user' | 'customer'
@@ -353,7 +356,7 @@ export type Rule = {
   count: number
   /** Cuántos días bloquea; `null` = definitivo. Un agente viejo no lo dice */
   days?: number | null
-  /** Solo el exceso: solicitudes por minuto e IP */
+  /** Solo el exceso: solicitudes por minuto */
   limit?: number
   /** Las que cuentan algo: desde cuánto actúan */
   amount: Amount | null

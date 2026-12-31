@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
 import { download, isoDate } from '../csv'
-import { country, fullDate, kindName, moment, number, ruleName } from '../format'
+import { country, floodBy, fullDate, kindName, moment, number, ruleName } from '../format'
 import { Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
 import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
@@ -35,6 +35,7 @@ const FIELDS: Record<string, string> = {
   mode: tr('Modo', 'Mode'),
   body: tr('Datos enviados', 'Request bodies'),
   flood_per_minute: tr('Límite por minuto', 'Limit per minute'),
+  flood_by: tr('El límite se cuenta por', 'The limit is counted by'),
   on_failure: tr('Si algo falla', 'If something fails'),
   block_reach: tr('El bloqueo se lleva a', 'A block takes'),
   on: tr('Prendido', 'On'),
@@ -75,6 +76,7 @@ function show(field: string, v: unknown): string {
   if (v === null || v === undefined || v === '') return field === 'limit' ? tr('El del proyecto', "The project's") : '—'
   if (Array.isArray(v)) return v.length ? v.map((x) => (field === 'countries' ? country(String(x)) : field === 'skip' ? kindName(String(x)) : String(x))).join(', ') : tr('Ninguno', 'None')
   if (field === 'turn_by') return v === 'customer' ? tr('Cliente', 'Customer') : tr('Usuario', 'User')
+  if (field === 'flood_by') return floodBy(String(v))
   if (field === 'on_failure') return v === 'reject' ? tr('No pasa', 'Rejected') : tr('Pasa', 'Gets in')
   if (field === 'block_reach') return v === 'customer' ? tr('El cliente completo', 'The whole customer') : tr('Los usuarios de esa IP', 'The users on that IP')
   if (field === 'at') return fullDate(Number(v))

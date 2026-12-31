@@ -22,6 +22,7 @@ const PEOPLE = {
   vieja: { userId: 4, customerId: "c4", block: "Cerrada", ttlSeconds: 1 },
   caro: { userId: 11, customerId: "c1" },
   robot: { userId: 12, customerId: "c12", limits: { parallel: true } },
+  aparte: { userId: 20, customerId: "c20" },
   tope: { userId: 3, customerId: "c3", limitPerMinute: 3 },
 };
 async function whoIs(req, res) {
@@ -282,6 +283,24 @@ try {
     await turns({ by: "user", shared: false });
     await Promise.all(["/pagar/a", "/pagar/b", "/e503"].map((path) => route(path, null)));
     await api("set-route", { app: "who", route: "POST /pagar", settings: null }, token);
+    // por quién se cuenta el exceso: la misma ruta con un máximo de 2, cada vez con IP nuevas
+    const project = async () => (await mineOf("apps", {})).apps.find((x) => x.id === "who");
+    const by = (flood_by) => api("set-app", { app: "who", id: "who", flood_by }, token).then((x) => x.status);
+    const spend = async (list, path) => {
+      await route(path, { limit: 2, single: false });
+      const got = [];
+      for (const [who, ip] of list) got.push(await send(who, ip, path));
+      return got.join();
+    };
+    ok("exceso: viene por IP", (await project()).flood_by === "ip" && (await by("pais")) === 400);
+    ok("exceso por IP: la comparten", (await spend([["ana", "31.6.5.1"], ["aparte", "31.6.5.1"], ["caro", "31.6.5.1"], ["ana", "31.6.5.2"]], "/tope/ip")) === "200,200,429,200");
+    ok("exceso: se cambia por usuario", (await by("user")) === 200 && (await project()).flood_by === "user");
+    ok("exceso por usuario: ni comparte ni se salva cambiando de IP", (await spend([["ana", "31.6.5.1"], ["ana", "31.6.5.2"], ["caro", "31.6.5.1"], ["aparte", "31.6.5.1"], ["ana", "31.6.5.3"], ["caro", "31.6.5.1"]], "/tope/usuario")) === "200,200,200,200,429,200");
+    await by("customer");
+    ok("exceso por cliente: suma a toda su gente", (await spend([["ana", "31.6.5.1"], ["caro", "31.6.5.2"], ["aparte", "31.6.5.1"], ["caro", "31.6.5.3"]], "/tope/cliente")) === "200,200,200,429");
+    ok("exceso: sin sesión, por IP", (await spend([["nadie", "31.6.5.7"], ["nadie", "31.6.5.7"], ["nadie", "31.6.5.7"], ["nadie", "31.6.5.8"]], "/tope/nadie")) === "200,200,429,200");
+    await by("ip");
+    await Promise.all(["ip", "usuario", "cliente", "nadie"].map((x) => route(`/tope/${x}`, null)));
     ok("sin rutas elegidas no vale en ninguna", (await Promise.all([1, 2, 3].map((i) => send("viajera", `31.6.2.${i}`)))).every((x) => x === 200));
     await set("account-race", "off");
 

@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { stops, type Mode, type Project, type Rule, type Rules } from '../api'
-import { country, kindName, number, plural } from '../format'
+import { country, inText, kindName, number, plural } from '../format'
 import { KindIcon, KindShape } from '../KindIcon'
 import { TextMenu } from '../kit'
 import { tr } from '../lang'
@@ -146,7 +146,7 @@ function stagesOf(p: Project, value: Rules): Stage[] {
     {
       title: tr('¿Se comporta bien?', 'Is it behaving?'),
       nodes: [
-        ...ruled(kind('flood'), { alone: true, icon: 'flood', title: tr('Exceso', 'Flooding'), sub: `${number(p.flood_per_minute)} / min`, about: tr(`Hasta ${number(p.flood_per_minute)} por IP, y el límite de cada ruta que tenga uno.`, `Up to ${number(p.flood_per_minute)} per IP, plus the limit of any route that has one.`), code: '429' }),
+        ...ruled(kind('flood'), { alone: true, icon: 'flood', title: tr('Exceso', 'Flooding'), sub: `${number(p.flood_per_minute)} / min`, about: tr(`Hasta ${number(p.flood_per_minute)} por ${inText(p.flood_by)}, y el límite de cada ruta que tenga uno.`, `Up to ${number(p.flood_per_minute)} per ${inText(p.flood_by)}, plus the limit of any route that has one.`), code: '429' }),
         ...ruled(pick((r) => r.kind === 'identity' && r.id !== 'account-race'), { icon: 'identity', title: tr('Cuenta', 'Account'), about: tr('Lo que pide tu app para ella, y si se usa desde demasiados lugares.', 'What your app asks for it, and whether it is used from too many places.'), code: '403' }),
         ...ruled(id('behavior'), { alone: true, icon: 'behavior', title: tr('Red neuronal', 'Neural network'), sub: tr('Lo raro', 'What is odd'), about: tr('Compara lo que lleva en esta hora con lo normal de tu app. Corre en tu servidor.', "Compares what it has done this hour with what is normal for your app. It runs on your server."), code: '429' }),
       ],

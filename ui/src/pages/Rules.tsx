@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { canEdit, api, stops, type Custom, type Find, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
+import { canEdit, api, stops, type Custom, type Find, type FloodBy, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Behavior, GENTLE } from './Behavior'
 import { HoneypotSheet } from './HoneypotSheet'
 import { HowItWorks } from './HowItWorks'
@@ -12,7 +12,7 @@ import { forgetReputation } from '../reputation'
 import { RuleEditor } from './RuleEditor'
 import { Suggestions } from './Suggestions'
 import type { Suggestion } from '../honeypot'
-import { country, kindName, number, plural } from '../format'
+import { country, FLOOD_BY, inText, kindName, number, plural } from '../format'
 import { act, Countries, Field, Heading, Hint, Locked, MODES, MODE_TONES, NumberField, PageTitle, Part, saving, Segmented, Sheet, Status, TextButton, TextMenu, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { EXAMPLES } from '../examples'
@@ -90,6 +90,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
   const [networks, setNetworks] = useState(false)
   const [single, setSingle] = useState(false)
   const [fame, setFame] = useState(false)
+  const [counting, setCounting] = useState(false)
   const [odd, setOdd] = useState(false)
   const [lure, setLure] = useState(false)
   const [how, setHow] = useState(false)
@@ -126,6 +127,10 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
   const setLimit = async (n: number | null) => {
     await act('set-app', { id: app, flood_per_minute: n }, tr('Límite actualizado', 'Limit updated'))
     await reload()
+  }
+  const setFloodBy = async (flood_by: FloodBy) => {
+    await act('set-app', { id: app, flood_by }, tr('Guardado', 'Saved'))
+    await reloadProject()
   }
   const setCountries = async (change: { countries?: string[]; countries_only?: boolean }) => {
     await act('set-app', { id: app, ...change }, tr('Guardado', 'Saved'))
@@ -174,6 +179,8 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
       </>
     )
   const body = p.mode === 'off' ? 'off' : p.body
+  // sin la ruta que dice de quién es cada sesión solo se puede por IP
+  const counts = !!p.identity && p.flood_by !== undefined
   const strict = rules.filter((r) => r.kind === open && r.strict)
   const after = (n: number) => (n === 1 ? tr('Bloquea la IP a la primera', 'Blocks the IP the first time') : tr(`Bloquea la IP a las ${n} en una hora`, `Blocks the IP after ${n} in an hour`))
   const inBody = value.strikes_body?.value ?? 10
@@ -329,7 +336,9 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             detail={also(
               r.detail ??
                 (r.limit !== undefined
-                  ? tr('Solicitudes de una IP en un minuto', 'Requests from one IP in a minute')
+                  ? (p.flood_by ?? 'ip') === 'ip'
+                    ? tr('Solicitudes de una IP en un minuto', 'Requests from one IP in a minute')
+                    : tr(`Solicitudes de un ${inText(p.flood_by)} en un minuto, sumando sus IP. Sin sesión, por IP`, `Requests from one ${inText(p.flood_by)} in a minute, adding up its IPs. With no session, by IP`)
                   : r.size
                     ? tr(`${plural(r.size, 'red conocida', 'redes conocidas')}: ${MEANS[r.mode]}`, `${plural(r.size, 'known network', 'known networks')}: ${MEANS[r.mode]}`)
                     : undefined),
@@ -338,7 +347,8 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
             count={r.count} onCount={() => find({ rule: r.id })}
             mode={r.mode}
-            more={r.routes === undefined || r.mode === 'off' ? undefined : r.routes ? tr(`Conoce ${plural(r.routes, 'ruta', 'rutas')}`, `Knows ${plural(r.routes, 'route', 'routes')}`) : tr('Aprendiendo: toma 3 días', 'Learning: takes 3 days')}
+            onOpen={r.limit !== undefined && counts ? () => setCounting(true) : undefined}
+            more={r.limit !== undefined && counts ? tr(`Por ${inText(p.flood_by)}`, `By ${inText(p.flood_by)}`) : r.routes === undefined || r.mode === 'off' ? undefined : r.routes ? tr(`Conoce ${plural(r.routes, 'ruta', 'rutas')}`, `Knows ${plural(r.routes, 'route', 'routes')}`) : tr('Aprendiendo: toma 3 días', 'Learning: takes 3 days')}
             number={
               r.limit !== undefined ? (
                 <NumberField key={r.limit} label={r.about} value={r.limit} min={30} className="!w-[72px] max-sm:!w-[56px]" onSave={(n) => void setLimit(n)} />
@@ -502,6 +512,22 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
                 : tr('Una IP sin país conocido siempre pasa. La gente de confianza también.', 'An IP with no known country always gets in. So do trusted people.')}
             </p>
           </div></Locked>
+        </Sheet>
+      )}
+      {counting && (
+        <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Máximo por minuto', 'Limit per minute')}</h2>} onClose={() => setCounting(false)}>
+          <Locked>
+            <Part label={tr('Se cuenta por', 'Counted by')}>
+              <Segmented small label={tr('Se cuenta por', 'Counted by')} options={FLOOD_BY} value={p.flood_by ?? 'ip'} onChange={(by) => void setFloodBy(by)} />
+            </Part>
+            <p className="mt-6 text-[13px] leading-5 text-ink-3">
+              {(p.flood_by ?? 'ip') === 'ip'
+                ? tr('Quienes comparten una IP comparten el límite. También en el de cada ruta.', "People sharing an IP share the limit. The same goes for each route's.")
+                : p.flood_by === 'user'
+                  ? tr('Cada usuario tiene el suyo, use la IP que use, y si se pasa cae él y no la IP. Sin sesión se cuenta por IP. También en el límite de cada ruta.', "Each user has their own, whatever IP they use, and going over it blocks them and not the IP. With no session it is counted by IP. The same goes for each route's limit.")
+                  : tr('Toda la gente del cliente gasta el mismo, use la IP que use, y si se pasa cae el cliente completo. Sin sesión se cuenta por IP. También en el límite de cada ruta.', "Everyone in the customer uses up the same one, whatever IP they use, and going over it blocks the whole customer. With no session it is counted by IP. The same goes for each route's limit.")}
+            </p>
+          </Locked>
         </Sheet>
       )}
       {single && (
