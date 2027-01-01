@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import adminLogin from '../../../honeypot/admin/login.html?raw'
 import adminHome from '../../../honeypot/admin/dashboard.html?raw'
 import grafana from '../../../honeypot/grafana/login.html?raw'
@@ -8,31 +8,50 @@ import pmaLogin from '../../../honeypot/phpmyadmin/login.html?raw'
 import wpHome from '../../../honeypot/wordpress/dashboard.html?raw'
 import wpLogin from '../../../honeypot/wordpress/login.html?raw'
 import { plural } from '../format'
-import { bodyOf, queryOf, replyName, type Asked, type Visit } from '../honeypot'
+import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../honeypot'
 import { Flag } from '../kit'
 import { tr } from '../lang'
 
 export type Full = Visit & { requests: Asked[] }
 
-/** Un momento de la visita: lo que se ve en la pantalla mientras dura. */
-type Step = { kind: 'page' | 'login' | 'command' | 'text' | 'used'; r?: Asked; label: string; at: number; ms: number; /** Cuánto de eso se va en escribir */ typing: number; key: boolean; user?: string; pass?: string; failed?: boolean; text?: string }
+/** Un bloque de la grabación: lo que escribió y lo que se le contestó. */
+type Step = {
+  r?: Asked
+  at: number
+  /** Cuánto dura, y cuánto de eso se va en escribir */
+  ms: number
+  typing: number
+  /** Lo que escribe, y qué se le contestó en una frase */
+  line: string
+  shell?: boolean
+  label: string
+  key: boolean
+  /** La página que vio; `first`: no es la misma del bloque anterior, y se dibuja */
+  page?: Page
+  first?: boolean
+  text?: string
+  user?: string
+  pass?: string
+}
+type Page = { html: string; /** De `honeypot/`: se puede llenar. Lo demás puede traer texto del atacante */ ours: boolean }
+type Peek = { s: Step; x: number; y: number }
 
 const LOGINS = ['wordpress', 'phpmyadmin', 'admin']
 /** Lo que lleva una llave señuelo */
 const TAKEN = ['env', 'aws', 'google', 'npmrc', 'compose', 'config', 'settings', 'ssh']
 const SECRET = /key|secret|passw|token/i
+const HTML = /^\s*<(!doctype|html)/i
+/** Con cientos de solicitudes, todo va más rápido: nadie ve un video de diez minutos */
+const LONGEST = 90_000
+/** Cuántas líneas de una respuesta se muestran */
+const LINES = 16
 
 /** Las claves se guardan tapadas (`ad…(8)`, `hint` en `src/honeypot.rs`): se escriben con puntos. */
 const dots = (text: string) => text.replace(/^(.{0,2})…\((\d+)\)$/, (_, start: string, size: string) => start + '•'.repeat(Math.min(24, Math.max(0, +size - start.length))))
-/** Una página entera no se lee como texto */
-const readable = (r: Asked) => (r.answer && !/^\s*<(!doctype|html)/i.test(r.answer) ? r.answer : '')
 const asked = (r: Asked) => {
   const { path, query } = queryOf(r.url)
   return `${r.method} ${path}${query.length ? `?${query.map(([k, x]) => `${k}=${x}`).join('&')}` : ''}`
 }
-/** Con cientos de solicitudes, todo va más rápido: nadie ve un video de diez minutos */
-const LONGEST = 90_000
-
 const low = (text: string) => text[0]!.toLowerCase() + text.slice(1)
 /** `Recibe filas…` o `Se le dice que no existe` */
 const given = (reply: string) => {
@@ -40,157 +59,6 @@ const given = (reply: string) => {
   return /^(que|that) /.test(what) ? tr(`Se le dice ${what}`, `It is told ${what}`) : tr(`Recibe ${what}`, `Gets ${what}`)
 }
 const field = (r: Asked, names: RegExp) => bodyOf(r.body ?? '').fields?.find(([name]) => names.test(name))?.[1] ?? ''
-
-/** Lo que pidió, en momentos. Las claves seguidas van cada vez más rápido. */
-function stepsOf(v: Full): Step[] {
-  let tries = 0
-  const all = v.requests.filter((r) => LOGINS.includes(r.reply) && r.method === 'POST').length
-  let same = 0
-  let before = ''
-  const steps = v.requests.map((r): Step => {
-    const base = { r, at: r.at, key: false, typing: 0 }
-    if (r.command) return { ...base, kind: 'command', text: r.command, label: tr('Cree que corre comandos', 'It thinks it is running commands'), typing: Math.min(3000, r.command.length * 36), ms: Math.min(3000, r.command.length * 36) + 1900 }
-    if (LOGINS.includes(r.reply) && r.method === 'POST') {
-      const [user, pass] = [field(r, /^(log|user|username|pma_username|j_username|email)$/), dots(field(r, /^(pwd|pass|password|pma_password|j_password)$/))]
-      tries++
-      const pace = tries > 2 ? 0.45 : 1
-      return { ...base, kind: 'login', user, pass, failed: tries > 1, label: tr(`Prueba claves: ${tries} de ${all}`, `Trying passwords: ${tries} of ${all}`), ms: ((user.length + pass.length) * 55 + 1100) * pace }
-    }
-    if (LOGINS.includes(r.reply)) return { ...base, kind: 'page', label: tr(`Encuentra ${low(replyName(r.reply))}`, `Finds ${low(replyName(r.reply))}`), ms: 1800 }
-    if (r.reply === 'inside') return { ...base, kind: 'page', key: true, label: tr('Cree que entró', 'It thinks it got in'), ms: 3000 }
-    if (r.reply === 'session') return { ...base, kind: 'text', key: true, text: r.answer ?? '', label: tr('Resuelve la cuenta: parece una IA', 'Solves the sum: looks like an AI'), ms: 3400 }
-    const taken = TAKEN.includes(r.reply)
-    same = before === r.reply ? same + 1 : 0
-    before = r.reply
-    const pace = same > 1 && !taken ? 0.5 : 1
-    const typing = Math.min(1600, asked(r).length * 24) * pace
-    return { ...base, kind: 'text', key: taken, typing, text: readable(r), label: taken ? tr(`Se lleva ${low(replyName(r.reply))}`, `Takes ${low(replyName(r.reply))}`) : given(r.reply), ms: typing + 2600 * pace }
-  })
-  for (const u of v.used) steps.push({ kind: 'used', typing: 0, at: u.at, key: true, label: tr('Alguien usa la llave, y Garita avisa', 'Someone uses the key, and Garita alerts you'), text: u.ip, ms: 4200 })
-  const fast = Math.min(1, LONGEST / steps.reduce((sum, s) => sum + s.ms, 0))
-  return steps.map((s) => ({ ...s, ms: s.ms * fast, typing: s.typing * fast }))
-}
-
-/** Los más interesantes primero. */
-const rank = (v: Full) => v.used.length * 8 + (v.ai?.right ? 6 : 0) + (v.commands.length ? 4 : 0) + (v.keys ? 2 : 0) + (v.logins.length ? 1 : 0)
-const clock = (ms: number) => {
-  const s = Math.floor(ms / 1000)
-  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':')
-}
-
-/** Lo que hizo cada atacante, vuelto a pasar con lo que quedó guardado. Nada de lo que mandó se ejecuta: solo se escribe. */
-export function HoneypotReplay({ visits, host, sample = false, onClose }: { visits: Full[]; host: string; /** Son de mentira: se dice */ sample?: boolean; /** Sola en la pantalla: lleva con qué cerrarla */ onClose?: () => void }) {
-  const list = useMemo(() => visits.filter((v) => v.requests.length).sort((a, b) => rank(b) - rank(a)), [visits])
-  const [who, setWho] = useState(0)
-  const [spot, setSpot] = useState({ step: 0, t: 0 })
-  const [playing, setPlaying] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const [seen, setSeen] = useState(true)
-  const box = useRef<HTMLElement>(null)
-  const v = list[who % list.length]!
-  const steps = useMemo(() => stepsOf(v), [v])
-  const step = steps[Math.min(spot.step, steps.length - 1)]!
-  // en pausa se ve el momento completo, no a medio escribir
-  const t = playing ? spot.t : step.ms
-  const alone = list.length === 1
-  const ended = alone && spot.step === steps.length - 1 && spot.t >= step.ms
-  const go = (to: number) => (setWho((to + list.length) % list.length), setSpot({ step: 0, t: 0 }))
-
-  useEffect(() => {
-    const watch = new IntersectionObserver(([e]) => setSeen(e?.isIntersecting ?? true))
-    watch.observe(box.current!)
-    return () => watch.disconnect()
-  }, [])
-  useEffect(() => {
-    if (!playing || !seen) return
-    let last = performance.now()
-    const id = setInterval(() => {
-      const now = performance.now()
-      // una pestaña dormida no se salta nada
-      const by = Math.min(now - last, 200)
-      last = now
-      setSpot((s) => ({ ...s, t: s.t + by }))
-    }, 40)
-    return () => clearInterval(id)
-  }, [playing, seen])
-  useEffect(() => {
-    if (spot.t < step.ms) return
-    if (spot.step + 1 < steps.length) setSpot({ step: spot.step + 1, t: 0 })
-    else if (alone) setPlaying(false)
-    else go(who + 1)
-  }, [spot])
-
-  const waits = steps.reduce((sum, s) => sum + (s.r?.wait ?? 0), 0) || 1
-  const waited = steps.slice(0, spot.step).reduce((sum, s) => sum + (s.r?.wait ?? 0), 0) + (step.r?.wait ?? 0) * Math.min(1, t / step.ms)
-  const starts = steps.map((_, i) => steps.slice(0, i).reduce((sum, s) => sum + s.ms, 0))
-  const total = starts.at(-1)! + steps.at(-1)!.ms
-  const at = starts[Math.min(spot.step, steps.length - 1)]! + Math.min(spot.t, step.ms)
-  const seek = (to: number) => {
-    const i = Math.max(0, starts.findLastIndex((start) => start <= to))
-    setSpot({ step: i, t: to - starts[i]! })
-  }
-
-  return (
-    <section
-      ref={box}
-      aria-label={tr('Reconstrucción de la visita', 'Replay of the visit')}
-      className={`night relative flex flex-col overflow-hidden rounded-[24px] bg-[#101116] text-white ${onClose ? 'h-[min(calc(100dvh-48px),720px)] max-sm:h-[min(calc(100dvh-48px),560px)]' : 'h-[min(calc(100dvh-200px),640px)] min-h-[460px] max-sm:h-[500px]'}`}
-    >
-      <header className="flex h-[60px] shrink-0 items-center gap-3 px-6 text-[14px] max-sm:px-4">
-        <Flag cc={v.place?.cc ?? ''} className="h-[15px] w-[21px] rounded-[3px]" />
-        <div className="flex min-w-0 flex-1 gap-x-3 max-sm:flex-col max-sm:leading-[18px]">
-          <h2 className="truncate font-semibold">{v.ip || tr('IP oculta', 'Hidden IP')}</h2>
-          <span className="truncate text-white/50 max-sm:text-[12.5px]">{sample ? tr('Ejemplo', 'Example') : tr('Reconstrucción', 'Replay')}</span>
-        </div>
-        <p className="shrink-0 text-white/50"><span className="font-semibold tabular-nums text-white">{clock((waited / waits) * v.wasted)}</span> {tr('perdidos', 'wasted')}</p>
-        {onClose && (
-          <button type="button" aria-label={tr('Cerrar', 'Close')} onClick={onClose} className="-mr-2 ml-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white">
-            <svg viewBox="0 0 12 12" aria-hidden className="h-3 w-3 stroke-current stroke-[1.6]" strokeLinecap="round"><path d="m2 2 8 8M10 2l-8 8" /></svg>
-          </button>
-        )}
-      </header>
-
-      <Screen v={v} steps={steps} index={Math.min(spot.step, steps.length - 1)} t={t} host={host} />
-
-      <div className="group relative z-10 -my-2 flex h-4 shrink-0 items-center">
-        <span aria-hidden className="h-[3px] w-full bg-[#3a3c47] transition-[height] group-hover:h-[5px] group-has-focus-visible:h-[8px]">
-          <span className="block h-full bg-accent" style={{ width: `${(at / total) * 100}%` }} />
-        </span>
-        {/* lo clave se ve antes de llegar */}
-        {steps.map((s, i) => s.key && i > 0 && <i key={i} aria-hidden className="absolute h-[9px] w-[9px] -translate-x-1/2 rounded-full bg-bad shadow-[0_0_0_2px_#101116]" style={{ left: `${(starts[i]! / total) * 100}%` }} />)}
-        <input type="range" min={0} max={Math.floor(total)} step={100} value={Math.floor(at)} onChange={(e) => seek(+e.target.value)} aria-label={tr('Momento', 'Moment')} aria-valuetext={step.label} className="absolute inset-0 w-full cursor-pointer opacity-0" />
-      </div>
-
-      <footer className="flex h-[68px] shrink-0 items-center gap-2 px-4 max-sm:px-2.5">
-        <Tap label={playing ? tr('Pausar', 'Pause') : tr('Seguir', 'Play')} onClick={() => (ended && setSpot({ step: 0, t: 0 }), setPlaying(!playing))}>
-          {playing ? <path d="M9 6.500v11M15 6.500v11" /> : <path d="M8.500 6v12l10-6z" fill="currentColor" />}
-        </Tap>
-        <p key={step.label.replace(/\d+/g, '')} className={`line-clamp-2 min-w-0 flex-1 animate-page text-[16px] font-semibold leading-5 tracking-[-0.01em] max-sm:text-[14.5px] ${step.key ? 'text-bad' : ''}`}>{step.label}</p>
-        {!alone && (
-          <>
-            <Tap label={tr('Atacante anterior', 'Previous attacker')} onClick={() => go(who - 1)}><path d="m14.500 7-5 5 5 5" /></Tap>
-            <Tap label={tr('Atacante siguiente', 'Next attacker')} onClick={() => go(who + 1)}><path d="m9.500 7 5 5-5 5" /></Tap>
-          </>
-        )}
-      </footer>
-    </section>
-  )
-}
-
-const Tap = (p: { label: string; onClick: () => void; children: ReactNode }) => (
-  <button type="button" aria-label={p.label} title={p.label} onClick={p.onClick} className="grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/15">
-    <svg viewBox="0 0 24 24" aria-hidden className="h-5 w-5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">{p.children}</svg>
-  </button>
-)
-
-/** Lo que tenía en frente: una página, una consola o un archivo. */
-function Screen({ v, steps, index, t, host }: { v: Full; steps: Step[]; index: number; t: number; host: string }) {
-  const s = steps[index]!
-  return (
-    <div className={`relative min-h-0 flex-1 overflow-hidden ${s.kind === 'page' || s.kind === 'login' ? 'bg-white' : 'bg-[#16171d]'}`}>
-      {s.kind === 'command' ? <Terminal v={v} steps={steps} index={index} t={t} /> : s.kind === 'text' ? <Text s={s} t={t} /> : s.kind === 'used' ? <Used v={v} s={s} /> : <Site s={s} t={t} host={host} />}
-    </div>
-  )
-}
 
 const PAGES: [RegExp, string, string][] = [[/jenkins/, jenkins, adminHome], [/grafana/, grafana, adminHome], [/phpmyadmin|pma/, pmaLogin, pmaHome], [/wp-|wordpress/, wpLogin, wpHome], [/./, adminLogin, adminHome]]
 /** La página falsa de `honeypot/`, sin código y con el aviso de clave errada listo para salir. */
@@ -203,101 +71,320 @@ function pageOf(r: Asked, host: string) {
     .replaceAll('www.example.com', host)
 }
 
-/** Nuestra propia página, a escala. Lo que escribió el atacante entra como valor de un campo: nunca como HTML. */
-function Site({ s, t, host }: { s: Step; t: number; host: string }) {
-  const html = useMemo(() => pageOf(s.r!, host), [s.r!.reply === 'inside', PAGES.findIndex(([name]) => name.test(s.r!.url)), host])
-  const frame = useRef<HTMLIFrameElement>(null)
-  const box = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ w: 0, h: 0 })
-  const [ready, setReady] = useState(0)
+
+/** Sin código y sin salir a la red: lo que mandó el atacante puede venir adentro. */
+export const LOCKED = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`
+
+/** La visita, en bloques. Las claves seguidas van cada vez más rápido. */
+function stepsOf(v: Full, host: string): Step[] {
+  const all = v.requests.filter((r) => LOGINS.includes(r.reply) && r.method === 'POST').length
+  let tries = 0
+  let same = 0
+  let before = ''
+  let shown = ''
+  const steps = v.requests.map((r): Step => {
+    const taken = TAKEN.includes(r.reply)
+    same = before === r.reply ? same + 1 : 0
+    before = r.reply
+    const pace = same > 1 && !taken && !r.command ? 0.45 : 1
+    const login = LOGINS.includes(r.reply)
+    const s: Step = { r, at: r.at, ms: 0, typing: 0, line: r.command || asked(r), shell: !!r.command, key: taken || r.reply === 'inside' || r.reply === 'session', label: '' }
+    if (r.command) s.label = tr('Cree que corre comandos', 'It thinks it is running commands')
+    else if (login && r.method === 'POST') {
+      s.user = field(r, /^(log|user|username|pma_username|j_username|email)$/)
+      s.pass = dots(field(r, /^(pwd|pass|password|pma_password|j_password)$/))
+      s.label = tr(`Prueba claves: ${++tries} de ${all}`, `Trying passwords: ${tries} of ${all}`)
+    } else if (login) s.label = tr(`Encuentra ${low(replyName(r.reply))}`, `Finds ${low(replyName(r.reply))}`)
+    else if (r.reply === 'inside') s.label = tr('Cree que entró', 'It thinks it got in')
+    else if (r.reply === 'session') s.label = tr('Resuelve la cuenta: parece una IA', 'Solves the sum: looks like an AI')
+    else s.label = taken ? tr(`Se lleva ${low(replyName(r.reply))}`, `Takes ${low(replyName(r.reply))}`) : given(r.reply)
+
+    if (login || r.reply === 'inside') s.page = { html: pageOf(r, host), ours: true }
+    else if (!r.command && r.answer && HTML.test(r.answer)) s.page = { html: LOCKED + r.answer, ours: false }
+    else s.text = r.answer?.trim() ?? ''
+    s.first = !!s.page && s.page.html !== shown
+    if (s.page) shown = s.page.html
+    s.typing = Math.min(1500, 200 + s.line.length * 26) * pace
+    s.ms = s.typing + (s.first ? 2600 : s.text ? 1300 + Math.min(LINES, s.text.split('\n').length) * 70 : 1200) * pace
+    return s
+  })
+  const took = v.requests.findLast((r) => TAKEN.includes(r.reply))
+  for (const u of v.used) {
+    const minutes = Math.max(1, Math.round((u.at - (took?.at ?? v.last)) / 60_000))
+    steps.push({ at: u.at, ms: 3600, typing: 0, key: true, line: u.ip, label: tr(`Usó la llave señuelo ${plural(minutes, 'minuto', 'minutos')} después, y Garita avisó`, `Used the decoy key ${plural(minutes, 'minute', 'minutes')} later, and Garita alerted you`) })
+  }
+  const fast = Math.min(1, LONGEST / steps.reduce((sum, s) => sum + s.ms, 0))
+  return steps.map((s) => ({ ...s, ms: s.ms * fast, typing: s.typing * fast }))
+}
+
+const two = (n: number) => String(n).padStart(2, '0')
+const clock = (ms: number) => {
+  const s = Math.floor(ms / 1000)
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(two).join(':')
+}
+const short = (ms: number) => `${Math.floor(ms / 60_000)}:${two(Math.floor(ms / 1000) % 60)}`
+const SPEEDS = [1, 2, 4]
+
+/** La visita, como la grabación de una terminal: cada petición se escribe abajo y queda apilada. Nada de lo que mandó se ejecuta. */
+export function HoneypotReplay({ v, host, onClose }: { v: Full; host: string; onClose?: () => void }) {
+  const steps = useMemo(() => stepsOf(v, host), [v, host])
+  const starts = useMemo(() => steps.reduce<number[]>((list, s) => [...list, list.at(-1)! + s.ms], [0]), [steps])
+  const total = starts.at(-1)!
+  const still = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)').matches, [])
+  // sin movimiento, se ve ya completa
+  const [at, setAt] = useState(still ? total : 0)
+  const [playing, setPlaying] = useState(!still)
+  const [speed, setSpeed] = useState(1)
+  const [peek, setPeek] = useState<Peek | null>(null)
+  const [away, setAway] = useState(false)
+  const box = useRef<HTMLElement>(null)
+  const pile = useRef<HTMLDivElement>(null)
+  const top = useRef(0)
+
+  const index = Math.max(0, Math.min(steps.length - 1, starts.findLastIndex((start) => start <= at)))
+  const step = steps[index]
+  const t = at - starts[index]!
+  const ended = at >= total
+  const typing = !!step && !ended && t < step.typing
+  const held = peek !== null
+
   useEffect(() => {
-    const watch = new ResizeObserver(([e]) => setSize({ w: e!.contentRect.width, h: e!.contentRect.height }))
-    watch.observe(box.current!)
+    // mientras mira una página, la grabación espera
+    if (!playing || held) return
+    let last = performance.now()
+    const id = setInterval(() => {
+      const now = performance.now()
+      // una pestaña dormida no se salta nada
+      const by = Math.min(now - last, 200) * speed
+      last = now
+      setAt((a) => Math.min(total, a + by))
+    }, 40)
+    return () => clearInterval(id)
+  }, [playing, held, speed, total])
+  useEffect(() => {
+    if (ended) setPlaying(false)
+  }, [ended])
+  // lo último siempre a la vista, salvo que haya subido a leer
+  useLayoutEffect(() => {
+    if (!away) pile.current!.scrollTop = pile.current!.scrollHeight
+  }, [at, away])
+
+  const seek = (to: number) => (setPeek(null), setAway(false), setAt(Math.max(0, Math.min(total, to))))
+  // al saltar a un bloque, ya sale escrito
+  const jump = (by: 1 | -1) => {
+    const to = index + (by < 0 && typing ? -1 : by)
+    seek(to < 0 ? 0 : to >= steps.length ? total : starts[to]! + steps[to]!.typing)
+  }
+  const toggle = () => {
+    if (ended) seek(0)
+    setPlaying(!playing)
+  }
+  const onKeyDown = (e: KeyboardEvent) => {
+    const on = e.target as HTMLElement
+    if (e.key === ' ' && on.tagName !== 'BUTTON') (e.preventDefault(), toggle())
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && on.tagName !== 'INPUT') (e.preventDefault(), jump(e.key === 'ArrowLeft' ? -1 : 1))
+  }
+
+  const waits = steps.reduce((sum, s) => sum + (s.r?.wait ?? 0), 0) || 1
+  const waited = steps.slice(0, index).reduce((sum, s) => sum + (s.r?.wait ?? 0), 0) + (step?.r?.wait ?? 0) * Math.min(1, t / (step?.ms || 1))
+  const done = steps.slice(0, typing ? index : index + 1)
+
+  return (
+    <section
+      ref={box}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      aria-label={tr('Reconstrucción de la visita', 'Replay of the visit')}
+      className="night relative flex h-[min(calc(100dvh-48px),760px)] flex-col overflow-hidden rounded-[16px] bg-[#0f1016] bg-[radial-gradient(90%_70%_at_85%_0%,#27245a66,transparent),radial-gradient(70%_60%_at_0%_100%,#0f3d4a66,transparent)] text-white outline-none"
+    >
+      <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[.08] px-5 text-[13.5px] max-sm:px-4">
+        <Flag cc={v.place?.cc ?? ''} className="h-[14px] w-[20px] rounded-[3px]" />
+        <h2 className="min-w-0 flex-1 truncate font-semibold">{v.ip || tr('IP oculta', 'Hidden IP')}</h2>
+        <p className="shrink-0 text-white/50"><span className="font-semibold tabular-nums text-white">{clock((waited / waits) * v.wasted)}</span> {tr('perdidos', 'wasted')}</p>
+        {onClose && <Tap label={tr('Cerrar', 'Close')} onClick={onClose}><path d="m7 7 10 10M17 7 7 17" /></Tap>}
+      </header>
+
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={pile}
+          onWheel={() => setPeek(null)}
+          onTouchMove={() => setPeek(null)}
+          onScroll={({ currentTarget: el }) => {
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) setAway(false)
+            else if (el.scrollTop < top.current) setAway(true)
+            top.current = el.scrollTop
+          }}
+          className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain font-mono text-[13.5px] leading-[21px] [scrollbar-color:#ffffff33_transparent] [scrollbar-width:thin] max-sm:text-[12px] max-sm:leading-[18px]"
+        >
+          <ol className="flex min-h-full flex-col justify-end">
+            {done.map((s, i) => <Block key={i} s={s} t={i === index && !ended ? t - s.typing : Infinity} now={i === index} onPeek={setPeek} />)}
+          </ol>
+        </div>
+        {away && (
+          <button type="button" onClick={() => setAway(false)} className="absolute bottom-3 left-1/2 -translate-x-1/2 animate-page rounded-full bg-[#2c2e3b] px-3.5 py-1.5 text-[13px] font-medium shadow-lg transition-colors hover:bg-[#3a3d4d]">
+            {tr('Ir a lo último', 'Jump to latest')} ↓
+          </button>
+        )}
+      </div>
+
+      {/* donde escribe: al enviar, pasa a la pila */}
+      <div className="min-h-[54px] shrink-0 border-t border-white/[.08] bg-white/[.03] px-5 py-4 font-mono text-[13.5px] leading-[21px] max-sm:px-4 max-sm:text-[12px]">
+        {ended ? (
+          <p className="text-white/40">{tr('Fin de la visita', 'End of the visit')}</p>
+        ) : (
+          <p className="line-clamp-3 break-all">
+            <Prompt shell={step?.shell} />
+            {typing && <Line s={step} upTo={Math.ceil((t / step.typing) * step.line.length)} />}
+            <i aria-hidden className="ml-px inline-block h-[1.15em] w-[2px] animate-pulse bg-accent align-[-.22em]" />
+          </p>
+        )}
+      </div>
+
+      <div className="group relative z-10 flex h-4 shrink-0 items-center">
+        <span aria-hidden className="h-[3px] w-full bg-white/15 transition-[height] group-hover:h-[5px] group-has-focus-visible:h-[8px]">
+          <span className="block h-full bg-accent" style={{ width: `${(at / (total || 1)) * 100}%` }} />
+        </span>
+        {/* lo clave se ve antes de llegar */}
+        {steps.map((s, i) => s.key && <i key={i} aria-hidden className="absolute h-[9px] w-[9px] -translate-x-1/2 rounded-full bg-bad shadow-[0_0_0_2px_#101116]" style={{ left: `max(6px, ${((starts[i]! + s.typing) / total) * 100}%)` }} />)}
+        <input type="range" min={0} max={Math.ceil(total)} step={100} value={Math.floor(at)} onChange={(e) => seek(+e.target.value)} aria-label={tr('Momento', 'Moment')} aria-valuetext={step?.label} className="absolute inset-0 w-full cursor-pointer opacity-0" />
+      </div>
+
+      <footer className="flex h-[54px] shrink-0 items-center gap-1 px-3 pb-1.5 text-[13px]">
+        <Tap label={tr('Petición anterior', 'Previous request')} onClick={() => jump(-1)}><path d="M18 6.500v11L9.500 12zM6.500 6.500v11" fill="currentColor" /></Tap>
+        <Tap label={playing ? tr('Pausar', 'Pause') : tr('Seguir', 'Play')} onClick={toggle}>{playing ? <path d="M9 6.500v11M15 6.500v11" /> : <path d="M8.500 6v12l10-6z" fill="currentColor" />}</Tap>
+        <Tap label={tr('Petición siguiente', 'Next request')} onClick={() => jump(1)}><path d="M6 6.500v11l8.500-5.500zM17.500 6.500v11" fill="currentColor" /></Tap>
+        <span className="whitespace-nowrap pl-2 tabular-nums text-white/50"><span className="text-white">{short(at)}</span> / {short(total)}</span>
+        <span className="ml-auto whitespace-nowrap pr-2 tabular-nums text-white/50">{plural(done.filter((s) => s.r).length, tr('petición', 'request'), tr('peticiones', 'requests'))}</span>
+        <button type="button" aria-label={tr(`Velocidad: ${speed}×`, `Speed: ${speed}×`)} title={tr('Velocidad', 'Speed')} onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]!)} className="h-8 w-11 rounded-full bg-white/10 font-semibold tabular-nums transition-colors hover:bg-white/20">{speed}×</button>
+      </footer>
+
+      {peek && <Preview peek={peek} host={host} box={box.current!} onClose={() => setPeek(null)} />}
+    </section>
+  )
+}
+
+const Tap = (p: { label: string; onClick: () => void; children: ReactNode }) => (
+  <button type="button" aria-label={p.label} title={p.label} onClick={p.onClick} className="grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/15">
+    <svg viewBox="0 0 24 24" aria-hidden className="h-5 w-5 fill-none stroke-current stroke-[1.8]" strokeLinecap="round" strokeLinejoin="round">{p.children}</svg>
+  </button>
+)
+const Prompt = ({ shell }: { shell?: boolean }) => <span aria-hidden className={`select-none pr-2 font-semibold ${shell ? 'text-good' : 'text-accent'}`}>{shell ? '$' : '❯'}</span>
+
+/** Lo que escribió: el método aparte, para leer la ruta de una. */
+function Line({ s, upTo = Infinity }: { s: Step; upTo?: number }) {
+  const line = s.line.slice(0, upTo)
+  const cut = s.shell || !s.r ? 0 : s.r.method.length
+  return <><span className="text-[#c4a7ff]">{line.slice(0, cut)}</span>{line.slice(cut)}</>
+}
+
+/** Una petición con su respuesta. `t`: cuánto hace que la mandó, para que la respuesta vaya saliendo. */
+const Block = memo(function Block({ s, t, now, onPeek }: { s: Step; t: number; now: boolean; onPeek: (p: Peek | null) => void }) {
+  const lines = s.text ? s.text.split('\n') : []
+  const body = s.user === undefined && !s.shell ? s.r?.body?.slice(0, 300) : ''
+  return (
+    <li className={`relative shrink-0 border-t border-white/[.07] px-5 py-3.5 first:border-t-0 max-sm:px-4 ${s.key ? 'bg-bad/[.08]' : ''} ${now ? 'animate-page' : ''}`}>
+      {s.key && <i aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-bad" />}
+      <p className="flex gap-3 font-sans text-[12px] leading-[18px] text-white/40">
+        <span className="shrink-0 tabular-nums">{new Date(s.at).toTimeString().slice(0, 8)}{!!s.r?.wait && <> · {tr(`esperó ${lasted(s.r.wait)}`, `waited ${lasted(s.r.wait)}`)}</>}</span>
+        <span className={`min-w-0 flex-1 truncate text-right ${s.key ? 'font-medium text-bad' : ''}`}>{s.label}</span>
+      </p>
+      <p className="break-all pt-0.5 font-semibold"><Prompt shell={s.shell} /><Line s={s} /></p>
+      {body && <p className="break-all text-white/55">{body}</p>}
+      {s.user !== undefined && (
+        <p className="flex flex-wrap gap-x-5 text-white/55">
+          <span className="break-all">{tr('usuario', 'user')} <span className="text-white">{s.user || '—'}</span></span>
+          <span>{tr('clave', 'password')} <span className="text-white">{s.pass || '—'}</span></span>
+        </p>
+      )}
+      {lines.length > 0 && (
+        <div className="pt-1 text-white/65">
+          {lines.slice(0, Math.min(LINES, 1 + Math.floor(Math.max(0, t) / 50))).map((line, i) => <Output key={i} line={line} hot={s.key} />)}
+          {lines.length > LINES && t > LINES * 50 && <p className="text-white/35">{tr(`… ${plural(lines.length - LINES, 'línea', 'líneas')} más`, `… ${plural(lines.length - LINES, 'more line', 'more lines')}`)}</p>}
+        </div>
+      )}
+      {s.shell && !lines.length && <p className="pt-1 text-white/35">{tr('Sin salida', 'No output')}</p>}
+      {s.page && <See s={s} onPeek={onPeek} />}
+    </li>
+  )
+})
+
+/** Una línea de respuesta: el nombre del dato en azul y, si es una llave señuelo, en rojo. */
+export function Output({ line, hot }: { line: string; hot: boolean }) {
+  const [, name, rest] = /^(\s*(?:"[^"]+"\s*:|[\w.-]+\s*=))(.*)$/.exec(line) ?? []
+  return <p className="min-h-[1em] truncate whitespace-pre">{name === undefined ? line : <><span className="text-[#8ab4ff]">{name}</span><span className={hot && SECRET.test(name) ? 'text-bad' : 'text-white/85'}>{rest}</span></>}</p>
+}
+
+/** La página que vio: en chico la primera vez; al pasar el cursor (o tocarla), en grande. */
+function See({ s, onPeek }: { s: Step; onPeek: (p: Peek | null) => void }) {
+  const open = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    onPeek({ s, x: r.right, y: r.top + r.height / 2 })
+  }
+  const mouse = (e: PointerEvent) => e.pointerType === 'mouse'
+  return (
+    <button
+      type="button"
+      onPointerEnter={(e) => mouse(e) && open(e.currentTarget)}
+      onPointerLeave={(e) => mouse(e) && onPeek(null)}
+      onClick={(e) => open(e.currentTarget)}
+      onBlur={() => onPeek(null)}
+      className="mt-2.5 block w-fit overflow-hidden rounded-[10px] border border-white/15 bg-white/[.06] text-left font-sans transition-colors hover:border-accent"
+    >
+      {s.first && <span className="relative block h-[168px] w-[270px] overflow-hidden bg-white max-sm:h-[140px] max-sm:w-[224px]"><Site page={s.page!} name={replyName(s.r!.reply)} user={s.user} pass={s.pass} inner={900} /></span>}
+      <span className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] leading-5 text-white/80">
+        <svg viewBox="0 0 20 20" aria-hidden className="h-4 w-4 fill-none stroke-current stroke-[1.5]" strokeLinejoin="round"><path d="M2 10s3-5.500 8-5.500S18 10 18 10s-3 5.500-8 5.500S2 10 2 10z" /><circle cx="10" cy="10" r="2.300" /></svg>
+        {tr('Ver la página', 'See the page')}
+      </span>
+    </button>
+  )
+}
+
+/** La página en grande, al lado de donde se señaló y siempre dentro de la terminal. */
+function Preview({ peek: { s, x, y }, host, box, onClose }: { peek: Peek; host: string; box: HTMLElement; onClose: () => void }) {
+  const r = box.getBoundingClientRect()
+  const room = r.right - x - 32
+  const beside = room >= 420
+  const w = Math.min(760, beside ? room : r.width - 32)
+  const h = Math.min(beside ? w * 0.66 : w * 1.05, r.height - 130)
+  const up = Math.max(60, Math.min(r.height - h - 70, y - r.top - h / 2))
+  return (
+    <div onClick={onClose} className="absolute z-20 flex animate-page flex-col overflow-hidden rounded-[14px] border border-white/20 bg-[#1b1c25] shadow-[0_24px_70px_#000c] [@media(hover:hover)]:pointer-events-none" style={{ width: w, height: h, top: up, left: beside ? x - r.left + 16 : 16 }}>
+      <p className="shrink-0 truncate px-4 py-2 text-center text-[12.5px] leading-5 text-white/60">{host}{queryOf(s.r!.url).path}</p>
+      <div className="relative min-h-0 flex-1 bg-white"><Site page={s.page!} name={replyName(s.r!.reply)} user={s.user} pass={s.pass} inner={w < 420 ? 500 : 1100} /></div>
+    </div>
+  )
+}
+
+/** La página a escala, solo mientras está a la vista. Lo que escribió el atacante entra como valor de un campo: nunca como HTML. */
+export function Site({ page, name, inner, user, pass }: { page: Page; name: string; inner: number; user?: string; pass?: string }) {
+  const box = useRef<HTMLSpanElement>(null)
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const el = box.current!
+    setSize({ w: el.clientWidth, h: el.clientHeight })
+    const watch = new IntersectionObserver(([e]) => setNear(!!e?.isIntersecting))
+    watch.observe(el)
     return () => watch.disconnect()
   }, [])
-  useEffect(() => {
-    const doc = frame.current?.contentDocument
-    if (!doc) return
-    const pass = doc.querySelector<HTMLInputElement>('input[type=password],input[data-pass]')
-    const user = doc.querySelector<HTMLInputElement>('form input[type=text],form input:not([type])')
-    const wrong = doc.querySelector<HTMLElement>('[data-wrong]')
-    if (!pass || !user) return
+  const fill = (doc: Document | null) => {
+    const word = doc?.querySelector<HTMLInputElement>('input[type=password]')
+    const who = doc?.querySelector<HTMLInputElement>('form input[type=text],form input:not([type])')
+    if (!doc || !word || !who) return
     // la clave se ve: es lo que interesa
-    pass.dataset.pass = ''
-    pass.type = 'text'
-    const [name, word] = [s.user ?? '', s.pass ?? '']
-    const typed = Math.floor((t / (s.ms * 0.72)) * (name.length + word.length))
-    user.value = name.slice(0, typed)
-    pass.value = word.slice(0, Math.max(0, typed - name.length))
-    if (wrong) wrong.hidden = !(s.failed || (s.kind === 'login' && t > s.ms * 0.85))
+    word.type = 'text'
+    who.value = user ?? ''
+    word.value = pass ?? ''
+    const wrong = doc.querySelector<HTMLElement>('[data-wrong]')
+    if (wrong) wrong.hidden = user === undefined
     // que el formulario quede a la vista
-    const page = doc.scrollingElement!
-    page.scrollTop = Math.max(0, pass.form!.getBoundingClientRect().bottom + page.scrollTop + 20 - page.clientHeight)
-  }, [t, s, ready])
-  const inner = size.w < 560 ? 500 : 1180
+    const view = doc.scrollingElement!
+    view.scrollTop = Math.max(0, word.form!.getBoundingClientRect().bottom + view.scrollTop + 20 - view.clientHeight)
+  }
   const scale = size.w / inner
   return (
-    <div ref={box} className="absolute inset-0 overflow-hidden">
-      {size.w > 0 && <iframe ref={frame} title={replyName(s.r!.reply)} aria-hidden tabIndex={-1} sandbox="allow-same-origin" srcDoc={html} onLoad={() => setReady(ready + 1)} className="pointer-events-none origin-top-left border-0" style={{ width: inner, height: size.h / scale, transform: `scale(${scale})` }} />}
-    </div>
-  )
-}
-
-/** Los comandos seguidos, como los fue escribiendo. */
-function Terminal({ v, steps, index, t }: { v: Full; steps: Step[]; index: number; t: number }) {
-  const end = useRef<HTMLDivElement>(null)
-  const ran = steps.slice(0, index + 1).filter((s) => s.kind === 'command')
-  const { typing } = steps[index]!
-  useEffect(() => {
-    const el = end.current!
-    el.scrollTop = el.scrollHeight
-  }, [index, t > typing, v])
-  return (
-    <div ref={end} className="night absolute inset-0 overflow-hidden px-7 py-5 font-mono text-[15px] leading-[24px] text-white/90 max-sm:px-4 max-sm:text-[12px] max-sm:leading-[18px]">
-      {ran.map((s, i) => {
-        const now = i === ran.length - 1
-        const done = !now || t > typing * 1.1
-        return (
-          <div key={i} className="pb-3">
-            <p className="break-all"><span className="select-none text-good">$ </span>{now ? s.text!.slice(0, Math.ceil((t / typing) * s.text!.length)) : s.text}{now && <Caret />}</p>
-            {done && s.r!.answer && <pre className="whitespace-pre-wrap break-all text-white/60">{s.r!.answer.trim().split('\n').slice(0, 9).join('\n')}</pre>}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-const Caret = () => <i aria-hidden className="ml-px inline-block h-[1.1em] w-[.55em] animate-pulse bg-white/80 align-[-.2em]" />
-
-/** Lo que pidió y lo que se le contestó. En un archivo falso, las llaves quedan marcadas. */
-function Text({ s, t }: { s: Step; t: number }) {
-  const line = asked(s.r!)
-  const body = s.r!.body?.slice(0, 300)
-  const lines = (s.text ?? '').trim().split('\n').slice(0, 24)
-  const after = t - s.typing
-  return (
-    <div className="night absolute inset-0 overflow-hidden px-7 py-5 font-mono text-[15px] leading-[25px] text-white/75 max-sm:px-4 max-sm:text-[11.5px] max-sm:leading-[19px]">
-      <p className="break-all pb-3 text-white">{s.typing ? line.slice(0, Math.ceil((t / s.typing) * line.length)) : line}{after < 0 && <Caret />}{after > 0 && body && <span className="block text-white/60">{body}</span>}</p>
-      {after > 0 && s.text && lines.slice(0, 1 + Math.floor(after / 60)).map((line, i) => (
-        <p key={i} className="min-h-[1em] truncate">
-          {SECRET.test(line) && s.key ? <span className="text-bad">{line}</span> : line}
-        </p>
-      ))}
-    </div>
-  )
-}
-
-/** Lo mejor que puede pasar: usaron la llave, y se supo. */
-function Used({ v, s }: { v: Full; s: Step }) {
-  const took = v.requests.findLast((r) => TAKEN.includes(r.reply))
-  const minutes = Math.max(1, Math.round((s.at - (took?.at ?? v.last)) / 60_000))
-  return (
-    <div className="absolute inset-0 grid place-items-center px-6 text-center">
-      <div className="animate-page">
-        <svg viewBox="0 0 64 64" aria-hidden className="mx-auto h-16 w-16 fill-none stroke-bad stroke-[3]" strokeLinecap="round" strokeLinejoin="round"><circle cx="22" cy="32" r="12" /><path d="M34 32h22M48 32v9M56 32v7" /></svg>
-        <p className="pt-3 text-[24px] font-semibold tracking-[-0.02em] max-sm:text-[20px]">{s.text}</p>
-        <p className="pt-1 text-[15px] text-white/65">{tr(`${plural(minutes, 'minuto', 'minutos')} después de llevársela`, `${plural(minutes, 'minute', 'minutes')} after taking it`)}</p>
-      </div>
-    </div>
+    <span ref={box} className="absolute inset-0 block overflow-hidden">
+      {near && size.w > 0 && <iframe title={name} aria-hidden tabIndex={-1} sandbox={page.ours ? 'allow-same-origin' : ''} srcDoc={page.html} onLoad={(e) => page.ours && fill(e.currentTarget.contentDocument)} className="pointer-events-none origin-top-left border-0 bg-white" style={{ width: inner, height: size.h / scale, transform: `scale(${scale})` }} />}
+    </span>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ago, number, plural } from '../format'
 import { DECOYS, type Visit, type Visits } from '../honeypot'
 import { TECH } from '../honeypotTech'
+import { canEdit } from '../api'
 import { Flag } from '../kit'
 import { tr } from '../lang'
 
@@ -12,7 +13,10 @@ const PLACES = ROWS.flatMap((n, row) => Array.from({ length: n }, (_, i) => ({ x
 const MIDDLE = { x: 60 + 2 * WIDE, y: 66 + 1.5 * TALL }
 /** Del centro hacia afuera: lo que más atrapa queda en la mitad */
 const INWARD = PLACES.toSorted((a, b) => Math.hypot(a.x - MIDDLE.x, a.y - MIDDLE.y) - Math.hypot(b.x - MIDDLE.x, b.y - MIDDLE.y))
-const HEX = Array.from({ length: 6 }, (_, i) => `${Math.cos((Math.PI / 3) * i + Math.PI / 6) * 48},${Math.sin((Math.PI / 3) * i + Math.PI / 6) * 48}`).join(' ')
+export const HEX = Array.from({ length: 6 }, (_, i) => `${Math.cos((Math.PI / 3) * i + Math.PI / 6) * 48},${Math.sin((Math.PI / 3) * i + Math.PI / 6) * 48}`).join(' ')
+
+/** Cuántos `+` a lo más: con uno basta, varios dicen que hay de dónde */
+const MORE = 4
 
 /** `38 h 12 min`: con un poco más de detalle que `lasted`, que aquí es la cifra grande */
 function spent(ms: number): [string, string][] {
@@ -21,9 +25,11 @@ function spent(ms: number): [string, string][] {
   return min < 60 ? [[String(min), 'min']] : min < 6000 ? [[String(Math.floor(min / 60)), 'h'], [String(min % 60), 'min']] : [[number(Math.floor(min / 60)), 'h']]
 }
 
-/** Lo que ha atrapado: cada celda es una tecnología que imita, y se prende cuando alguien cae en ella. */
-export function HoneypotComb({ total, decoys, visits, onOpen }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; onOpen: (id: string) => void }) {
-  const cells = useMemo(() => decoys.filter((d) => TECH[d.id]).sort((a, b) => b.count - a.count).slice(0, INWARD.length), [decoys])
+/** Lo que ha atrapado: cada celda es un señuelo prendido, y toma color cuando alguien cae en él. En el borde, dónde agregar los apagados. */
+export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; onOpen: (id: string) => void; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
+  const cells = useMemo(() => decoys.filter((d) => TECH[d.id] && d.on).sort((a, b) => b.count - a.count).slice(0, INWARD.length), [decoys])
+  // cabe justo: entre prendidos y apagados son los 18
+  const more = canEdit() ? Math.min(MORE, decoys.filter((d) => TECH[d.id] && !d.on).length, INWARD.length - cells.length) : 0
   const [over, setOver] = useState<string | null>(null)
   const recent = useMemo(() => visits.filter((v) => v.hostile && Object.keys(v.decoys ?? {}).some((id) => TECH[id])).sort((a, b) => b.last - a.last).slice(0, 6), [visits])
   const [turn, setTurn] = useState(0)
@@ -33,7 +39,7 @@ export function HoneypotComb({ total, decoys, visits, onOpen }: Pick<Visits, 'to
     return () => clearInterval(id)
   }, [recent, over])
   const last = recent[turn % recent.length]
-  const fell = last && decoyOf(last)
+  const fell = last ? soughtBy(last) : []
   const seen = cells.find((c) => c.id === over)
   const facts: [number, string, boolean?][] = [
     [total.keys, total.keys === 1 ? tr('llave señuelo entregada', 'decoy key given') : tr('llaves señuelo entregadas', 'decoy keys given')],
@@ -53,7 +59,7 @@ export function HoneypotComb({ total, decoys, visits, onOpen }: Pick<Visits, 'to
                 {seen.count === 1 ? tr('cayó en ', 'fell for ') : tr('cayeron en ', 'fell for ')}
                 <b className="font-semibold text-ink">{DECOYS[seen.id]?.[0]}</b>
               </p>
-              <p className="truncate text-[14px] leading-6 text-ink-3">{seen.on ? DECOYS[seen.id]?.[1] : tr('Apagado', 'Off')}</p>
+              <p className="truncate text-[14px] leading-6 text-ink-3">{DECOYS[seen.id]?.[1]}</p>
             </>
           ) : !total.visits ? (
             <p className="max-w-[9em] text-[44px] font-bold leading-[50px] tracking-[-0.035em] max-sm:text-[34px] max-sm:leading-10">{tr('Nadie ha caído todavía', 'No one has fallen for it yet')}</p>
@@ -83,7 +89,7 @@ export function HoneypotComb({ total, decoys, visits, onOpen }: Pick<Visits, 'to
             {last.place && <Flag cc={last.place.cc} className="h-[13px] w-[18px] rounded-[3px]" />}
             <span className="truncate">
               <span className="font-medium">{last.ip || tr('IP oculta', 'Hidden IP')}</span>
-              <span className="text-ink-3"> {tr('cayó en', 'fell for')} {DECOYS[fell!]?.[0]} · {ago(last.last)}</span>
+              <span className="text-ink-3"> {tr('cayó en', 'fell for')} {DECOYS[fell[0]!]?.[0]}{fell.length > 1 && tr(` y ${fell.length - 1} más`, ` and ${fell.length - 1} more`)} · {ago(last.last)}</span>
             </span>
           </button>
         )}
@@ -103,18 +109,19 @@ export function HoneypotComb({ total, decoys, visits, onOpen }: Pick<Visits, 'to
           const { color } = TECH[c.id]!
           const name = DECOYS[c.id]?.[0] ?? c.id
           return (
-            <g key={c.id} transform={`translate(${x} ${y})`}>
-              {/* alguien acaba de caer: la celda late */}
-              {fell === c.id && !over && <polygon key={turn} points={HEX} aria-hidden fill={color} stroke={color} strokeWidth="14" strokeLinejoin="round" className="animate-caught [transform-box:fill-box] [transform-origin:center]" />}
+            <g key={c.id} className="transition-transform duration-500 ease-apple" style={{ transform: `translate(${x}px, ${y}px)` }}>
+              {/* laten todas las que buscó, no solo una */}
+              {fell.includes(c.id) && !over && <polygon key={turn} points={HEX} aria-hidden fill={color} stroke={color} strokeWidth="14" strokeLinejoin="round" className="animate-caught [transform-box:fill-box] [transform-origin:center]" />}
               <g
-                role="img"
+                role="button"
                 tabIndex={0}
                 aria-label={`${name}: ${plural(c.count, tr('atacante', 'attacker'), tr('atacantes', 'attackers'))}`}
-                onPointerEnter={() => setOver(c.id)}
-                onPointerDown={() => setOver(c.id)}
+                onPointerEnter={(e) => e.pointerType === 'mouse' && setOver(c.id)}
+                onClick={() => onPick(c.id)}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(c.id))}
                 onFocus={() => setOver(c.id)}
                 onBlur={() => setOver(null)}
-                className="animate-cell outline-none [transform-box:fill-box] [transform-origin:center]"
+                className="animate-cell cursor-pointer outline-none [transform-box:fill-box] [transform-origin:center]"
                 style={{ animationDelay: `${i * 35}ms` }}
               >
                 <g className={`transition-transform duration-300 ease-apple [transform-box:fill-box] [transform-origin:center] ${over === c.id ? 'scale-[1.09]' : ''}`}>
@@ -129,15 +136,31 @@ export function HoneypotComb({ total, decoys, visits, onOpen }: Pick<Visits, 'to
             </g>
           )
         })}
+        {INWARD.slice(cells.length, cells.length + more).map(({ x, y }, i) => (
+          <g
+            key={`${x} ${y}`}
+            role="button"
+            tabIndex={i ? -1 : 0}
+            aria-label={tr('Agregar señuelo', 'Add a decoy')}
+            transform={`translate(${x} ${y})`}
+            onPointerEnter={() => setOver(null)}
+            onClick={onAdd}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onAdd())}
+            className="group cursor-pointer outline-none"
+          >
+            <polygon points={HEX} strokeWidth="1.5" strokeDasharray="5 6" strokeLinecap="round" strokeLinejoin="round" className="fill-transparent stroke-fill/20 transition-colors group-hover:fill-fill/[.05] group-hover:stroke-fill/40 group-focus-visible:stroke-accent" />
+            <path d="M-9 0H9M0-9V9" strokeWidth="2.2" strokeLinecap="round" className="stroke-fill/30 transition-colors group-hover:stroke-accent" />
+          </g>
+        ))}
       </svg>
     </section>
   )
 }
 
-/** El señuelo en que más insistió. */
-const decoyOf = (v: Visit) => Object.entries(v.decoys ?? {}).filter(([id]) => TECH[id]).sort((a, b) => b[1] - a[1])[0]?.[0]
+/** Los señuelos que buscó, primero en el que más insistió. */
+const soughtBy = (v: Visit) => Object.entries(v.decoys ?? {}).filter(([id]) => TECH[id]).sort((a, b) => b[1] - a[1]).map(([id]) => id)
 
-function Mark({ id }: { id: string }) {
+export function Mark({ id }: { id: string }) {
   const { logo, line, text } = TECH[id]!
   if (text) return <text y="8" textAnchor="middle" className="fill-current font-mono text-[24px] font-bold tracking-[-0.04em]">{text}</text>
   return (

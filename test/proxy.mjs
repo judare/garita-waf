@@ -630,8 +630,13 @@ try {
     ok("la visita, y quién usó su llave", seen.on && visit?.count === 2 && visit.goals.secrets && visit.used[0]?.ip === "81.1.1.8" && seen.total.used === 1, visit);
     const quiet = await say("honeypot", { quiet: true });
     ok("quien no ataca va aparte, y los días suman lo mismo", (await say("honeypot", { quiet: false })).visits.every((v) => v.hostile) && quiet.visits.every((v) => !v.hostile) && quiet.visits.length === seen.total.quiet && seen.days.length === 30 && seen.days.reduce((n, d) => n + d[0], 0) === seen.total.visits, seen.total);
+    await call("/wp-login.php?u=1'+union+select+1,2--", { ip: "81.1.1.2" });
+    const both = (await say("honeypot")).visits.find((v) => v.id === visit.id)?.decoys;
+    ok("una petición suma en todos los señuelos que busca", both?.env && both.wordpress && both.database, both);
     r = await say("honeypot-visit", { id: visit.id });
-    ok("con lo que mandó y lo que se le dio", r.requests.length === 2 && r.requests[0].url === "/.env" && r.requests[0].reply === "env", r);
+    ok("con lo que mandó y lo que se le dio", r.requests.length === 3 && r.requests[0].url === "/.env" && r.requests[0].reply === "env", r);
+    const shown = await say("honeypot-decoy", { id: "env" });
+    ok("lo que ve quien cae en un señuelo, con llaves de nadie", shown.url === "/.env" && /AKIA/.test(shown.answer) && !shown.answer.includes(key) && (await api("honeypot-decoy", { app: "who", id: "nada" })).status === 400, shown);
     ok("la de otro proyecto no se ve", (await api("honeypot-visit", { app: "who", id: visit.id })).status === 404);
     const person = seen.visits.find((v) => v.ip === "81.1.1.4");
     ok("de la persona no queda nada más que la ruta", (await say("honeypot-visit", { id: person.id })).requests[0].headers.length === 0);

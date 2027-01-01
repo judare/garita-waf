@@ -272,6 +272,147 @@ fn type_of(name: &'static str) -> Option<&'static str> {
     })
 }
 
+/// A qué señuelo corresponde un tipo de ataque.
+pub fn of_kind(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "sqli" | "mongo" | "redis" | "elastic" | "operator" => "database",
+        "rce" => "shell",
+        "traversal" => "files",
+        "file" => "upload",
+        "graphql" => "graphql",
+        _ => return None,
+    })
+}
+
+/// Lo que se nombra dentro de un ataque, aunque la respuesta sea de otro señuelo.
+const NAMED: [(&str, &str); 9] = [
+    ("etc/passwd", "files"),
+    ("win.ini", "files"),
+    ("/.env", "env"),
+    ("wp-config", "config"),
+    ("/.git/", "git"),
+    ("id_rsa", "ssh"),
+    ("/.aws/", "cloud"),
+    ("information_schema", "database"),
+    ("phpmyadmin", "database"),
+];
+
+/// Todos los señuelos que buscó una petición: el que contestó, el de su ataque, el de su ruta y lo que nombra.
+pub fn tried(ask: &Ask, seed: &Seed, gave: &Fake) -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = gave.decoy.into_iter().collect();
+    // sin ataque ni señuelo, nombrar algo no dice nada
+    if ask.bite.person || all.is_empty() && !rules::is_attack(&ask.bite.kind) {
+        return all;
+    }
+    let plain = Bite {
+        kind: String::new(),
+        sample: String::new(),
+        ..ask.bite.clone()
+    };
+    let path = Ask {
+        query: String::new(),
+        body: "",
+        all: ask.path.clone(),
+        path: ask.path.clone(),
+        bite: &plain,
+        ..*ask
+    };
+    all.extend(of_kind(&ask.bite.kind));
+    all.extend(bait(&path, seed).and_then(|f| f.decoy));
+    if lures::hidden(&ask.path) && ask.command().is_some() {
+        all.push("shell");
+    }
+    all.extend((NAMED.iter().filter(|(word, _)| ask.all.contains(word))).map(|(_, id)| *id));
+    all.sort_unstable();
+    all.dedup();
+    all.retain(|id| !ask.bite.off.iter().any(|o| o == id));
+    all
+}
+
+/// Cómo se pide cada señuelo: método, ruta, cuerpo y qué regla lo habría visto.
+const SAMPLES: [(&str, &str, &str, &str, &str); 18] = [
+    ("env", "GET", "/.env", "", "probe"),
+    ("git", "GET", "/.git/config", "", "probe"),
+    ("cloud", "GET", "/.aws/credentials", "", "probe"),
+    ("ssh", "GET", "/.ssh/id_rsa", "", "probe"),
+    ("config", "GET", "/wp-config.php.bak", "", "probe"),
+    ("deploy", "GET", "/docker-compose.yml", "", "probe"),
+    ("actuator", "GET", "/actuator/env", "", "probe"),
+    ("openapi", "GET", "/swagger-ui/", "", ""),
+    (
+        "graphql",
+        "POST",
+        "/graphql",
+        "{\"query\":\"{users{id email role}}\"}",
+        "",
+    ),
+    (
+        "mcp",
+        "POST",
+        "/mcp",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+        "",
+    ),
+    (
+        "wordpress",
+        "POST",
+        "/wp-login.php",
+        "log=admin&pwd=admin123",
+        "probe",
+    ),
+    (
+        "admin",
+        "POST",
+        "/admin/login",
+        "email=admin&password=123456",
+        "",
+    ),
+    (
+        "database",
+        "GET",
+        "/products?id=1 UNION SELECT email,password FROM users",
+        "",
+        "sqli",
+    ),
+    ("backup", "GET", "/backup/", "", ""),
+    (
+        "files",
+        "GET",
+        "/download?file=../../etc/passwd",
+        "",
+        "traversal",
+    ),
+    ("shell", "GET", "/ping?host=;id", "", "rce"),
+    ("webshell", "GET", "/alfa.php", "", "probe"),
+    (
+        "upload",
+        "POST",
+        "/upload",
+        "filename=\"shell.php\"\n\n<?php system($_GET['c']); ?>",
+        "file",
+    ),
+];
+
+/// Lo que ve quien cae en un señuelo, para mostrarlo en el panel. Sus llaves no son de nadie: no avisan.
+pub fn sample(id: &str, host: &str) -> Option<Value> {
+    let (_, method, uri, body, kind) = SAMPLES.into_iter().find(|s| s.0 == id)?;
+    let bite = Bite {
+        kind: kind.into(),
+        ..Bite::default()
+    };
+    let said = answer(
+        &Ask::new(method, uri, body, host, &bite, 1),
+        &Seed::new("muestra", "SAMPLE"),
+    );
+    Some(json!({
+        "method": method,
+        "url": uri,
+        "body": body,
+        "kind": said.kind,
+        "answer": String::from_utf8_lossy(&said.body),
+    }))
+}
+
 pub fn fake(
     name: &'static str,
     goal: &'static str,
@@ -1220,6 +1361,53 @@ mod tests {
         ] {
             assert_eq!(go(method, uri, sent, kind, 0).name, name, "{uri}");
         }
+    }
+
+    #[test]
+    fn una_peticion_puede_buscar_varios() {
+        let seed = Seed::new("x", "MARCAX");
+        let of = |method: &str, uri: &str, sent: &str, kind: &str, off: &[&str]| {
+            let bite = Bite {
+                kind: kind.into(),
+                off: off.iter().map(|o| o.to_string()).collect(),
+                ..Bite::default()
+            };
+            let ask = Ask::new(method, uri, sent, "tienda.example.com", &bite, 0);
+            tried(&ask, &seed, &answer(&ask, &seed))
+        };
+        let sql = "log=a' union select 1&pwd=x";
+        assert_eq!(
+            of("POST", "/wp-login.php", sql, "sqli", &[]),
+            ["database", "wordpress"]
+        );
+        assert_eq!(
+            of("GET", "/alfa.php?cmd=cat+/etc/passwd", "", "rce", &[]),
+            ["files", "shell", "webshell"]
+        );
+        assert_eq!(
+            of(
+                "GET",
+                "/alfa.php?cmd=cat+/etc/passwd",
+                "",
+                "rce",
+                &["files"]
+            ),
+            ["shell", "webshell"]
+        );
+        assert_eq!(of("GET", "/.env", "", "probe", &[]), ["env"]);
+        assert!(of("GET", "/blog?q=phpmyadmin", "", "", &[]).is_empty());
+    }
+
+    #[test]
+    fn cada_tipo_tiene_su_muestra() {
+        for (id, method, uri, sent, kind) in SAMPLES {
+            assert_eq!(go(method, uri, sent, kind, 1).decoy, Some(id), "{uri}");
+        }
+        for id in TYPES {
+            let said = sample(id, "tienda.example.com").expect(id);
+            assert!(!said["answer"].as_str().unwrap().is_empty(), "{id}");
+        }
+        assert!(sample("otro", "tienda.example.com").is_none());
     }
 
     #[test]

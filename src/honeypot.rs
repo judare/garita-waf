@@ -72,7 +72,7 @@ pub struct Visit {
     pub kinds: BTreeMap<String, u32>,
     /// Qué buscaba: `secrets`, `wordpress`…
     pub goals: BTreeMap<String, u32>,
-    /// En qué señuelos cayó (`decoy::TYPES`)
+    /// Qué señuelos buscó (`decoy::TYPES`): una petición puede buscar varios
     pub decoys: BTreeMap<String, u32>,
     pub logins: Vec<String>,
     pub commands: Vec<String>,
@@ -544,7 +544,7 @@ impl Honeypot {
         if let Some(goal) = fake.goal {
             *visit.goals.entry(goal.into()).or_default() += 1;
         }
-        if let Some(decoy) = fake.decoy {
+        for decoy in decoy::tried(&ask, &seed, &fake) {
             *visit.decoys.entry(decoy.into()).or_default() += 1;
         }
         let mut add = |list: fn(&mut Visit) -> &mut Vec<String>, text: Option<String>| {
@@ -751,7 +751,7 @@ impl Honeypot {
             *goals.entry(g).or_default() += 1;
         }
         let mut decoys: BTreeMap<&str, u32> = BTreeMap::new();
-        for d in mine.iter().flat_map(|v| v.decoys.keys()) {
+        for d in mine.iter().flat_map(|v| sought(v).into_keys()) {
             *decoys.entry(d).or_default() += 1;
         }
         let q = q.trim().to_lowercase();
@@ -887,9 +887,23 @@ impl Inner {
     }
 }
 
+/// Los señuelos que buscó, también en las visitas de cuando se contaba uno por petición.
+fn sought(v: &Visit) -> BTreeMap<&str, u32> {
+    let mut all: BTreeMap<&str, u32> = v.decoys.iter().map(|(d, n)| (d.as_str(), *n)).collect();
+    // quien no atacó no buscaba nada
+    for (kind, n) in v.kinds.iter().filter(|_| v.hostile) {
+        if let Some(decoy) = decoy::of_kind(kind) {
+            let had = all.entry(decoy).or_default();
+            *had = (*had).max(*n);
+        }
+    }
+    all
+}
+
 /// Lo que ve el panel: de las llaves, cuántas.
 fn public(v: &Visit) -> Value {
     let mut shown = json!(v);
+    shown["decoys"] = json!(sought(v));
     shown["keys"] = json!(v.keys.len());
     if let Some(all) = shown.as_object_mut() {
         for hidden in ["bytes", "riddle", "sum", "shown"] {

@@ -162,6 +162,50 @@ export const DECOYS: Record<string, [string, string]> = {
   upload: [tr('Subidas', 'Uploads'), tr('Dice que su archivo quedó', 'Says their file was uploaded')],
 }
 
+/** Qué hace cada uno, en una o dos frases. */
+export const DOES: Record<string, string> = {
+  env: tr('Entrega un .env que parece de producción, con llaves que no abren nada. Si alguien usa una, Garita lo bloquea y te avisa.', 'Hands out a .env that looks like production, with keys that open nothing. If anyone uses one, Garita blocks them and alerts you.'),
+  git: tr('Hace creer que el repositorio quedó publicado. Se puede bajar completo, y el código es inventado.', 'Makes it look like the repository was left public. It can be downloaded whole, and the code is made up.'),
+  cloud: tr('Entrega credenciales de la nube que no sirven. Si alguien las prueba contra tu sitio, queda al descubierto.', 'Hands out cloud credentials that do not work. Anyone who tries them on your site gives themselves away.'),
+  ssh: tr('Entrega una llave privada con la forma correcta, pero que no abre ningún servidor.', 'Hands out a private key with the right shape that opens no server.'),
+  config: tr('Entrega la configuración de una app que no existe, con la clave de una base inventada.', 'Hands out the config of an app that does not exist, with the password of a made-up database.'),
+  deploy: tr('Entrega los archivos con que se publica una app, con llaves señuelo adentro.', 'Hands out the files used to ship an app, with decoy keys inside.'),
+  actuator: tr('Imita el diagnóstico de una app en Spring que quedó abierto, con variables y llaves señuelo.', 'Imitates the diagnostics of a Spring app left open, with decoy variables and keys.'),
+  openapi: tr('Muestra la documentación de una API falsa. Cada ruta que sale ahí lleva a otro señuelo.', 'Shows the docs of a fake API. Every route in it leads to another decoy.'),
+  graphql: tr('Contesta como un GraphQL abierto: deja ver su esquema y pedir usuarios que no existen.', 'Answers like an open GraphQL: it shows its schema and returns users that do not exist.'),
+  mcp: tr('Imita un servidor de herramientas para IA. Dice que corre lo que le pidan, y no corre nada.', 'Imitates a tool server for AI. It says it runs whatever is asked, and runs nothing.'),
+  wordpress: tr('Muestra la entrada de un WordPress. Deja probar claves hasta que parece que una sirve.', 'Shows a WordPress login. It lets them try passwords until one seems to work.'),
+  admin: tr('Muestra la entrada de un panel. Tras varias claves parece que entran, y adentro todo es inventado.', 'Shows an admin login. After a few passwords they seem to get in, and everything inside is made up.'),
+  database: tr('Contesta los intentos de SQL con errores y filas inventadas, y muestra un phpMyAdmin falso.', 'Answers SQL attempts with made-up errors and rows, and shows a fake phpMyAdmin.'),
+  backup: tr('Muestra una carpeta con copias de la base que se pueden bajar. Los datos son inventados.', 'Shows a folder of database dumps that can be downloaded. The data is made up.'),
+  files: tr('Contesta con archivos del sistema inventados a quien intenta salirse de la carpeta del sitio.', 'Answers with made-up system files to anyone trying to break out of the site folder.'),
+  shell: tr('Contesta lo que habría salido del comando que intentan correr. No corre nada.', 'Answers what the command they try to run would have printed. Nothing is run.'),
+  webshell: tr('Muestra la consola que otro atacante habría dejado. Recibe comandos y no corre ninguno.', 'Shows the console another attacker would have left behind. It takes commands and runs none.'),
+  upload: tr('Dice que el archivo quedó subido y da su dirección. No guarda nada.', 'Says the file was uploaded and gives its address. Nothing is kept.'),
+}
+
+/** El ataque que atrapa cada uno: lo que se busca con la petición de muestra. */
+export const ATTACKS: Record<string, string> = {
+  env: tr('Un bot recorre sitios buscando un .env publicado por error, para robar sus llaves.', 'A bot goes site by site looking for a .env left public by mistake, to steal its keys.'),
+  git: tr('Busca la carpeta .git publicada por error, para bajarse el código.', 'Looks for a .git folder left public by mistake, to download the code.'),
+  cloud: tr('Busca credenciales de la nube guardadas en el servidor.', 'Looks for cloud credentials stored on the server.'),
+  ssh: tr('Busca la llave privada con que se entra al servidor.', 'Looks for the private key used to get into the server.'),
+  config: tr('Pide la copia que a veces deja un editor, para leer la clave de la base.', 'Asks for the copy an editor sometimes leaves behind, to read the database password.'),
+  deploy: tr('Busca los archivos con que se publica la app, que suelen traer claves.', 'Looks for the files used to ship the app, which often hold passwords.'),
+  actuator: tr('Pide las variables de la app por un diagnóstico que quedó abierto.', 'Asks for the app variables through diagnostics left open.'),
+  openapi: tr('Busca la documentación de la API, para saber qué atacar.', 'Looks for the API docs, to know what to attack.'),
+  graphql: tr('Pide todos los usuarios, a ver si la API contesta sin preguntar quién es.', 'Asks for every user, in case the API answers without checking who is asking.'),
+  mcp: tr('Pregunta qué herramientas de IA hay, para usarlas sin permiso.', 'Asks which AI tools are there, to use them without permission.'),
+  wordpress: tr('Prueba usuarios y claves comunes hasta entrar.', 'Tries common users and passwords until it gets in.'),
+  admin: tr('Prueba claves comunes en la entrada del panel.', 'Tries common passwords on the admin login.'),
+  database: tr('Mete SQL en un campo para que la base entregue usuarios y claves.', 'Slips SQL into a field so the database hands over users and passwords.'),
+  backup: tr('Busca copias de la base olvidadas en una carpeta.', 'Looks for database dumps forgotten in a folder.'),
+  files: tr('Se sale de la carpeta del sitio para leer archivos del servidor.', 'Breaks out of the site folder to read files on the server.'),
+  shell: tr('Mete un comando en un campo para que el servidor lo corra.', 'Slips a command into a field so the server runs it.'),
+  webshell: tr('Busca una consola que otro atacante haya dejado, para entrar por ahí.', 'Looks for a console another attacker left behind, to get in through it.'),
+  upload: tr('Sube un archivo PHP que luego le deja correr comandos.', 'Uploads a PHP file that later lets it run commands.'),
+}
+
 const plain = (text: string) => {
   try {
     return decodeURIComponent(text.replace(/\+/g, ' '))
