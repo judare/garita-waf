@@ -43,13 +43,14 @@ export const NIGHT = {
   own: [] as [RegExp, Record<string, unknown>][],
   /** Oscurece el mar donde es hondo (`ui/sea.py`) */
   deep: seaDark,
+  /** Qué tanto se nota */
+  depth: 1,
   sky: '#000000',
   horizon: '#2b3f94',
   plain: '#141f4a',
 }
 export const DAY: typeof NIGHT = {
-  // se lee sobre el mar y sobre la tierra: más claro se pierde, más hondo parece negro
-  good: '0,102,255',
+  good: '0,113,255',
   bad: '255,59,48',
   spark: '#fff',
   glow: 0.28,
@@ -93,9 +94,24 @@ export const DAY: typeof NIGHT = {
     [/motorway.*casing/, { 'line-color': '#e2bd55' }],
   ],
   deep: seaLight,
+  depth: 1,
   sky: '#ffffff',
   horizon: '#ffffff',
   plain: '#5fabec',
+}
+
+/** El de día con el mar y la tierra suaves, como de noche son oscuros: así lo que resalta es el tráfico. */
+export const SOFT: typeof NIGHT = {
+  ...DAY,
+  water: '#c4e3f6',
+  river: '#b4daf2',
+  depth: 0.22,
+  relief: {
+    'raster-opacity': ['interpolate', ['linear'], ['zoom'], 0, 0.6, 5, 0.6, 8, 0.25],
+    'raster-brightness-min': 0.3,
+    'raster-saturation': 0.1,
+  },
+  land: '#f1f4e6',
 }
 
 /** Desde qué zoom se lee cada nombre. */
@@ -155,7 +171,7 @@ export function paintWith(c: typeof NIGHT, original: StyleSpecification): StyleS
     id: 'sea',
     type: 'raster',
     source: 'sea',
-    paint: { 'raster-fade-duration': 0 },
+    paint: { 'raster-fade-duration': 0, 'raster-opacity': c.depth },
   })
   return {
     ...style,

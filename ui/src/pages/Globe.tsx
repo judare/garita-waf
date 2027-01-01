@@ -2,7 +2,7 @@ import maplibregl, { type Map as MapLibre, type StyleSpecification } from 'mapli
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Live, Place, Spot } from '../api'
-import { DAY, NIGHT, paintWith, STYLE } from '../mapStyle'
+import { SOFT, NIGHT, paintWith, STYLE } from '../mapStyle'
 
 /**
  * Un globo como el de Mapas de Apple, de noche o de día según el modo: teselas de OpenFreeMap con el relieve apagado. Encima, en un lienzo, cada
@@ -105,7 +105,7 @@ export default function Globe(p: {
   const original = useRef<StyleSpecification | null>(null)
   const shapes = useRef<Shapes | null>(null)
   const styled = (light: boolean) => {
-    const colors = light ? DAY : NIGHT
+    const colors = light ? SOFT : NIGHT
     const style = original.current ? paintWith(colors, original.current) : plain(colors)
     return shapes.current ? mute(style, colors.closed, shapes.current) : style
   }
@@ -220,7 +220,7 @@ export default function Globe(p: {
               lately = null
               if (!alive || !m.getLayer('background')) return
               // cambiar de modo o de países rehace el mapa, y esto se va con él
-              if (!m.getSource('world')) addHover(m, (props.current.light ? DAY : NIGHT).hover, c.shapesOf(() => true))
+              if (!m.getSource('world')) addHover(m, (props.current.light ? SOFT : NIGHT).hover, c.shapesOf(() => true))
               lit(under(c, last))
             }, () => (lately = null)),
           )
@@ -328,7 +328,7 @@ function draw(
 ) {
   const { clientWidth: width, clientHeight: height } = ctx.canvas
   ctx.clearRect(0, 0, width, height)
-  const colors = light ? DAY : NIGHT
+  const colors = light ? SOFT : NIGHT
   const zoom = m.getZoom()
   const middle = { x: (width - right) / 2, y: height / 2 }
   const dot = (x: number, y: number, r: number, color: string) => {
