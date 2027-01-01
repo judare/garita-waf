@@ -142,7 +142,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
         )}
         {wide && (
           <aside
-            className="absolute bottom-4 right-4 top-4 flex flex-col rounded-[24px] bg-float/85 p-3.5 shadow-[0_0_0_.5px_var(--edge),0_8px_28px_var(--float-shade)] backdrop-blur-2xl backdrop-saturate-150"
+            className="absolute bottom-4 right-4 top-4 flex flex-col rounded-[24px] bg-panel/85 p-3.5 shadow-[0_0_0_.5px_var(--edge),0_8px_28px_var(--float-shade)] backdrop-blur-2xl backdrop-saturate-150"
             style={{ width: PANEL }}
           >
             {panel}
@@ -230,7 +230,7 @@ const Round = (p: { label: string; onClick: () => void; children: ReactNode }) =
     aria-label={p.label}
     title={p.label}
     onClick={p.onClick}
-    className="grid h-10 w-10 place-items-center rounded-full bg-float/85 shadow-[0_0_0_.5px_var(--edge)] backdrop-blur-xl transition-colors hover:bg-float"
+    className="grid h-10 w-10 place-items-center rounded-full bg-panel/85 shadow-[0_0_0_.5px_var(--edge)] backdrop-blur-xl transition-colors hover:bg-panel"
   >
     <svg viewBox="0 0 24 24" aria-hidden className="h-[18px] w-[18px] fill-none stroke-current stroke-2" strokeLinecap="round">
       {p.children}

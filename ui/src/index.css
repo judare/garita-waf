@@ -74,7 +74,7 @@
   --thumb-shade: rgb(0 0 0 / 0.16);
   --edge: rgb(0 0 0 / 0.1);
   --shade: rgb(0 0 0 / 0.18);
-  --space: linear-gradient(#fff, #fff);
+  --space: linear-gradient(#f0f0f3, #f0f0f3);
 
   --code-word: #9b2393;
   --code-text: #c41a16;

@@ -338,16 +338,6 @@ function draw(
     ctx.fill()
   }
 
-  /** De día: un punto liso con un borde fino, y una sombra que lo despega del mapa */
-  const pin = (x: number, y: number, r: number, color: string) => {
-    ctx.shadowColor = colors.under
-    ctx.shadowBlur = 5
-    ctx.shadowOffsetY = 1
-    dot(x, y, r + 0.9, color === colors.bad ? colors.ring : colors.under)
-    ctx.shadowColor = 'transparent'
-    dot(x, y, r, `rgb(${color})`)
-  }
-
   // de dónde llega el tráfico del día
   const most = Math.max(1, ...spots.map((s) => s.n))
   // los grandes abajo: los chicos no se pierden
@@ -356,12 +346,8 @@ function draw(
     const at = m.project([s.lon, s.lat])
     const color = s.bad * 2 > s.n ? colors.bad : colors.good
     const r = 2 + 7 * Math.sqrt(s.n / most)
-    if (colors.ring) {
-      pin(at.x, at.y, r, color)
-    } else {
-      dot(at.x, at.y, r + 3, `rgba(${color},.28)`)
-      dot(at.x, at.y, r, `rgba(${color},.95)`)
-    }
+    dot(at.x, at.y, r + 3, `rgba(${color},${colors.glow})`)
+    dot(at.x, at.y, r, `rgba(${color},.95)`)
   }
 
   // levantar una curva es alejarla del centro del globo; de cerca el mapa es plano y ya no se levanta
@@ -382,8 +368,8 @@ function draw(
         seen: visible(m, lon, lat),
       }
     })
-    const line = (from: number, to: number, w: number, alpha: number, tone = `rgba(${color},${alpha})`) => {
-      ctx.strokeStyle = tone
+    const line = (from: number, to: number, w: number, alpha: number) => {
+      ctx.strokeStyle = `rgba(${color},${alpha})`
       ctx.lineWidth = w
       ctx.beginPath()
       let pen = false
@@ -398,20 +384,15 @@ function draw(
       }
       ctx.stroke()
     }
-    line(0, head, 1.2, (colors.ring ? 0.5 : 0.3) * (1 - gone))
+    line(0, head, 1.2, colors.path * (1 - gone))
     if (t < 1) {
-      // sobre la arena y la nieve, lo blanco necesita algo oscuro debajo
-      if (colors.ring) line(head - 9, head, 4, 1, colors.trace)
       line(head - 9, head, 2.4, 0.9)
       const [i, part] = [Math.floor(head), head % 1]
       const [a, b] = [points[i]!, points[Math.min(STEPS, i + 1)]!]
       if (a.seen) {
         const [x, y] = [a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part]
-        if (colors.ring) pin(x, y, 3, color)
-        else {
-          dot(x, y, 7, `rgba(${color},.22)`)
-          dot(x, y, 2.6, colors.spark)
-        }
+        dot(x, y, 7, `rgba(${color},.22)`)
+        dot(x, y, 2.6, '#fff')
       }
     } else if (points[STEPS]!.seen) {
       ctx.strokeStyle = `rgba(${color},${0.8 * (1 - gone)})`
