@@ -366,7 +366,7 @@ function draw(
   const lift = Math.max(0, Math.min(1, (5 - zoom) / 2))
   ctx.lineCap = 'round'
   for (const f of flights) {
-    const color = f.bad ? colors.bad : colors.fly
+    const color = f.bad ? colors.bad : colors.good
     const t = Math.max(0, Math.min(1, (time - f.start) / FLIGHT))
     const gone = Math.max(0, (time - f.start - FLIGHT) / RIPPLE)
     const head = (1 - (1 - t) ** 2) * STEPS

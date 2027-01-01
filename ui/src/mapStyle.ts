@@ -8,8 +8,6 @@ export const STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 /** Los colores del mapa y de lo que vuela encima. */
 export const NIGHT = {
   good: '64,169,255',
-  /** Lo normal, mientras llega */
-  fly: '64,169,255',
   bad: '255,84,76',
   spark: '#fff',
   /** Qué tanto se ve el resplandor de un punto, y el camino de un vuelo */
@@ -52,17 +50,14 @@ export const NIGHT = {
   plain: '#141f4a',
 }
 export const DAY: typeof NIGHT = {
-  // se lee sobre el mar y sobre la tierra: más claro se pierde, más hondo parece negro
-  // el azul de las rutas de Mapas de Apple
-  good: '52,120,246',
-  fly: '255,255,255',
-  bad: '255,59,48',
+  // puntos y peticiones, del mismo color que de noche
+  good: NIGHT.good,
+  bad: NIGHT.bad,
   spark: '#fff',
-  glow: 0.14,
+  glow: NIGHT.glow,
   path: 0.65,
-  // suaves: lo fuerte es lo que va llegando
-  rest: 0.7,
-  tip: '',
+  rest: NIGHT.rest,
+  tip: NIGHT.tip,
   halo: 'rgba(0,0,0,.28)',
   land: '#eaf3cf',
   water: '#9ed8f8',
