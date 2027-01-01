@@ -49,20 +49,14 @@ export const NIGHT = {
   horizon: '#2b3f94',
   plain: '#141f4a',
 }
-export const DAY: typeof NIGHT = {
-  // puntos y peticiones, del mismo color que de noche
-  good: NIGHT.good,
-  bad: NIGHT.bad,
-  spark: '#fff',
-  glow: NIGHT.glow,
-  path: 0.65,
-  rest: NIGHT.rest,
-  tip: NIGHT.tip,
-  halo: 'rgba(0,0,0,.28)',
+/** El del panel de día: el mismo mapa de la noche, y solo el aire que lo rodea es claro. */
+export const DAY: typeof NIGHT = { ...NIGHT, sky: '#ffffff', horizon: '#ffffff' }
+/** El de la portada, claro. */
+export const COVER: typeof NIGHT = {
+  ...NIGHT,
   land: '#eaf3cf',
-  // el mar también es el de la noche: sobre uno claro el azul se pierde
-  water: NIGHT.water,
-  river: NIGHT.river,
+  water: '#9ed8f8',
+  river: '#8fd0f5',
   border: '#b7aec6',
   green: '#c9ecaa',
   area: '#ece9e3',
@@ -70,7 +64,7 @@ export const DAY: typeof NIGHT = {
   road: '#ffffff',
   country: '#3a3a3c',
   city: '#55555a',
-  sea: NIGHT.sea,
+  sea: '#2f72b8',
   outline: 'rgba(255,255,255,.92)',
   outlineWidth: 1.4,
   closed: '#cfcfd4',
@@ -96,13 +90,11 @@ export const DAY: typeof NIGHT = {
     [/motorway(?!.*casing)/, { 'line-color': '#fbd36b' }],
     [/motorway.*casing/, { 'line-color': '#e2bd55' }],
   ],
-  deep: NIGHT.deep,
+  deep: seaLight,
   sky: '#ffffff',
   horizon: '#ffffff',
-  plain: NIGHT.plain,
+  plain: '#5fabec',
 }
-/** El de la portada: de día y con el mar claro. */
-export const COVER: typeof NIGHT = { ...DAY, water: '#9ed8f8', river: '#8fd0f5', sea: '#2f72b8', deep: seaLight, plain: '#5fabec' }
 
 /** Desde qué zoom se lee cada nombre. */
 const LABELS: [RegExp, number][] = [
