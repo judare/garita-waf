@@ -60,8 +60,9 @@ export const DAY: typeof NIGHT = {
   tip: NIGHT.tip,
   halo: 'rgba(0,0,0,.28)',
   land: '#eaf3cf',
-  water: '#9ed8f8',
-  river: '#8fd0f5',
+  // el mar también es el de la noche: sobre uno claro el azul se pierde
+  water: NIGHT.water,
+  river: NIGHT.river,
   border: '#b7aec6',
   green: '#c9ecaa',
   area: '#ece9e3',
@@ -69,7 +70,7 @@ export const DAY: typeof NIGHT = {
   road: '#ffffff',
   country: '#3a3a3c',
   city: '#55555a',
-  sea: '#2f72b8',
+  sea: NIGHT.sea,
   outline: 'rgba(255,255,255,.92)',
   outlineWidth: 1.4,
   closed: '#cfcfd4',
@@ -95,11 +96,13 @@ export const DAY: typeof NIGHT = {
     [/motorway(?!.*casing)/, { 'line-color': '#fbd36b' }],
     [/motorway.*casing/, { 'line-color': '#e2bd55' }],
   ],
-  deep: seaLight,
+  deep: NIGHT.deep,
   sky: '#ffffff',
   horizon: '#ffffff',
-  plain: '#5fabec',
+  plain: NIGHT.plain,
 }
+/** El de la portada: de día y con el mar claro. */
+export const COVER: typeof NIGHT = { ...DAY, water: '#9ed8f8', river: '#8fd0f5', sea: '#2f72b8', deep: seaLight, plain: '#5fabec' }
 
 /** Desde qué zoom se lee cada nombre. */
 const LABELS: [RegExp, number][] = [

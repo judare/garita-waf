@@ -3,7 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import type { StyleSpecification } from 'maplibre-gl'
 import { countryAt, shapesOf } from '../countries'
 import { LANG, tr } from '../lang'
-import { DAY, paintWith, STYLE } from '../mapStyle'
+import { COVER, paintWith, STYLE } from '../mapStyle'
 import { glass, unglass } from './glass'
 import { flag, GOOD, KINDS, label, PASS, SHOES, SHOP, TOOLS, type Kind } from './kinds'
 import { panel } from './panel'
@@ -206,7 +206,7 @@ function attack(cc: string, la: number, lo: number) {
 type Here = { cc: string; lat: number; lon: number } | null
 const here = Promise.race([fetch('here').then((r) => (r.ok ? (r.json() as Promise<Here>) : null)).catch(() => null), new Promise<null>((r) => setTimeout(r, 1500, null))])
 void (async () => {
-  const style = await fetch(STYLE).then((r) => r.json()).then((s) => paintWith(DAY, s as StyleSpecification)).catch(() => ({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': DAY.plain } }], projection: { type: 'globe' } }) as any)
+  const style = await fetch(STYLE).then((r) => r.json()).then((s) => paintWith(COVER, s as StyleSpecification)).catch(() => ({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': COVER.plain } }], projection: { type: 'globe' } }) as any)
   const mine = await here
   if (mine) { SERVER.lat = Math.max(-60, Math.min(66, mine.lat)); SERVER.lon = mine.lon }
   // desde tan cerca no se alcanza a ver el viaje
