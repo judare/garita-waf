@@ -1,11 +1,11 @@
 import maplibregl, { type Map as MapLibre, type StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
-import type { Live, Place, Spot } from '../api'
+import type { Live, Spot } from '../api'
 import { DAY, NIGHT, paintWith, STYLE } from '../mapStyle'
 
 /**
- * Un globo como el de Mapas de Apple, de noche o de día según el modo: teselas de OpenFreeMap con el relieve apagado. Encima, en un lienzo, cada
+ * Un mapa plano que se repite de lado, como el de Mapas de Apple, de noche o de día según el modo: teselas de OpenFreeMap con el relieve apagado. Encima, en un lienzo, cada
  * solicitud vuela desde donde salió hasta el servidor.
  */
 export type GlobeApi = {
@@ -51,7 +51,7 @@ function addHover(m: MapLibre, [color, opacity, edge]: (typeof NIGHT)['hover'], 
   )
 }
 
-/** Sin las teselas: un globo liso donde igual se ve el tráfico. */
+/** Sin las teselas: un plano liso donde igual se ve el tráfico. */
 const plain = (c: typeof NIGHT): StyleSpecification => ({
   version: 8,
   sources: {},
@@ -62,27 +62,7 @@ const plain = (c: typeof NIGHT): StyleSpecification => ({
 type Shapes = ReturnType<typeof import('../countries').shapesOf>
 /** Los países de la lista o, con `only`, todos menos esos. */
 export type Closed = { list: string[]; only: boolean }
-type Flight = { start: number; path: [number, number][]; far: number; bad: boolean }
-
-/** El camino más corto sobre la esfera, y qué tan largo es (0 a 1 = media vuelta). */
-function greatCircle(a: Place | Spot, b: { lat: number; lon: number }) {
-  const rad = Math.PI / 180
-  const vector = (lat: number, lon: number) => {
-    const c = Math.cos(lat * rad)
-    return [c * Math.cos(lon * rad), c * Math.sin(lon * rad), Math.sin(lat * rad)] as const
-  }
-  const [p, q] = [vector(a.lat, a.lon), vector(b.lat, b.lon)]
-  const angle = Math.acos(Math.min(1, Math.max(-1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])))
-  const path: [number, number][] = []
-  for (let i = 0; i <= STEPS; i++) {
-    const t = i / STEPS
-    const [u, v] =
-      angle < 1e-4 ? [1 - t, t] : [Math.sin((1 - t) * angle) / Math.sin(angle), Math.sin(t * angle) / Math.sin(angle)]
-    const [x, y, z] = [u * p[0] + v * q[0], u * p[1] + v * q[1], u * p[2] + v * q[2]]
-    path.push([Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad])
-  }
-  return { path, far: angle / Math.PI }
-}
+type Flight = { start: number; from: { lat: number; lon: number }; bad: boolean }
 
 export default function Globe(p: {
   ref: Ref<GlobeApi>
@@ -123,7 +103,7 @@ export default function Globe(p: {
             waiting.current.delete(timer)
             if (flights.current.length >= MAX_FLIGHTS) return
             const bad = r.stopped
-            flights.current.push({ start: performance.now(), bad, ...greatCircle(r.place!, props.current.server) })
+            flights.current.push({ start: performance.now(), bad, from: r.place! })
           },
           (i / placed.length) * 1000,
         )
@@ -137,8 +117,8 @@ export default function Globe(p: {
       map.current?.flyTo({ ...opening(box.current!, props.current), duration: 1600 })
     },
     world() {
-      const { spots, server, right, light } = props.current
-      map.current?.flyTo({ center: middleOf(spots, server), zoom: (light ? whole : fit)(box.current!, right), duration: 1600 })
+      const { spots, server, right } = props.current
+      map.current?.flyTo({ center: middleOf(spots, server), zoom: whole(box.current!, right), duration: 1600 })
     },
     zoom(by) {
       map.current?.easeTo({ zoom: map.current.getZoom() + by, duration: 300 })
@@ -177,14 +157,14 @@ export default function Globe(p: {
         if (ctrlKey) return
         e.preventDefault()
         // el plano se repite: de lado se recorre sin fin
-        if (!props.current.light || Math.abs(deltaX) <= Math.abs(deltaY)) return
+        if (Math.abs(deltaX) <= Math.abs(deltaY)) return
         e.originalEvent.preventDefault()
         m.panBy([deltaX, 0], { duration: 0 })
       })
       let finger: number | null = null
       m.on('touchstart', (e) => (finger = e.points.length === 1 ? e.point.x : null))
       m.on('touchmove', (e) => {
-        if (finger === null || e.points.length > 1 || !props.current.light || m.dragPan.isEnabled()) return
+        if (finger === null || e.points.length > 1 || m.dragPan.isEnabled()) return
         m.panBy([finger - e.point.x, 0], { duration: 0 })
         finger = e.point.x
       })
@@ -193,7 +173,7 @@ export default function Globe(p: {
       m.on('click', (e) => {
         const near = props.current.spots
           // en el plano, el de la copia que se tocó
-          .map((s) => ({ s, d: visible(m, s.lon, s.lat) ? m.project([props.current.light ? e.lngLat.lng + turn(e.lngLat.lng, s.lon) : s.lon, s.lat]).dist(e.point) : Infinity }))
+          .map((s) => ({ s, d: m.project([e.lngLat.lng + turn(e.lngLat.lng, s.lon), s.lat]).dist(e.point) }))
           .sort((a, b) => a.d - b.d)[0]
         if (near && near.d < 16) return props.current.onPick(near.s.cc)
         import('../countries').then((c) => {
@@ -201,7 +181,7 @@ export default function Globe(p: {
           if (alive && cc) props.current.onPick(cc)
         }, () => {})
       })
-      // por fuera del globo da el borde más cercano: ahí no hay nada
+      // por fuera del mapa da el borde más cercano: ahí no hay nada
       const under = (c: typeof import('../countries'), e: maplibregl.MapMouseEvent) => {
         if (m.project(e.lngLat).dist(e.point) > 4) return null
         const { lng, lat } = e.lngLat.wrap()
@@ -277,10 +257,7 @@ export default function Globe(p: {
   }, [p.right])
 
   useEffect(() => {
-    if (!map.current) return
-    map.current.setStyle(styled(p.light), { diff: false })
-    // del globo al plano cambia lo que cabe
-    map.current.jumpTo(opening(box.current!, props.current))
+    map.current?.setStyle(styled(p.light), { diff: false })
   }, [p.light])
 
   useEffect(() => {
@@ -301,7 +278,7 @@ export default function Globe(p: {
 
   return (
     <>
-      <div ref={box} className="!absolute inset-0 day:touch-pan-y" />
+      <div ref={box} className="!absolute inset-0 touch-pan-y" />
       <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />
     </>
   )
@@ -320,18 +297,15 @@ function middleOf(spots: Spot[], server: { lat: number; lon: number }): [number,
   return [Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad]
 }
 
-/** Cuánto mide el mundo plano, en píxeles */
-const worldOf = (zoom: number) => 512 * 2 ** zoom
 /** La altura de una latitud en el mapa plano, de 0 a 1 */
 const flatY = (lat: number) => 0.5 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / (2 * Math.PI)
 /** De una longitud a otra por el lado corto */
 const turn = (from: number, to: number) => ((((to - from + 180) % 360) + 360) % 360) - 180
 
-type View = { spots: Spot[]; server: { lat: number; lon: number }; right: number; light: boolean }
-/** Como abre el mapa. De día es plano: se acerca hasta donde caben la gente y el servidor. */
-function opening(el: HTMLElement, { spots, server, right, light }: View): { center: [number, number]; zoom: number } {
+type View = { spots: Spot[]; server: { lat: number; lon: number }; right: number }
+/** Como abre el mapa: se acerca hasta donde caben la gente y el servidor. */
+function opening(el: HTMLElement, { spots, server, right }: View): { center: [number, number]; zoom: number } {
   const center = middleOf(spots, server)
-  if (!light) return { center, zoom: fit(el, right) + 0.9 }
   const east = turn(center[0], server.lon)
   const [from, to] = [flatY(center[1]), flatY(server.lat)]
   const zoom = Math.log2(Math.min((el.clientWidth - right) / (Math.abs(east) / 360), el.clientHeight / Math.abs(to - from)) * 0.47 / 512)
@@ -341,48 +315,32 @@ function opening(el: HTMLElement, { spots, server, right, light }: View): { cent
 /** El zoom con el que el mundo plano llena el recuadro. */
 const whole = (el: HTMLElement, right: number) => Math.log2(Math.max(el.clientWidth - right, el.clientHeight) / 512)
 
-/** El zoom con el que el globo cabe entero. */
-function fit(el: HTMLElement, right: number) {
-  const free = Math.min(el.clientWidth - right, el.clientHeight) * 0.86
-  return Math.log2((free * Math.PI) / 512)
-}
-
-function visible(m: MapLibre, lon: number, lat: number) {
-  return !(m.transform as unknown as { isLocationOccluded(at: maplibregl.LngLat): boolean }).isLocationOccluded(
-    new maplibregl.LngLat(lon, lat),
-  )
-}
-
 /** El camino de un vuelo en el plano: una curva suave, seguida aunque cruce el borde del mapa. */
-function bowed(m: MapLibre, f: Flight) {
-  const [[lon, lat], [toLon, toLat]] = [f.path[0]!, f.path[STEPS]!]
-  const [a, b] = [m.project([lon, lat]), m.project([lon + turn(lon, toLon), toLat])]
+function bowed(m: MapLibre, from: Flight['from'], to: Flight['from']) {
+  const [a, b] = [m.project([from.lon, from.lat]), m.project([from.lon + turn(from.lon, to.lon), to.lat])]
   // hacia arriba; las que van casi derechas se abren en abanico
   const side = b.x < a.x ? 1 : -1
   const [nx, ny] = [(a.y - b.y) * side * 0.18, (b.x - a.x) * side * 0.18]
-  return f.path.map((_, i) => {
+  return Array.from({ length: STEPS + 1 }, (_, i) => {
     const t = i / STEPS
     const up = Math.sin(Math.PI * t)
-    return { x: a.x + (b.x - a.x) * t + nx * up, y: a.y + (b.y - a.y) * t + ny * up, seen: true }
+    return { x: a.x + (b.x - a.x) * t + nx * up, y: a.y + (b.y - a.y) * t + ny * up }
   })
 }
 
 function draw(
   ctx: CanvasRenderingContext2D,
   m: MapLibre,
-  { server, spots, right, light }: { server: { lat: number; lon: number }; spots: Spot[]; right: number; light: boolean },
+  { server, spots, light }: { server: { lat: number; lon: number }; spots: Spot[]; light: boolean },
   flights: Flight[],
   time: number,
 ) {
   const { clientWidth: width, clientHeight: height } = ctx.canvas
   ctx.clearRect(0, 0, width, height)
   const colors = light ? DAY : NIGHT
-  const zoom = m.getZoom()
-  const middle = { x: (width - right) / 2, y: height / 2 }
-  const world = worldOf(zoom)
+  const world = 512 * 2 ** m.getZoom()
   /** Cuánto hay que correr algo para verlo en cada copia del plano */
   const copies = (from: number, to = from) => {
-    if (!light) return [0]
     const out: number[] = []
     for (let k = Math.ceil((-20 - to) / world); from + k * world < width + 20; k++) out.push(k * world)
     return out
@@ -396,61 +354,37 @@ function draw(
 
   // de dónde llega el tráfico del día
   const most = Math.max(1, ...spots.map((s) => s.n))
-  // de día cada círculo es de un solo color: los ataques van al lado de lo normal del mismo lugar, no encima
+  // cada círculo es de un solo color: los ataques van al lado de lo normal del mismo lugar, no encima
   const taken = new Map<string, number>()
   // los grandes abajo: los chicos no se pierden
   const dots = spots
     .toSorted((a, b) => b.n - a.n)
-    .filter((s) => visible(m, s.lon, s.lat))
     .flatMap((s) => {
       const at = m.project([s.lon, s.lat])
       const r = 2 + 7 * Math.sqrt(s.n / most)
       const place = `${s.lat},${s.lon}`
-      const beside = light ? taken.get(place) : undefined
+      const beside = taken.get(place)
       taken.set(place, r)
       const x = at.x + (beside === undefined ? 0 : beside + r + 1)
       return copies(x).map((dx) => ({ x: x + dx, y: at.y, r, color: s.bad * 2 > s.n ? colors.bad : colors.good }))
     })
   const glow = (d: (typeof dots)[number]) => dot(d.x, d.y, d.r + 3, `rgba(${d.color},${colors.glow})`)
   // y ningún resplandor tiñe a un vecino
-  if (light) dots.forEach(glow)
-  for (const d of dots) {
-    if (!light) glow(d)
-    dot(d.x, d.y, d.r, `rgba(${d.color},${colors.rest})`)
-  }
+  dots.forEach(glow)
+  for (const d of dots) dot(d.x, d.y, d.r, `rgba(${d.color},${colors.rest})`)
 
-  // levantar una curva es alejarla del centro del globo; de cerca el mapa es plano y ya no se levanta
-  const lift = Math.max(0, Math.min(1, (5 - zoom) / 2))
   ctx.lineCap = 'round'
   for (const f of flights) {
     const color = f.bad ? colors.bad : colors.good
     const t = Math.max(0, Math.min(1, (time - f.start) / FLIGHT))
     const gone = Math.max(0, (time - f.start - FLIGHT) / RIPPLE)
     const head = (1 - (1 - t) ** 2) * STEPS
-    const points = light ? bowed(m, f) : f.path.map(([lon, lat], i) => {
-      const at = m.project([lon, lat])
-      const up = 1 + Math.sin((Math.PI * i) / STEPS) * f.far * 0.55 * lift
-      return {
-        x: middle.x + (at.x - middle.x) * up,
-        y: middle.y + (at.y - middle.y) * up,
-        // lo que va por detrás del globo no se dibuja
-        seen: visible(m, lon, lat),
-      }
-    })
+    const points = bowed(m, f.from, server)
     const line = (from: number, to: number, w: number, alpha: number) => {
       ctx.strokeStyle = `rgba(${color},${alpha})`
       ctx.lineWidth = w
       ctx.beginPath()
-      let pen = false
-      for (let i = Math.max(0, Math.floor(from)); i <= Math.min(STEPS, Math.ceil(to)); i++) {
-        const at = points[i]!
-        if (!at.seen) pen = false
-        else if (pen) ctx.lineTo(at.x, at.y)
-        else {
-          ctx.moveTo(at.x, at.y)
-          pen = true
-        }
-      }
+      for (let i = Math.max(0, Math.floor(from)); i <= Math.min(STEPS, Math.ceil(to)); i++) ctx.lineTo(points[i]!.x, points[i]!.y)
       ctx.stroke()
     }
     const xs = points.map((at) => at.x)
@@ -462,12 +396,10 @@ function draw(
         line(head - 9, head, 2.4, 0.9)
         const [i, part] = [Math.floor(head), head % 1]
         const [a, b] = [points[i]!, points[Math.min(STEPS, i + 1)]!]
-        if (a.seen) {
-          const [x, y] = [a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part]
-          dot(x, y, 7, `rgba(${color},.22)`)
-          dot(x, y, colors.tip ? 2.6 : 3.2, colors.tip || `rgb(${color})`)
-        }
-      } else if (points[STEPS]!.seen) {
+        const [x, y] = [a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part]
+        dot(x, y, 7, `rgba(${color},.22)`)
+        dot(x, y, 2.6, colors.tip)
+      } else {
         ctx.strokeStyle = `rgba(${color},${0.8 * (1 - gone)})`
         ctx.lineWidth = 1.5
         ctx.beginPath()
@@ -478,11 +410,9 @@ function draw(
     }
   }
 
-  if (visible(m, server.lon, server.lat)) {
-    const at = m.project([server.lon, server.lat])
-    for (const dx of copies(at.x)) {
-      dot(at.x + dx, at.y, 9, colors.halo)
-      dot(at.x + dx, at.y, 5, colors.spark)
-    }
+  const at = m.project([server.lon, server.lat])
+  for (const dx of copies(at.x)) {
+    dot(at.x + dx, at.y, 9, colors.halo)
+    dot(at.x + dx, at.y, 5, colors.spark)
   }
 }

@@ -15,7 +15,7 @@ export const NIGHT = {
   path: 0.3,
   /** Los puntos de lo que ya llegó */
   rest: 0.95,
-  /** La punta de un vuelo; vacía, del color de su línea */
+  /** La punta de un vuelo */
   tip: '#fff',
   halo: 'rgba(255,255,255,.2)',
   land: '#1f3322',
@@ -50,9 +50,10 @@ export const NIGHT = {
   sky: '#000000',
   horizon: '#2b3f94',
   plain: '#141f4a',
-  projection: 'globe' as 'globe' | 'mercator',
+  /** Plano, lleno hasta los bordes; la portada sí es un globo */
+  projection: 'mercator' as 'globe' | 'mercator',
 }
-/** El del panel de día: plano, lleno hasta los bordes, y los colores de la noche más vivos. */
+/** El del panel de día: los colores de la noche, más vivos. */
 export const DAY: typeof NIGHT = {
   ...NIGHT,
   water: '#2f5be0',
@@ -64,11 +65,11 @@ export const DAY: typeof NIGHT = {
   land: '#4f8a4a',
   green: '#4f9a4c',
   depth: 0.5,
-  projection: 'mercator',
 }
 /** El de la portada, claro. */
 export const COVER: typeof NIGHT = {
   ...NIGHT,
+  projection: 'globe',
   land: '#eaf3cf',
   water: '#9ed8f8',
   river: '#8fd0f5',

@@ -92,7 +92,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
           <ul
             onPointerEnter={(e) => e.pointerType === 'mouse' && setStill(recent)}
             onPointerLeave={() => setStill(null)}
-            className={`overflow-hidden rounded-[16px] ${light && wide ? 'bg-white/[.08]' : 'bg-raised'}`}
+            className={`overflow-hidden rounded-[16px] ${wide ? 'bg-white/[.08]' : 'bg-raised'}`}
           >
             {groups.map(({ r, times }) => (
               <Line key={r.id} cc={r.place?.cc ?? ''} onClick={() => r.place && globe.current?.go({ ...r.place, zoom: 4 })} onSee={() => (setStill(null), setOpen(r))} actions={<Decide ip={r.ip} />}>
@@ -143,31 +143,30 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
         )}
         {wide && (
           <aside
-            key={String(light)}
-            ref={light ? lens : undefined}
+            ref={lens}
             data-frost="9"
             data-dim=".8"
-            className={`absolute bottom-4 right-4 top-4 flex flex-col rounded-[24px] p-3.5 ${light ? 'night glass text-ink [--tint:.5] [--ink-2:rgb(255_255_255/.85)]! [--ink-3:rgb(255_255_255/.78)]! [--ink-4:rgb(255_255_255/.68)]! [text-shadow:0_1px_2px_rgb(10_16_50/.35)]' : 'bg-panel/85 shadow-[0_0_0_.5px_var(--edge),0_8px_28px_var(--float-shade)] backdrop-blur-2xl backdrop-saturate-150'}`}
+            className="absolute bottom-4 right-4 top-4 flex flex-col rounded-[24px] p-3.5 night glass text-ink [--tint:.5] [--ink-2:rgb(255_255_255/.85)]! [--ink-3:rgb(255_255_255/.78)]! [--ink-4:rgb(255_255_255/.68)]! [text-shadow:0_1px_2px_rgb(10_16_50/.35)]"
             style={{ width: PANEL }}
           >
             {panel}
           </aside>
         )}
         <div className="absolute left-4 top-4 flex flex-col gap-2">
-          <Round light={light} label={tr('Ver el mundo', 'See the world')} onClick={() => globe.current?.world()}>
+          <Round label={tr('Ver el mundo', 'See the world')} onClick={() => globe.current?.world()}>
             <circle cx="12" cy="12" r="9" />
             <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
           </Round>
-          <Round light={light} label={tr('Acercar', 'Zoom in')} onClick={() => globe.current?.zoom(1)}>
+          <Round label={tr('Acercar', 'Zoom in')} onClick={() => globe.current?.zoom(1)}>
             <path d="M12 5v14M5 12h14" />
           </Round>
-          <Round light={light} label={tr('Alejar', 'Zoom out')} onClick={() => globe.current?.zoom(-1)}>
+          <Round label={tr('Alejar', 'Zoom out')} onClick={() => globe.current?.zoom(-1)}>
             <path d="M5 12h14" />
           </Round>
         </div>
-        <p className="absolute bottom-3 left-5 text-[11px] text-fill/45 day:text-white/80 day:[text-shadow:0_1px_3px_rgb(10_16_50/.6)] max-sm:day:whitespace-nowrap max-sm:day:text-[10px]">
+        <p className="absolute bottom-3 left-5 text-[11px] text-white/80 [text-shadow:0_1px_3px_rgb(10_16_50/.6)] max-sm:whitespace-nowrap max-sm:text-[10px]">
           © OpenFreeMap © OpenStreetMap ·{' '}
-          <a href="https://db-ip.com" target="_blank" rel="noreferrer" className="hover:text-fill/80">
+          <a href="https://db-ip.com" target="_blank" rel="noreferrer" className="hover:text-white">
             IP Geolocation by DB-IP
           </a>
         </p>
@@ -236,15 +235,14 @@ const lens = (e: HTMLElement | null) => {
   return () => unglass(e)
 }
 
-const Round = (p: { light: boolean; label: string; onClick: () => void; children: ReactNode }) => (
+const Round = (p: { label: string; onClick: () => void; children: ReactNode }) => (
   <button
     type="button"
     aria-label={p.label}
     title={p.label}
     onClick={p.onClick}
-    key={String(p.light)}
-    ref={p.light ? lens : undefined}
-    className={`grid h-10 w-10 place-items-center rounded-full ${p.light ? 'glass relative text-white hover:[--tint:.55]' : 'bg-panel/85 shadow-[0_0_0_.5px_var(--edge)] backdrop-blur-xl transition-colors hover:bg-panel'}`}
+    ref={lens}
+    className="grid h-10 w-10 place-items-center rounded-full glass relative text-white hover:[--tint:.55]"
   >
     <svg viewBox="0 0 24 24" aria-hidden className="h-[18px] w-[18px] fill-none stroke-current stroke-2" strokeLinecap="round">
       {p.children}
