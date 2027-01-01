@@ -35,7 +35,7 @@ export function Score({ state, ...p }: Props & { /** Cómo está el proyecto, en
   const [open, setOpen] = useState(false)
   const { value } = score(p.project, p.rules)
   return (
-    <>
+    <div className="lively contents">
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -50,7 +50,7 @@ export function Score({ state, ...p }: Props & { /** Cómo está el proyecto, en
         {state && <span aria-hidden className="text-ink-4">›</span>}
       </button>
       {open && <Tips {...p} onClose={() => setOpen(false)} />}
-    </>
+    </div>
   )
 }
 
