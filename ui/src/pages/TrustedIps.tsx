@@ -125,7 +125,7 @@ export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: st
       <Summary>{tr('Quién entra sin revisión, o a las rutas que le abras', 'Who gets in unchecked, or into the routes you open for them')}</Summary>
 
       {value && (
-        <div className="mt-8 border-t border-fill/[.09]">
+        <div className="mt-8 border-t border-fill/[.09] day:mt-6 day:border-0">
           {value.groups.map((g) => (
             <Who
               key={g.id}
@@ -146,7 +146,7 @@ export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: st
           {value.accounts.map((a) => (
             <TrustedAccount key={`${a.by} ${a.id}`} account={a} solo={solo} onOpen={() => setSeeing({ by: a.by, id: a.id, name: a.name })} onMenu={point(a.name ?? a.id, ofAccount(a))} />
           ))}
-          {empty && <p className="py-3.5 text-[14px] text-ink-3">{tr('Nadie todavía. Agrega tu oficina, un proveedor o tu propia IP.', 'No one yet. Add your office, a supplier or your own IP.')}</p>}
+          {empty && <p className="py-3.5 text-[14px] text-ink-3 day:rounded-[18px] day:bg-card day:px-5 day:py-5">{tr('Nadie todavía. Agrega tu oficina, un proveedor o tu propia IP.', 'No one yet. Add your office, a supplier or your own IP.')}</p>}
         </div>
       )}
       {value && (
@@ -203,9 +203,9 @@ export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: st
 const byName = (by: By) => (by === 'user' ? tr('Usuario', 'User') : tr('Cliente', 'Customer'))
 
 const TrustedAccount = ({ account: a, solo, onOpen, onMenu }: { account: AccountTrust; solo: boolean; onOpen: () => void; onMenu: OnMenu }) => (
-  <div onContextMenu={onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025]">
+  <div onContextMenu={onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025] day:-mx-3 day:rounded-[14px] day:border-0 day:px-3 day:hover:bg-card">
   <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 text-left">
-    <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full soft bg-accent/12 text-[15px] font-semibold uppercase text-accent">{(a.name ?? a.id)[0]}</span>
+    <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full soft bg-accent/12 text-[15px] font-semibold uppercase text-accent day:text-ink-2">{(a.name ?? a.id)[0]}</span>
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[15px] font-medium leading-6 tracking-[-0.01em]">{a.name ?? a.id}</span>
       <span className="block truncate text-[13px] leading-5 text-ink-3">
@@ -234,7 +234,7 @@ function AddAccount({ app, trusted, onDone, onClose }: { app: string; trusted: A
     onDone()
     onClose()
   }
-  const row = 'flex w-full items-center gap-3 border-b border-fill/[.07] py-2.5 text-left text-[14px] transition-colors hover:bg-fill/[.03]'
+  const row = 'flex w-full items-center gap-3 border-b border-fill/[.07] py-2.5 text-left text-[14px] transition-colors hover:bg-fill/[.03] day:-mx-3 day:w-[calc(100%+24px)] day:rounded-[14px] day:border-0 day:px-3 day:hover:bg-card'
   return (
     <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Agregar a confianza', 'Add to trust')}</h2>} onClose={onClose}>
       <div className="space-y-5">
@@ -242,7 +242,7 @@ function AddAccount({ app, trusted, onDone, onClose }: { app: string; trusted: A
           {tr('No se revisa ni se bloquea, use la IP que use. No abre las rutas que son solo de unos grupos. Si le roban la sesión, tampoco se revisa a quien la use.', 'Never checked or blocked, whatever IP it uses. It does not open routes reserved for groups. If its session is stolen, whoever uses it is not checked either.')}
         </p>
         <Segmented small label={tr('Qué es', 'What it is')} options={[['customer', tr('Cliente', 'Customer')], ['user', tr('Usuario', 'User')]]} value={by} onChange={setBy} />
-        <Field autoFocus type="search" className="w-full border-b border-fill/[.14]" placeholder={tr('Buscar nombre o ID', 'Search name or ID')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <Field autoFocus type="search" className="w-full border-b border-fill/[.14] day:rounded-full day:border-0 day:bg-card day:px-4" placeholder={tr('Buscar nombre o ID', 'Search name or ID')} value={q} onChange={(e) => setQ(e.target.value)} />
         <div>
           {list.map((r) => (
             <button key={r.id} type="button" onClick={() => void add(r.id, nameOf(r))} className={row}>
@@ -273,7 +273,7 @@ function AddAccount({ app, trusted, onDone, onClose }: { app: string; trusted: A
 
 type OnMenu = (e: MouseEvent<HTMLElement>) => void
 const Who = (p: { /** Una IP suelta */ lone?: string; onMenu: OnMenu; name: string; ips: string[]; full: boolean; routes: number; /** A cuáles, por su nombre */ where?: string[]; all: boolean; solo: boolean; onOpen: () => void }) => (
-  <div onContextMenu={p.onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025]">
+  <div onContextMenu={p.onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025] day:-mx-3 day:rounded-[14px] day:border-0 day:px-3 day:hover:bg-card">
   <button type="button" onClick={p.onOpen} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 text-left">
     <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill/[.09] text-[15px] text-ink-2 font-semibold uppercase">
       {/^[\d:]/.test(p.name) ? '#' : p.name[0]}
