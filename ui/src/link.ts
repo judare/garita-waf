@@ -10,7 +10,7 @@ export const START: Filters = { ataques: FIRST, stream: {}, auditoria: NO_AUDIT 
 const EMPTY: Filters = { ataques: ANYTHING, stream: {}, auditoria: NO_AUDIT }
 const KEYS: { [T in keyof Filters]: readonly (keyof Filters[T] & string)[] } = {
   ataques: ['q', 'rule', 'kind', 'action', 'cc', 'isp', 'net', 'hours', 'at', 'logged'],
-  stream: ['q', 'ip', 'cc', 'device', 'customer', 'user', 'route', 'show', 'sign', 'system', 'browser', 'net', 'isp', 'method', 'reply'],
+  stream: ['q', 'ip', 'cc', 'device', 'customer', 'user', 'route', 'show', 'sign', 'system', 'browser', 'net', 'isp', 'method', 'reply', 'tag', 'kind', 'slow', 'session', 'hide'],
   auditoria: ['q', 'by', 'group'],
 }
 export const hasFilters = (tab: string): tab is keyof Filters => tab in KEYS

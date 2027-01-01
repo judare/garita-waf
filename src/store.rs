@@ -25,7 +25,7 @@ use std::{
 pub const MINUTE: u64 = 60_000;
 pub const HOUR: u64 = 60 * MINUTE;
 pub const DAY: u64 = 24 * HOUR;
-const KEEP: u64 = 30 * DAY;
+pub const KEEP: u64 = 30 * DAY;
 const MAX_EVENTS: usize = 50_000;
 /// Cuentas bloqueadas a la vez.
 pub const MAX_ACCOUNTS: usize = 5000;
@@ -845,6 +845,18 @@ impl Store {
             t.attacks += u64::from(attack);
         }
         self.dirty = true;
+    }
+
+    /// Desde cuándo están todos los ataques de un proyecto: los más viejos se sueltan al llenarse.
+    pub fn known_since(&self, app: &str) -> u64 {
+        let seen = self
+            .state
+            .traffic
+            .iter()
+            .find(|(_, apps)| apps.contains_key(app));
+        let full = self.events.len() >= MAX_EVENTS;
+        let first = self.events.front().filter(|_| full).map_or(0, |e| e.at);
+        seen.map_or(u64::MAX, |(hour, _)| hour * HOUR).max(first)
     }
 
     pub fn push(&mut self, mut event: Event) {

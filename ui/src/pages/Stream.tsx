@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
-import { api, canEdit, flip, many, type AccountRow, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
+import { api, canEdit, flip, many, type AccountRow, type Count, type Find, type Live, type Search, type Tag, type TrafficDetail } from '../api'
 import { download, isoDate } from '../csv'
-import { deviceName, country, fullDate, millis, number, ruleName, statusTone, tagLook, tagName } from '../format'
+import { deviceName, country, fullDate, kindName, millis, number, ruleName, TAGS, statusTone, tagLook, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
@@ -26,6 +26,11 @@ type Show = (typeof SHOW)[number][0]
 const NETS = [['tor', 'Tor'], ['vpn', 'VPN'], ['none', tr('Sin VPN ni Tor', 'No VPN or Tor')]] as const
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']
 const REPLIES = [['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']] as const
+const CODES = [['401', tr('sin sesión', 'no session')], ['403', tr('prohibido', 'forbidden')], ['404', tr('no existe', 'not found')], ['429', tr('límite', 'limit')], ['500', tr('falla', 'failure')], ['502', tr('app caída', 'app down')], ['504', tr('no alcanzó', 'timed out')]] as const
+const RESULTS = [['clean', 'bg-fill/25'], ['trusted', 'bg-accent'], ['attack', 'bg-bad'], ['blocked', 'bg-bad'], ['flood', 'bg-bad'], ['closed', 'bg-bad'], ['off', 'bg-bad'], ['origin', 'bg-warn']] as const
+const KIND_LIST = ['probe', 'sqli', 'rce', 'traversal', 'xss', 'tool', 'file', 'reputation']
+const SLOW = [['500', '500 ms'], ['1000', '1 s'], ['3000', '3 s'], ['10000', '10 s']] as const
+const SESSION = [['yes', tr('Con sesión', 'Signed in')], ['no', tr('Sin sesión', 'Not signed in')]] as const
 
 const FILTERS = [
   ['ip', (v: string) => v],
@@ -40,7 +45,12 @@ const FILTERS = [
   ['net', (v: string) => NETS.find(([id]) => id === v)?.[1] ?? v],
   ['isp', (v: string) => tr(`Proveedor: ${v}`, `Provider: ${v}`)],
   ['method', (v: string) => v],
-  ['reply', (v: string) => tr(`Respuesta ${v}xx`, `Status ${v}xx`)],
+  ['reply', (v: string) => (v.length > 1 ? tr(`Respuesta ${v}`, `Status ${v}`) : tr(`Respuesta ${v}xx`, `Status ${v}xx`))],
+  ['tag', (v: string) => TAGS[v as Tag]],
+  ['kind', kindName],
+  ['slow', (v: string) => tr(`Más de ${SLOW.find(([id]) => id === v)?.[1]}`, `Over ${SLOW.find(([id]) => id === v)?.[1]}`)],
+  ['session', (v: string) => SESSION.find(([id]) => id === v)?.[1] ?? v],
+  ['hide', (v: string) => tr(`Sin ${v}`, `Without ${v}`)],
 ] as const
 
 /** Los de `device_of`, con su dibujo. */
@@ -191,7 +201,7 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
       {!shown.length && (
         <Status loading={!list} error={null} empty={q || filtered || show !== 'all' ? tr('Nada coincide', 'No matches') : tr('Esperando solicitudes', 'Waiting for requests')} />
       )}
-      {choosing && <Choose app={app} accounts={accounts} wanted={wanted} countries={names(day?.countries)} onWanted={onWanted} onClose={() => setChoosing(false)} />}
+      {choosing && <Choose app={app} accounts={accounts} wanted={wanted} countries={names(day?.countries)} kinds={shown.flatMap((r) => r.kind || [])} onWanted={onWanted} onClose={() => setChoosing(false)} />}
       {open && <RequestSheet r={open} app={app} onWanted={onWanted} find={find} onClose={() => setOpen(null)} />}
       {menu && <RowMenu key={menu.r.id} at={menu} wanted={wanted} onWanted={onWanted} find={find} onOpen={setOpen} onRoute={onRoute} onAccount={setAccount} onClose={() => setMenu(null)} />}
       {account && <AccountSheet app={app} account={account} onStream={(f) => (onWanted(f), setAccount(null))} onClose={() => setAccount(null)} />}
@@ -225,6 +235,7 @@ function RowMenu(p: {
     'line',
     ...(r.ip && p.wanted.ip !== r.ip ? [{ label: tr('Solo esta IP', 'Only this IP'), onPick: () => only({ ip: r.ip }) }] : []),
     ...(p.wanted.route !== route ? [{ label: tr('Solo esta ruta', 'Only this route'), onPick: () => only({ route }) }] : []),
+    { label: tr('Ocultar esta ruta', 'Hide this route'), onPick: () => only({ hide: flip(p.wanted.hide, route) }) },
     ...(who && p.wanted.user !== who.id ? [{ label: tr('Solo este usuario', 'Only this user'), onPick: () => only({ user: who.id }) }] : []),
     'line',
     ...(r.ip ? [{ label: tr('Copiar IP', 'Copy IP'), onPick: () => copy(r.ip) }] : []),
@@ -246,9 +257,9 @@ function RowMenu(p: {
 const short = (name: string) => (name.length > 26 ? `${name.slice(0, 25)}…` : name)
 
 /** Los de un mismo tipo se suman entre sí, y cada tipo le quita a los demás; tocar el que ya está lo quita. Lo de atrás cambia de una vez. */
-function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: string; accounts: boolean; wanted: Find; countries: { name: string }[]; onWanted: (f: Find) => void; onClose: () => void }) {
-  const chip = (key: 'device' | 'system' | 'browser' | 'net' | 'method' | 'reply', value: string, icon: ReactNode, label = value) => (
-    <Chip key={value} on={many(wanted[key]).includes(value)} onClick={() => onWanted({ ...wanted, [key]: flip(wanted[key], value) })}>
+function Choose({ app, accounts, wanted, countries, kinds, onWanted, onClose }: { app: string; accounts: boolean; wanted: Find; countries: { name: string }[]; /** Los de lo que está en pantalla */ kinds: string[]; onWanted: (f: Find) => void; onClose: () => void }) {
+  const chip = (key: 'device' | 'system' | 'browser' | 'net' | 'method' | 'reply' | 'tag' | 'kind' | 'slow' | 'session', value: string, icon: ReactNode, label = value) => (
+    <Chip key={value} on={many(wanted[key]).includes(value)} onClick={() => onWanted({ ...wanted, [key]: flip(wanted[key], value, key !== 'slow') })}>
       <span className="flex items-center gap-1.5">
         {icon}
         {label}
@@ -259,6 +270,27 @@ function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: 
   return (
     <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Filtros', 'Filters')}</h2>} onClose={onClose}>
       <div className="space-y-6">
+        <Part label={tr('Resultado', 'Result')}>
+          <div className="flex flex-wrap gap-1.5">{RESULTS.map(([id, dot]) => chip('tag', id, <i aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />, TAGS[id]))}</div>
+        </Part>
+        <Part label={tr('Tipo de ataque', 'Attack type')}>
+          <div className="flex flex-wrap gap-1.5">{[...new Set([...KIND_LIST, ...kinds, ...many(wanted.kind)])].map((id) => chip('kind', id, <KindIcon kind={id} className={look} />, kindName(id)))}</div>
+        </Part>
+        <Part label={tr('Respuesta', 'Response')}>
+          <div className="flex flex-wrap gap-1.5">{REPLIES.map(([id, label]) => chip('reply', id, null, label))}</div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">{CODES.map(([id, said]) => chip('reply', id, null, `${id} ${said}`))}</div>
+        </Part>
+        <Part label={tr('Tardó más de', 'Took over')}>
+          <div className="flex flex-wrap gap-1.5">{SLOW.map(([id, label]) => chip('slow', id, null, label))}</div>
+        </Part>
+        {accounts && (
+          <Part label={tr('Sesión', 'Session')}>
+            <div className="flex flex-wrap gap-1.5">{SESSION.map(([id, label]) => chip('session', id, null, label))}</div>
+          </Part>
+        )}
+        <Part label={tr('Ocultar una ruta', 'Hide a route')}>
+          <Typed key={`hide ${wanted.hide}`} label={tr('Ocultar una ruta', 'Hide a route')} placeholder={tr('Como GET /api/health', 'Like GET /api/health')} onDone={(hide) => hide && onWanted({ ...wanted, hide: flip(wanted.hide, hide) })} />
+        </Part>
         <Part label="IP">
           <Typed key={`ip ${wanted.ip}`} label="IP" placeholder={tr('Completa, como 203.0.113.7', 'In full, like 203.0.113.7')} value={wanted.ip} onDone={(ip) => onWanted({ ...wanted, ip })} />
         </Part>
@@ -293,9 +325,6 @@ function Choose({ app, accounts, wanted, countries, onWanted, onClose }: { app: 
         )}
         <Part label={tr('Método', 'Method')}>
           <div className="flex flex-wrap gap-1.5">{METHODS.map((name) => chip('method', name, null))}</div>
-        </Part>
-        <Part label={tr('Respuesta', 'Response')}>
-          <div className="flex flex-wrap gap-1.5">{REPLIES.map(([id, label]) => chip('reply', id, null, label))}</div>
         </Part>
         <div className="-ml-2.5">
           <TextButton onClick={() => onWanted({ q: wanted.q, show: wanted.show })}>{tr('Quitar filtros', 'Clear filters')}</TextButton>

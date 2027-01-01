@@ -1561,7 +1561,8 @@ impl Admin {
 
     fn events(&self, s: Search) -> Value {
         let q = s.q.trim().to_lowercase();
-        let since = s.hours.map_or(0, |h| now().saturating_sub(h * HOUR));
+        let today = now();
+        let since = s.hours.map_or(0, |h| today.saturating_sub(h * HOUR));
         let since = since.max(s.from.unwrap_or(0));
         // las IP se buscan sin el candado: el tráfico no espera por el panel
         let seen: HashSet<String> = {
@@ -1578,12 +1579,24 @@ impl Admin {
         // de cada opción de un filtro, cuántos quedarían con los demás filtros puestos
         let mut counts: [HashMap<String, u64>; 5] = Default::default();
         let mut more = false;
+        let mut trend = None;
         let max = if s.all { EXPORT } else { PAGE };
         let mut found: Vec<Event> = vec![];
         {
             let store = self.engine.store();
+            // ni al pasar de página ni al bajar el archivo se vuelve a dibujar
+            if s.before.is_none() && !s.all {
+                let from = since.max(today.saturating_sub(crate::store::KEEP));
+                let to = s.to.unwrap_or(today).min(today);
+                trend = Some(crate::trend::Trend::new(
+                    from,
+                    to,
+                    store.known_since(&s.app),
+                ));
+            }
+            let oldest = trend.as_ref().map_or(since, |t| t.start().min(since));
             for e in store.events.iter().rev().filter(|e| e.app == s.app) {
-                if e.at < since {
+                if e.at < oldest {
                     break;
                 }
                 if s.to.is_some_and(|to| e.at >= to) {
@@ -1618,6 +1631,15 @@ impl Admin {
                     s.net.is_empty() || nets.iter().any(|n| among(&s.net, n)),
                 ];
                 let missing = fits.iter().filter(|f| !**f).count();
+                if let Some(trend) = &mut trend
+                    && missing <= usize::from(!fits[0])
+                {
+                    trend.add(e.at, &e.kind, missing == 0);
+                }
+                // del período anterior, solo la cuenta
+                if e.at < since {
+                    continue;
+                }
                 let values = [Some(e.kind.as_str()), Some(action), cc, isp];
                 for (i, map) in counts.iter_mut().enumerate() {
                     if missing > usize::from(!fits[i]) {
@@ -1668,6 +1690,7 @@ impl Admin {
             // esta versión guarda notas y casos
             "cases": true,
             "more": more,
+            "trend": trend.map(crate::trend::Trend::told),
             "counts": { "kind": kind, "action": action, "cc": cc, "isp": isp, "net": net },
         })
     }

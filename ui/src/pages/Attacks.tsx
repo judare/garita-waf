@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ANYTHING, api, canEdit, flip, many, type Attack, type Block, type Count, type Search } from '../api'
+import { ANYTHING, FIRST, api, canEdit, flip, many, type Attack, type Block, type Count, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, moment, ruleName, number, plural, remaining, WHERE } from '../format'
 import { act, AgentIcons, Beside, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { customerOf, Decide, DecideAccount, DecideProvider, oneOf, OnHover, userOf, withActions } from '../decide'
 import { decided, useDecided, useIpState } from '../held'
+import { AttackSummary, type Trend } from './AttackSummary'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
 import { KindIcon } from '../KindIcon'
@@ -13,7 +14,7 @@ import { IpScore } from '../reputation'
 
 /** Los filtros que dicen cuántos hay de cada opción. */
 type Facet = 'kind' | 'action' | 'cc' | 'isp' | 'net'
-type Page = { events: Attack[]; more: boolean; /** El agente guarda notas y casos */ cases?: boolean; counts: Record<Facet, Count[]> }
+type Page = { trend?: Trend; events: Attack[]; more: boolean; /** El agente guarda notas y casos */ cases?: boolean; counts: Record<Facet, Count[]> }
 /** Un renglón: un ataque, un bloqueo, o el ataque que causó un bloqueo que sigue en pie. */
 type Item = { key: string; at: number; e?: Attack; b?: Block }
 
@@ -283,7 +284,7 @@ export function Attacks(p: {
   const logged = results.find((r) => r.name === 'monitored')?.count ?? 0
   const [choosing, setChoosing] = useState(false)
   const chips = CHIPS.filter(([key]) => search[key])
-  const pick = (key: Picked, value: string) => setSearch({ ...search, q, ...(key === 'hours' ? { at: '' } : {}), [key]: value })
+  const pick = (key: Picked, value: string) => setSearch({ ...search, q, ...(key === 'hours' ? { at: '' } : key === 'at' ? { hours: FIRST.hours } : {}), [key]: value })
   const [countries, isps, nets] = [counted('cc'), counted('isp'), counted('net')]
 
   return (
@@ -297,7 +298,8 @@ export function Attacks(p: {
       >
         {tr('Ataques', 'Attacks')}
       </PageTitle>
-      <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1">
+      {value?.trend && view === 'all' && <AttackSummary trend={value.trend} search={search} onSearch={(change) => setSearch({ ...search, q, ...change })} />}
+      <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1">
         <label className="flex min-w-[220px] flex-1 items-center gap-2 transition-colors day:rounded-full day:bg-card day:px-3.5 day:focus-within:bg-fill/[.1]">
           <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]">
             <circle cx="7" cy="7" r="4.5" />
@@ -353,7 +355,7 @@ export function Attacks(p: {
         </div>
       )}
       {!items.length && (
-        <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : search.action === 'blocked' && JSON.stringify(search) === JSON.stringify({ ...ANYTHING, action: 'blocked' }) ? tr('Ningún bloqueo. Quita el filtro para ver los rechazos', 'No blocks. Remove the filter to see what was rejected') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
+        <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : search.action === 'blocked' && JSON.stringify(search) === JSON.stringify(FIRST) ? tr('Ningún bloqueo. Quita el filtro para ver los rechazos', 'No blocks. Remove the filter to see what was rejected') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
       )}
       {open && (
         <Detail

@@ -457,6 +457,12 @@ try {
     ok("caso de otro proyecto o que no existe", (await cases({ id: 999999, closed: true })) === 404 && (await api("set-case", { app: "a", id: first.id, closed: true }, token)).status === 404);
     ok("el caso queda en Auditoría", (await mineOf("audit", {})).entries.some((x) => x.action === "set-case" && x.target.startsWith(first.ip)));
     ok("filtros de Ataques", (await events({ action: "monitored" })).length === 1 && (await events({ kind: "probe", hours: 1 })).length === 2 && (await events({ net: "tor" })).length === 0 && (await events({ cc: "CO" })).length === 0);
+    const drawn = (await api("events", { kind: "sqli", hours: 24 }, token)).json();
+    const sum = (list) => list.reduce((a, b) => a + b, 0);
+    ok("la gráfica cuenta lo mismo que la lista", drawn.trend.now.length === 24 && sum(drawn.trend.now) === drawn.events.length && drawn.events.length > 0);
+    ok("con los tipos que quedaron por fuera del filtro", drawn.trend.kinds.some((k) => k.name !== "sqli" && k.count > 0) && drawn.trend.kinds.find((k) => k.name === "sqli").count === drawn.events.length);
+    ok("recién instalado no hay con qué comparar", drawn.trend.before === null && drawn.trend.kinds.every((k) => k.before === null));
+    ok("al pasar de página no se repite la gráfica", (await api("events", { before: drawn.events[0].id }, token)).json().trend === null);
     const { kind, action } = (await api("events", { kind: "sqli" }, token)).json().counts;
     const [every, stopped] = [await events({}), await events({ stopped: true })];
     ok("sin lo que solo se registró", stopped.length === every.length - 1 && stopped.every((e) => e.action !== "monitored"));

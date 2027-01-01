@@ -92,6 +92,7 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 | `src/store.rs` | Memory and its copy on disk (`/var/lib/waf`) |
 | `src/behavior.rs`, `src/neural.rs` | What each account or IP does in an hour, and the network that says how odd it is |
 | `src/stats.rs` | Traffic, errors, routes and what is coming in (Stream) |
+| `src/trend.rs` | How attacks have evolved, against the period before |
 | `src/activity.rs` | What an attacking IP had been doing |
 | `src/scripts.rs` | Custom rules in JavaScript |
 | `src/hooks.rs`, `src/around.rs`, `src/tools.rs` | The project's code: how it runs, when, and what it can use |

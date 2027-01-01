@@ -41,6 +41,7 @@ pub mod stats;
 pub mod store;
 pub mod templates;
 pub mod tools;
+pub mod trend;
 pub mod wire;
 
 /// Al azar, en hexadecimal: sirve de llave.

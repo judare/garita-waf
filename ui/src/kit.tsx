@@ -1,3 +1,4 @@
+import { pathOf, routeOf } from './routeTree'
 import { ROOT, to } from './path'
 import {
   createContext,
@@ -147,14 +148,22 @@ const PANEL: Record<keyof PanelFind, (r: Live, wanted: string) => boolean> = {
   net: (r, v) => (v === 'none' ? !r.nets.length : r.nets.some((n) => n === v)),
   isp: (r, v) => `${r.isp ?? ''} ${r.vpn ?? ''}`.toLowerCase().includes(v.toLowerCase()),
   method: (r, v) => r.method === v,
-  reply: (r, v) => Math.floor((r.status ?? 0) / 100) === Number(v),
+  reply: (r, v) => String(r.status ?? '').startsWith(v),
+  tag: (r, v) => r.tag === v,
+  kind: (r, v) => r.kind === v,
+  slow: (r, v) => (r.ms ?? 0) >= Number(v),
+  session: (r, v) => !!r.who === (v === 'yes'),
+  hide: (r, v) => {
+    const route = routeOf(r.method, r.url)
+    return v !== route && v !== pathOf(route)
+  },
 }
 const panelOnly = (find: Find) => (Object.keys(PANEL) as (keyof PanelFind)[]).filter((key) => find[key])
 
 /** Los filtros que el servidor no hace. */
 export const inPanel = (list: Live[], find: Find) => {
   const keys = panelOnly(find)
-  return keys.length ? list.filter((r) => keys.every((key) => many(find[key]).some((v) => PANEL[key](r, v)))) : list
+  return keys.length ? list.filter((r) => keys.every((key) => many(find[key])[key === 'hide' ? 'every' : 'some']((v) => PANEL[key](r, v)))) : list
 }
 
 /** Lo que va entrando a un proyecto, cada segundo. `onNew` recibe solo lo nuevo; la primera vez, lo último que hubo. */
@@ -331,7 +340,8 @@ export function Segmented<T extends string | number>(p: {
         className="absolute inset-y-1 left-1 rounded-full bg-thumb shadow-[0_1px_4px_var(--thumb-shade)] transition-transform duration-[380ms] ease-apple"
         style={{
           width: `calc((100% - 8px) / ${p.options.length})`,
-          transform: `translateX(${at * 100}%)`,
+          transform: `translateX(${Math.max(0, at) * 100}%)`,
+          opacity: at < 0 ? 0 : 1,
         }}
       />
       {p.options.map(([value, label]) => (

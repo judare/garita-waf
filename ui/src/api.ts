@@ -304,13 +304,23 @@ export type PanelFind = {
   method?: string
   /** `4` = respondió 4xx */
   reply?: string
+  /** Etiquetas (`Tag`) */
+  tag?: string
+  /** Tipo de ataque */
+  kind?: string
+  /** Milisegundos que tardó, como mínimo */
+  slow?: string
+  /** `yes` o `no`: con la sesión de alguien */
+  session?: string
+  /** Rutas que no se muestran */
+  hide?: string
 }
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
 export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Un tramo: `desde-hasta`, en milisegundos */ at: string; /** Con lo que solo se registró */ logged: string }
 /** Lo que quedó sin filtrar. Ataques abre con `FIRST`. */
 export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '', at: '', logged: '' }
-/** Solo lo que causó un bloqueo: los rechazos son muchos. Se quita como cualquier filtro. */
-export const FIRST: Search = { ...ANYTHING, action: 'blocked' }
+/** Solo lo que causó un bloqueo: los rechazos son muchos. Siete días: hay con qué compararlos. Se quita como cualquier filtro. */
+export const FIRST: Search = { ...ANYTHING, action: 'blocked', hours: '168' }
 /** Un cambio hecho en Garita (`src/audit.rs`). */
 export type Audited = {
   id: number
