@@ -45,23 +45,26 @@ export const NIGHT = {
   own: [] as [RegExp, Record<string, unknown>][],
   /** Oscurece el mar donde es hondo (`ui/sea.py`) */
   deep: seaDark,
+  /** Cuánto lo oscurece */
+  depth: 1,
   sky: '#000000',
   horizon: '#2b3f94',
   plain: '#141f4a',
+  projection: 'globe' as 'globe' | 'mercator',
 }
-/** El del panel de día: el mapa de la noche, más vivo y con el aire claro. */
+/** El del panel de día: plano, lleno hasta los bordes, y los colores de la noche más vivos. */
 export const DAY: typeof NIGHT = {
   ...NIGHT,
   water: '#2f5be0',
   river: '#3f6df0',
   country: '#ffffff',
   border: '#dfe6f5',
-  closed: '#5d6b94',
+  closed: '#7585b5',
   relief: { ...NIGHT.relief, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 0.9, 8, 0.3], 'raster-brightness-max': 0.82, 'raster-saturation': 0.65 },
   land: '#4f8a4a',
   green: '#4f9a4c',
-  sky: '#ffffff',
-  horizon: '#ffffff',
+  depth: 0.5,
+  projection: 'mercator',
 }
 /** El de la portada, claro. */
 export const COVER: typeof NIGHT = {
@@ -165,13 +168,13 @@ export function paintWith(c: typeof NIGHT, original: StyleSpecification): StyleS
     id: 'sea',
     type: 'raster',
     source: 'sea',
-    paint: { 'raster-fade-duration': 0 },
+    paint: { 'raster-fade-duration': 0, 'raster-opacity': c.depth },
   })
   return {
     ...style,
     sources,
     layers,
-    projection: { type: 'globe' },
+    projection: { type: c.projection },
     sky: {
       'sky-color': c.sky,
       'horizon-color': c.horizon,
