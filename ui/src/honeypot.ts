@@ -22,6 +22,8 @@ export type Visit = Origin & {
   logins: string[]
   commands: string[]
   files: string[]
+  /** En qué señuelos cayó, y cuántas veces */
+  decoys?: Record<string, number>
   /** Cuántas llaves señuelo se llevó */
   keys: number
   used: { at: number; app: string; ip: string }[]

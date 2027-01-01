@@ -8,6 +8,7 @@ import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
 import { lensed } from '../landing/glass'
 import night from '../landing/sky-night.webp'
+import { HoneypotComb } from './HoneypotComb'
 import { HoneypotReplay, type Full } from './HoneypotReplay'
 import { HoneypotSheet } from './HoneypotSheet'
 import { CHIP, Commands, Step } from './HoneypotStep'
@@ -35,6 +36,9 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
   const last = useRef(d)
   if (d) last.current = d
   const now = last.current
+  // el panal habla de todos, no de lo filtrado
+  const all = useRef<Visit[]>([])
+  if (d && !word && !goal && !quiet) all.current = d.visits
   const setMode = async (mode: string) => {
     await act('set-rule', { app, id: 'honeypot', mode }, tr('Guardado', 'Saved'))
     await Promise.all([reload(), reloadProject()])
@@ -54,6 +58,11 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
     <>
       {title}
       <Notices list={list} total={total} onOpen={setOpen} />
+      {now.decoys && (
+        <div className="mb-12 mt-8">
+          <HoneypotComb total={total} decoys={now.decoys} visits={all.current} onOpen={setOpen} />
+        </div>
+      )}
       <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <Metrics label={periodOf(now)} list={metricsOf(now)} />
         <Goals goals={now.goals} on={goal} onPick={pick} onSettings={() => setSetting(true)} routes={now.routes?.length ?? 0} active={now.on} />
