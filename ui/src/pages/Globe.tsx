@@ -359,7 +359,7 @@ function draw(
   if (light) dots.forEach(glow)
   for (const d of dots) {
     if (!light) glow(d)
-    dot(d.x, d.y, d.r, `rgba(${d.color},${light ? 1 : 0.95})`)
+    dot(d.x, d.y, d.r, `rgba(${d.color},${colors.rest})`)
   }
 
   // levantar una curva es alejarla del centro del globo; de cerca el mapa es plano y ya no se levanta

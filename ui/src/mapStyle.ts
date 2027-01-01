@@ -13,6 +13,8 @@ export const NIGHT = {
   /** Qué tanto se ve el resplandor de un punto, y el camino de un vuelo */
   glow: 0.28,
   path: 0.3,
+  /** Los puntos de lo que ya llegó */
+  rest: 0.95,
   /** La punta de un vuelo; vacía, del color de su línea */
   tip: '#fff',
   halo: 'rgba(255,255,255,.2)',
@@ -52,8 +54,10 @@ export const DAY: typeof NIGHT = {
   good: '0,102,255',
   bad: '255,59,48',
   spark: '#fff',
-  glow: 0.28,
+  glow: 0.14,
   path: 0.65,
+  // suaves: lo fuerte es lo que va llegando
+  rest: 0.45,
   tip: '',
   halo: 'rgba(0,0,0,.28)',
   land: '#eaf3cf',
