@@ -392,7 +392,7 @@ function draw(
       if (a.seen) {
         const [x, y] = [a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part]
         dot(x, y, 7, `rgba(${color},.22)`)
-        dot(x, y, 2.6, '#fff')
+        dot(x, y, colors.tip ? 2.6 : 3.2, colors.tip || `rgb(${color})`)
       }
     } else if (points[STEPS]!.seen) {
       ctx.strokeStyle = `rgba(${color},${0.8 * (1 - gone)})`

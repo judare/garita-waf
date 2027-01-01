@@ -13,6 +13,8 @@ export const NIGHT = {
   /** Qué tanto se ve el resplandor de un punto, y el camino de un vuelo */
   glow: 0.28,
   path: 0.3,
+  /** La punta de un vuelo; vacía, del color de su línea */
+  tip: '#fff',
   /** El borde del servidor */
   ring: '',
   halo: 'rgba(255,255,255,.2)',
@@ -48,12 +50,13 @@ export const NIGHT = {
   plain: '#141f4a',
 }
 export const DAY: typeof NIGHT = {
-  // un azul hondo: uno más claro se pierde en el mar
-  good: '0,44,190',
+  // un azul más claro que el mar: así resalta sobre él
+  good: '125,222,255',
   bad: '255,59,48',
   spark: '#1d1d1f',
-  glow: 0.32,
-  path: 0.5,
+  glow: 0.28,
+  path: 0.65,
+  tip: '',
   ring: '#fff',
   halo: 'rgba(0,0,0,.14)',
   land: '#eaf3cf',
