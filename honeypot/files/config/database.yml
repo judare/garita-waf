@@ -1,0 +1,7 @@
+production:
+  adapter: mysql2
+  encoding: utf8mb4
+  host: 10.0.{{number net 20}}.{{number db_host 200 10}}
+  database: app_prod
+  username: app
+  password: {{key db 14}}

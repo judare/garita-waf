@@ -1,0 +1,1 @@
+{{zero}} {{commit}} {{who}} {{at}} +0000	commit (initial): {{message}}

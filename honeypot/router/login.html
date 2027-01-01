@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Home Gateway</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#eef2f6;color:#33404d;font:13px/1.5 Arial,Helvetica,sans-serif}
+header{background:#0b5cad;color:#fff;padding:18px 32px;display:flex;justify-content:space-between;align-items:center}header b{font-size:20px}header span{opacity:.8;font-size:12px}
+.box{width:380px;max-width:92vw;margin:80px auto 24px;background:#fff;border:1px solid #c9d4df;border-top:3px solid #0b5cad;padding:26px 30px}h1{font-size:16px;margin:0 0 18px}
+.r{display:flex;align-items:center;margin-bottom:12px}.r label{width:92px}.r input{flex:1;min-width:0;height:28px;border:1px solid #a9b8c6;padding:0 7px;font:inherit}
+.b{padding-left:92px}button{height:28px;padding:0 20px;border:1px solid #09498a;background:#0b5cad;color:#fff;font:inherit;cursor:pointer}.bad{color:#c21f1f;margin:0 0 12px}footer{text-align:center;color:#7d8b99;font-size:12px}
+</style>
+</head>
+<body>
+<header><b>GPON Home Gateway</b><span>Firmware V5.R020 &middot; f00dfeed</span></header>
+<div class="box"><h1>Login</h1>
+<!--wrong <p class="bad">Username or password error, please try again.</p>-->
+<form method="post"><input type="hidden" name="csrftoken" value="00000000feedface00000000feedface">
+<div class="r"><label for="u">Username:</label><input id="u" name="username" autocomplete="username" autofocus></div>
+<div class="r"><label for="p">Password:</label><input id="p" type="password" name="psd" autocomplete="current-password"></div>
+<div class="b"><button type="submit">Login</button></div></form></div>
+<footer>www.example.com</footer>
+<!--hint-->
+</body>
+</html>

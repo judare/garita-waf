@@ -19,6 +19,7 @@ export const EXAMPLES: Record<string, Example> = {
   'strict-files': { what: tr('Archivos que casi nunca se publican a propósito', 'Files that are almost never published on purpose'), example: 'GET /private.key' },
   'strict-scripts': { what: tr('Páginas de lenguajes que tal vez tu app no usa', 'Pages in languages your app may not use'), example: 'GET /index.action', cve: 'CVE-2017-5638 · Struts' },
   'strict-panels': { what: tr('Servicios internos que alguien pudo dejar abiertos', 'Internal services someone may have left open'), example: 'GET /solr/' },
+  'strict-deploy': { what: tr('Archivos con que se publica una app, que suelen traer llaves. Si tu app los sirve, no cuenta', 'Files used to ship an app, which often hold keys. If your app serves them, it does not count'), example: 'GET /vercel.json' },
   // archivos del servidor
   'dot-dot-slash': { what: tr('Suben de carpeta hasta leer archivos que no son de la app', 'They climb folders to read files outside the app'), example: '?file=../../../etc/hosts', cve: 'CVE-2021-41773 · Apache' },
   'sensitive-file': { what: tr('Piden los archivos con que se prueba si la falla existe', 'They ask for the files used to test whether the flaw exists'), example: '?file=/etc/passwd' },

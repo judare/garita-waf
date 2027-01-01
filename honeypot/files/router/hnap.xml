@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+<soap:Body>
+<GetDeviceSettingsResponse xmlns="http://purenetworks.com/HNAP1/">
+<GetDeviceSettingsResult>OK</GetDeviceSettingsResult>
+<Type>GatewayWithWiFi</Type>
+<DeviceName>Home Gateway</DeviceName>
+<ModelName>HG-{{number model 800 100}}</ModelName>
+<FirmwareVersion>1.0{{number firmware 9}}</FirmwareVersion>
+<SerialNumber>{{hex serial 12}}</SerialNumber>
+</GetDeviceSettingsResponse>
+</soap:Body>
+</soap:Envelope>

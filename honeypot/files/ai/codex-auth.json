@@ -1,0 +1,9 @@
+{
+  "OPENAI_API_KEY": "{{key openai 60 sk-proj-}}",
+  "tokens": {
+    "access_token": "{{key codex_access 60}}",
+    "refresh_token": "{{key codex_refresh 40 rt_}}",
+    "account_id": "{{hex codex_account 32}}"
+  },
+  "last_refresh": "2026-03-{{number codex_day 18 10}}T08:{{number codex_min 49 10}}:00Z"
+}

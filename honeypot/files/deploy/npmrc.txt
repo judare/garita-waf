@@ -1,0 +1,3 @@
+registry=https://npm.{{host}}/
+//npm.{{host}}/:_authToken={{key npm 30 npm_}}
+always-auth=true

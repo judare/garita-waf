@@ -1,0 +1,22 @@
+services:
+  app:
+    image: registry.{{host}}/app:{{hex build 7}}
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: mysql://app:{{key db 14}}@db:3306/app_prod
+      API_KEY: {{key api 26}}
+    depends_on:
+      - db
+  db:
+    image: mysql:{{mysql}}
+    environment:
+      MYSQL_DATABASE: app_prod
+      MYSQL_USER: app
+      MYSQL_PASSWORD: {{key db 14}}
+    volumes:
+      - data:/var/lib/mysql
+volumes:
+  data:

@@ -1,0 +1,7 @@
+{{commit}}	refs/heads/dev
+{{commit}}	refs/heads/main
+{{commit}}	refs/heads/staging
+{{commit}}	refs/remotes/origin/dev
+{{commit}}	refs/remotes/origin/main
+{{commit}}	refs/remotes/origin/staging
+{{stash}}	refs/stash

@@ -1,0 +1,45 @@
+{
+  "version": 4,
+  "terraform_version": "1.9.8",
+  "serial": {{number serial 300 20}},
+  "lineage": "{{hex lineage 8}}-{{hex lineage_b 4}}-4{{hex lineage_c 3}}-a{{hex lineage_d 3}}-{{hex lineage_e 12}}",
+  "outputs": {
+    "db_password": { "value": "{{key db 14}}", "type": "string", "sensitive": true }
+  },
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "main",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "schema_version": 2,
+          "attributes": {
+            "address": "app-prod.{{hex rds 12}}.us-east-1.rds.amazonaws.com",
+            "engine": "mysql",
+            "username": "app",
+            "password": "{{key db 14}}"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_iam_access_key",
+      "name": "deploy",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "{{key aws 10 AKIA}}",
+            "secret": "{{key aws_secret 34}}",
+            "status": "Active",
+            "user": "deploy"
+          }
+        }
+      ]
+    }
+  ]
+}

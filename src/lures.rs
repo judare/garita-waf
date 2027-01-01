@@ -6,6 +6,7 @@ use crate::decoy::{
     Ask, CONSOLE, DOCS, FILE, Fake, GRAPHIQL, HTML, JSON, Seed, TEXT, env, fake, fill, listing_of,
     passwd, secrets_of, shell, users,
 };
+use crate::templates::named;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
@@ -131,6 +132,8 @@ struct Repo {
     /// Ruta, dónde está su contenido y si se ejecuta
     files: Vec<(&'static str, usize, bool)>,
     head: String,
+    /// Lo guardado sin confirmar: trae otro commit por debajo, como el de verdad
+    stash: String,
     who: String,
     at: u64,
 }
@@ -140,15 +143,10 @@ const MESSAGE: &str = "Add production settings";
 impl Repo {
     /// Con sus objetos de verdad: quien lo baja con una herramienta arma el proyecto, y con él las llaves señuelo.
     fn new(ask: &Ask, seed: &Seed) -> Self {
-        let (secrets, more) = secrets_of(ask, seed);
         let env = env(ask, seed);
-        let settings = format!("{secrets:#}\n");
-        let deploy = "#!/bin/sh\nset -e\n. ./.env.production\nnpm ci --omit=dev\nnpx prisma migrate deploy\npm2 reload app\n";
-        let readme = format!(
-            "# app\n\nBackend for https://{}\n\n    cp .env.production .env\n    npm start\n\n<!-- {} -->\n",
-            ask.host,
-            seed.riddle().text
-        );
+        let settings = named("config/settings.json").give(ask, seed);
+        let text = |name: &str| named(name).give(ask, seed).body;
+        let (readme, deploy) = (text("git/README.md"), text("git/deploy.sh"));
         let mut objects = vec![];
         let mut add = |kind, data: Vec<u8>, keys| {
             let mut hash = Sha1::new();
@@ -164,9 +162,9 @@ impl Repo {
             id
         };
         let secret = add("blob", env.body, env.keys);
-        let readme = add("blob", readme.into(), vec![]);
-        let config = add("blob", settings.into(), more);
-        let deploy = add("blob", deploy.into(), vec![]);
+        let readme = add("blob", readme, vec![]);
+        let config = add("blob", settings.body, settings.keys);
+        let deploy = add("blob", deploy, vec![]);
         let tree = |list: &[(&str, &str, &str)]| {
             let mut out = vec![];
             for (mode, name, id) in list {
@@ -197,6 +195,16 @@ impl Repo {
             "tree {root}\nauthor {who} {at} +0000\ncommitter {who} {at} +0000\n\n{MESSAGE}\n"
         );
         let head = add("commit", commit.into(), vec![]);
+        let of = |parents: &str, what: &str| {
+            format!(
+                "tree {root}\n{parents}author {who} {at} +0000\ncommitter {who} {at} +0000\n\n{what} on main: {} {MESSAGE}\n",
+                &head[..7]
+            )
+        };
+        let staged = of(&format!("parent {head}\n"), "index");
+        let staged = add("commit", staged.into(), vec![]);
+        let saved = of(&format!("parent {head}\nparent {staged}\n"), "WIP");
+        let stash = add("commit", saved.into(), vec![]);
         Self {
             objects,
             files: vec![
@@ -206,6 +214,7 @@ impl Repo {
                 ("deploy.sh", 3, true),
             ],
             head,
+            stash,
             who,
             at,
         }
@@ -278,15 +287,26 @@ pub fn git(ask: &Ask, seed: &Seed) -> Option<Fake> {
         f.keys = object.keys.clone();
         return Some(f);
     }
-    if inside.contains("stash") {
-        return None;
+    let (zero, at) = ("0".repeat(40), repo.at.to_string());
+    let of = |name: &str| {
+        let more = [
+            ("commit", head.as_str()),
+            ("short", &head[..7]),
+            ("stash", &repo.stash),
+            ("who", &repo.who),
+            ("at", &at),
+            ("zero", &zero),
+            ("message", MESSAGE),
+        ];
+        Some(named(name).with(ask, seed, &more))
+    };
+    match inside {
+        "refs/stash" => return say(format!("{}\n", repo.stash)),
+        "logs/refs/stash" => return of("git/stash-log.txt"),
+        _ => {}
     }
     if inside.starts_with("logs/") {
-        let zero = "0".repeat(40);
-        return say(format!(
-            "{zero} {head} {} {} +0000\tcommit (initial): {MESSAGE}\n",
-            repo.who, repo.at
-        ));
+        return of("git/log.txt");
     }
     if ["refs/heads/", "refs/remotes/origin/"]
         .iter()
@@ -301,48 +321,46 @@ pub fn git(ask: &Ask, seed: &Seed) -> Option<Fake> {
                 ask,
                 seed,
                 &[
-                    "../", "HEAD", "config", "description", "index", "info/", "logs/", "objects/",
-                    "packed-refs", "refs/",
+                    "../",
+                    "HEAD",
+                    "config",
+                    "description",
+                    "index",
+                    "info/",
+                    "logs/",
+                    "objects/",
+                    "packed-refs",
+                    "refs/",
                 ],
             )
             .into(),
         ),
         // sin salto de más: así es el de verdad
         "head" => say("ref: refs/heads/main\n".into()),
-        "config" => {
-            let token = seed.key("git", "", 28);
-            let mut f = say(format!(
-                "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = https://deploy:{token}@git.{}/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
-                ask.host
-            ))?;
-            f.keys = vec![token];
-            Some(f)
-        }
+        "config" | "config.bak" | "config.old" | "config~" => of("git/config.txt"),
         "index" => give(FILE, repo.index()),
         "orig_head" => say(format!("{head}\n")),
-        "packed-refs" => say(format!(
-            "# pack-refs with: peeled fully-peeled sorted \n{head} refs/remotes/origin/main\n"
-        )),
-        "info/refs" => say(format!(
-            "{head}\trefs/heads/main\n{head}\trefs/remotes/origin/main\n"
-        )),
-        "fetch_head" => say(format!(
-            "{head}\t\tbranch 'main' of https://git.{}/app\n",
-            ask.host
-        )),
+        "packed-refs" => of("git/packed-refs.txt"),
+        "info/refs" => of("git/info-refs.txt"),
+        "fetch_head" => of("git/fetch-head.txt"),
         "commit_editmsg" => say(format!("{MESSAGE}\n")),
-        "description" => say(
-            "Unnamed repository; edit this file 'description' to name the repository.\n".into(),
-        ),
-        "info/exclude" => say(
-            "# git ls-files --others --exclude-from=.git/info/exclude\n# Lines that start with '#' are comments.\n".into(),
-        ),
+        "description" => of("git/description.txt"),
+        "info/exclude" => of("git/exclude.txt"),
         _ => None,
     }
 }
 
 fn branch(name: &str) -> bool {
-    ["main", "master"].contains(&name)
+    [
+        "main",
+        "master",
+        "dev",
+        "develop",
+        "development",
+        "staging",
+        "production",
+    ]
+    .contains(&name)
 }
 
 // --- Consolas escondidas
@@ -746,73 +764,50 @@ fn mcp(ask: &Ask, seed: &Seed) -> Fake {
     }
 }
 
-// --- Llaves de Google, y lo que queda de un despliegue
+// --- Routers, VPN y correo
 
-pub fn google(ask: &Ask, seed: &Seed) -> Option<Fake> {
-    let file = ask.path.rsplit('/').next().unwrap_or("");
-    let project = format!("app-prod-{}", seed.number("project", 900_000) + 100_000);
-    if file.starts_with("firebase") && file.contains("config") {
-        let key = seed.key("firebase", "AIzaSy", 27);
-        let value = json!({ "apiKey": key, "authDomain": format!("{project}.firebaseapp.com"), "projectId": project, "storageBucket": format!("{project}.appspot.com"), "messagingSenderId": (100_000_000_000 + seed.number("sender", 800_000_000_000)).to_string() });
-        let mut f = fake("google", "secrets", JSON, format!("{value:#}\n"));
-        f.keys = vec![key];
-        return Some(f);
-    }
-    let named = file.replace(['-', '_'], "");
-    let ours = [
-        "serviceaccount",
-        "firebaseadmin",
-        "gcp",
-        "googlecredentials",
-        "applicationdefault",
-    ];
-    if !file.ends_with(".json") || !ours.iter().any(|w| named.contains(w)) {
-        return None;
-    }
-    let key = seed.key("gcp", "", 58);
-    let mut pem = format!("-----BEGIN {} KEY-----\n{key}\n", "PRIVATE");
-    for n in 0..24 {
-        let _ = writeln!(pem, "{}", seed.mixed(&format!("gcp {n}"), 64));
-    }
-    let _ = writeln!(
-        pem,
-        "{}==\n-----END {} KEY-----",
-        seed.mixed("gcp end", 22),
-        "PRIVATE"
-    );
-    let mail = format!("deploy@{project}.iam.gserviceaccount.com");
-    let value = json!({ "type": "service_account", "project_id": project, "private_key_id": seed.hex("gcp id", 40), "private_key": pem, "client_email": mail, "client_id": (100_000_000_000 + seed.number("client", 800_000_000_000)).to_string(), "token_uri": "https://oauth2.googleapis.com/token" });
-    let mut f = fake("google", "secrets", JSON, format!("{value:#}\n"));
-    f.keys = vec![key];
-    Some(f)
-}
+/// Las del correo, entre las de `vpn`.
+pub const MAIL: [&str; 6] = [
+    "/owa",
+    "/ecp/",
+    "/autodiscover",
+    "/microsoft-server-activesync",
+    "/exchange",
+    "/mapi/",
+];
 
-pub fn deploy(ask: &Ask, seed: &Seed) -> Option<Fake> {
-    let file = ask.path.rsplit('/').next().unwrap_or("");
-    if file == ".npmrc" {
-        let key = seed.key("npm", "", 30);
-        let text = format!(
-            "registry=https://npm.{0}/\n//npm.{0}/:_authToken=npm_{key}\nalways-auth=true\n",
-            ask.host
-        );
-        let mut f = fake("npmrc", "secrets", TEXT, text);
-        f.keys = vec![key];
-        return Some(f);
+/// ¿Es la entrada de un equipo de red? El señuelo que la imita. Un `+` de la ruta llega aquí como espacio.
+pub fn device(path: &str) -> Option<&'static str> {
+    let has = |all: &[&str]| all.iter().any(|w| path.contains(w));
+    if has(&MAIL)
+        || has(&[
+            "/remote/login",
+            "/remote/fgt_lang",
+            "/sslvpn",
+            "cscoe",
+            "/dana-na",
+            "/dana-cached",
+            "/global-protect",
+            "/vpn/js/",
+            "/rdweb",
+            "/citrix/",
+        ])
+    {
+        Some("vpn")
+    } else if has(&[
+        "/boaform",
+        "/gponform",
+        "/goform/",
+        "/setup.cgi",
+        "/cgi-bin",
+        "/portal/redlion",
+        "/webpages/login.html",
+        "/weblogin.cgi",
+    ]) {
+        Some("router")
+    } else {
+        None
     }
-    let yaml = file.ends_with(".yml") || file.ends_with(".yaml");
-    if !yaml || !file.starts_with("docker-compose") && !file.starts_with("compose.") {
-        return None;
-    }
-    let (db, api) = (seed.key("db", "", 14), seed.key("api", "", 26));
-    let text = format!(
-        "services:\n  app:\n    image: registry.{}/app:{}\n    restart: always\n    ports:\n      - \"3000:3000\"\n    environment:\n      NODE_ENV: production\n      DATABASE_URL: mysql://app:{db}@db:3306/app_prod\n      API_KEY: {api}\n    depends_on:\n      - db\n  db:\n    image: mysql:8.0.{}\n    environment:\n      MYSQL_DATABASE: app_prod\n      MYSQL_USER: app\n      MYSQL_PASSWORD: {db}\n    volumes:\n      - data:/var/lib/mysql\nvolumes:\n  data:\n",
-        ask.host,
-        seed.hex("build", 7),
-        28 + seed.number("mysql v", 12),
-    );
-    let mut f = fake("compose", "secrets", TEXT, text);
-    f.keys = vec![db, api];
-    Some(f)
 }
 
 #[cfg(test)]
@@ -860,7 +855,11 @@ mod tests {
         let env = object(&hex(&index[52..72]));
         assert!(env.0.contains("AKIA") && !env.1.is_empty());
         assert_eq!(get("/.git/objects/ab/cdef").status, 404);
-        assert_eq!(get("/.git/refs/stash").status, 404);
+        // y lo guardado aparte, con sus dos padres
+        let saved = object(said(&get("/.git/refs/stash")).trim()).0;
+        assert!(saved.contains("WIP on main") && saved.matches("\nparent ").count() == 2);
+        assert!(saved.contains(head.trim()) && said(&get("/.git/refs/heads/staging")) == head);
+        assert_eq!(said(&get("/.git/config.bak")), said(&get("/.git/config")));
     }
 
     #[test]

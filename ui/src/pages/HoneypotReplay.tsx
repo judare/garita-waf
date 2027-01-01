@@ -5,6 +5,13 @@ import grafana from '../../../honeypot/grafana/login.html?raw'
 import jenkins from '../../../honeypot/jenkins/login.html?raw'
 import pmaHome from '../../../honeypot/phpmyadmin/home.html?raw'
 import pmaLogin from '../../../honeypot/phpmyadmin/login.html?raw'
+import cisco from '../../../honeypot/vpn/cisco.html?raw'
+import fortinet from '../../../honeypot/vpn/fortinet.html?raw'
+import inbox from '../../../honeypot/vpn/inbox.html?raw'
+import outlook from '../../../honeypot/vpn/outlook.html?raw'
+import portal from '../../../honeypot/vpn/portal.html?raw'
+import routerLogin from '../../../honeypot/router/login.html?raw'
+import routerHome from '../../../honeypot/router/status.html?raw'
 import wpHome from '../../../honeypot/wordpress/dashboard.html?raw'
 import wpLogin from '../../../honeypot/wordpress/login.html?raw'
 import { plural } from '../format'
@@ -36,9 +43,9 @@ type Step = {
 type Page = { html: string; /** De `honeypot/`: se puede llenar. Lo demás puede traer texto del atacante */ ours: boolean }
 type Peek = { s: Step; x: number; y: number }
 
-const LOGINS = ['wordpress', 'phpmyadmin', 'admin']
+const LOGINS = ['wordpress', 'phpmyadmin', 'admin', 'router', 'vpn']
 /** Lo que lleva una llave señuelo */
-const TAKEN = ['env', 'aws', 'google', 'npmrc', 'compose', 'config', 'settings', 'ssh']
+const TAKEN = ['env', 'aws', 'google', 'npmrc', 'compose', 'config', 'settings', 'ssh', 'sftp', 'terraform', 'assistant']
 const SECRET = /key|secret|passw|token/i
 const HTML = /^\s*<(!doctype|html)/i
 /** Con cientos de solicitudes, todo va más rápido: nadie ve un video de diez minutos */
@@ -60,7 +67,10 @@ const given = (reply: string) => {
 }
 const field = (r: Asked, names: RegExp) => bodyOf(r.body ?? '').fields?.find(([name]) => names.test(name))?.[1] ?? ''
 
-const PAGES: [RegExp, string, string][] = [[/jenkins/, jenkins, adminHome], [/grafana/, grafana, adminHome], [/phpmyadmin|pma/, pmaLogin, pmaHome], [/wp-|wordpress/, wpLogin, wpHome], [/./, adminLogin, adminHome]]
+const PAGES: [RegExp, string, string][] = [[/jenkins/, jenkins, adminHome], [/grafana/, grafana, adminHome], [/phpmyadmin|pma/, pmaLogin, pmaHome], [/wp-|wordpress/, wpLogin, wpHome],
+  // las mismas de `lures::device`
+  [/\/(owa|ecp\/|autodiscover|microsoft-server-activesync|exchange|mapi\/)/i, outlook, inbox], [/\/remote\/|\/sslvpn/i, fortinet, portal], [/cscoe|\/dana-|\/global-protect|\/vpn\/js|\/rdweb|\/citrix/i, cisco, portal], [/\/(boaform|gponform|goform|setup\.cgi|cgi-bin|portal\/redlion|webpages\/login|weblogin)/i, routerLogin, routerHome],
+  [/./, adminLogin, adminHome]]
 /** La página falsa de `honeypot/`, sin código y con el aviso de clave errada listo para salir. */
 function pageOf(r: Asked, host: string) {
   const [, login, home] = PAGES.find(([name]) => name.test(r.url))!
@@ -92,7 +102,7 @@ function stepsOf(v: Full, host: string): Step[] {
     if (r.command) s.label = tr('Cree que corre comandos', 'It thinks it is running commands')
     else if (login && r.method === 'POST') {
       s.user = field(r, /^(log|user|username|pma_username|j_username|email)$/)
-      s.pass = dots(field(r, /^(pwd|pass|password|pma_password|j_password)$/))
+      s.pass = dots(field(r, /^(pwd|pass|password|pma_password|j_password|psd|credential)$/))
       s.label = tr(`Prueba claves: ${++tries} de ${all}`, `Trying passwords: ${tries} of ${all}`)
     } else if (login) s.label = tr(`Encuentra ${low(replyName(r.reply))}`, `Finds ${low(replyName(r.reply))}`)
     else if (r.reply === 'inside') s.label = tr('Cree que entró', 'It thinks it got in')

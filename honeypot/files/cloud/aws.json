@@ -1,0 +1,6 @@
+{
+  "accessKeyId": "{{key aws 10 AKIA}}",
+  "secretAccessKey": "{{key aws_secret 34}}",
+  "region": "us-east-1",
+  "bucket": "{{hex bucket 6}}-backups"
+}

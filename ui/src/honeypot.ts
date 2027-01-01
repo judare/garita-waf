@@ -94,6 +94,7 @@ export const GOALS: Record<string, string> = {
   admin: tr('Entrar al panel', 'Getting into the admin panel'),
   api: tr('Conocer la API', 'Mapping the API'),
   ai: tr('Usar tu IA', 'Using your AI'),
+  network: tr('Entrar a tu red', 'Getting into your network'),
 }
 export const goalName = (id: string) => GOALS[id] ?? id
 /** Lo que más buscó, primero. */
@@ -104,6 +105,15 @@ const REPLIES: Record<string, string> = {
   google: tr('Una llave de Google falsa', 'A fake Google key'),
   npmrc: tr('Un .npmrc con un token señuelo', 'An .npmrc with a decoy token'),
   compose: tr('Un docker-compose con claves señuelo', 'A docker-compose with decoy passwords'),
+  hosting: tr('Un archivo de despliegue falso', 'A fake deploy file'),
+  package: tr('Un package.json inventado', 'A made-up package.json'),
+  sftp: tr('Una clave de despliegue señuelo', 'A decoy deploy password'),
+  terraform: tr('Un Terraform falso con llaves señuelo', 'A fake Terraform with decoy keys'),
+  assistant: tr('Los ajustes de un asistente de IA, con llaves señuelo', 'AI assistant settings with decoy keys'),
+  n8n: tr('Un n8n falso', 'A fake n8n'),
+  router: tr('La entrada de un router falso', 'A fake router login'),
+  device: tr('La ficha de un router falso', 'The details of a fake router'),
+  vpn: tr('La entrada de una VPN o un correo falsos', 'A fake VPN or mail login'),
   actuator: tr('Un Spring Actuator falso', 'A fake Spring Actuator'),
   openapi: tr('Una API que no existe', 'An API that does not exist'),
   graphql: tr('Un GraphQL falso con usuarios inventados', 'A fake GraphQL with made-up users'),
@@ -144,10 +154,10 @@ export const replyName = (id: string) => REPLIES[id] ?? id
 export const DECOYS: Record<string, [string, string]> = {
   env: ['.env', tr('Con llaves que avisan si alguien las usa', 'With keys that warn if anyone uses them')],
   git: ['Git', tr('Un repositorio completo: se puede bajar', 'A whole repository: it can be downloaded')],
-  cloud: ['AWS, Google, Firebase', tr('Credenciales falsas', 'Fake credentials')],
+  cloud: ['AWS, Google, Terraform', tr('Credenciales falsas', 'Fake credentials')],
   ssh: ['SSH', tr('Una llave privada falsa', 'A fake private key')],
-  config: [tr('Configuración', 'Config'), 'wp-config, application.yml, appsettings'],
-  deploy: ['npm, Docker', '.npmrc, docker-compose.yml'],
+  config: [tr('Configuración', 'Config'), 'wp-config, config.js, appsettings'],
+  deploy: ['npm, Docker, Vercel', '.npmrc, docker-compose.yml, vercel.json'],
   actuator: ['Spring Actuator', '/actuator/env, heapdump'],
   openapi: ['Swagger', tr('Un mapa que lleva a otros señuelos', 'A map leading to other decoys')],
   graphql: ['GraphQL', tr('Con esquema y usuarios inventados', 'With a made-up schema and users')],
@@ -160,6 +170,9 @@ export const DECOYS: Record<string, [string, string]> = {
   shell: [tr('Comandos', 'Commands'), tr('La salida de lo que intentan correr', 'The output of what they try to run')],
   webshell: ['Webshell', tr('La consola que buscan de otro ataque', 'The console they look for from another attack')],
   upload: [tr('Subidas', 'Uploads'), tr('Dice que su archivo quedó', 'Says their file was uploaded')],
+  router: [tr('Routers y cámaras', 'Routers and cameras'), '/boaform, /GponForm, /cgi-bin'],
+  vpn: [tr('VPN y correo', 'VPN and mail'), 'Fortinet, Cisco, Outlook'],
+  ai: [tr('Asistentes de IA', 'AI assistants'), 'Claude, Codex, Cursor, n8n'],
 }
 
 /** Qué hace cada uno, en una o dos frases. */
@@ -182,6 +195,9 @@ export const DOES: Record<string, string> = {
   shell: tr('Contesta lo que habría salido del comando que intentan correr. No corre nada.', 'Answers what the command they try to run would have printed. Nothing is run.'),
   webshell: tr('Muestra la consola que otro atacante habría dejado. Recibe comandos y no corre ninguno.', 'Shows the console another attacker would have left behind. It takes commands and runs none.'),
   upload: tr('Dice que el archivo quedó subido y da su dirección. No guarda nada.', 'Says the file was uploaded and gives its address. Nothing is kept.'),
+  router: tr('Muestra la entrada de un router casero. Tras varias claves parece que entran, y adentro no hay nada de verdad.', 'Shows a home router login. After a few passwords they seem to get in, and nothing inside is real.'),
+  vpn: tr('Muestra la entrada de una VPN o de un correo de empresa. Las claves que prueban quedan anotadas y no abren nada.', 'Shows a company VPN or mail login. The passwords they try are noted down and open nothing.'),
+  ai: tr('Entrega los ajustes de un asistente de IA, con llaves que no abren nada. Si alguien usa una, Garita lo bloquea y te avisa.', 'Hands out AI assistant settings, with keys that open nothing. If anyone uses one, Garita blocks them and alerts you.'),
 }
 
 /** El ataque que atrapa cada uno: lo que se busca con la petición de muestra. */
@@ -204,6 +220,9 @@ export const ATTACKS: Record<string, string> = {
   shell: tr('Mete un comando en un campo para que el servidor lo corra.', 'Slips a command into a field so the server runs it.'),
   webshell: tr('Busca una consola que otro atacante haya dejado, para entrar por ahí.', 'Looks for a console another attacker left behind, to get in through it.'),
   upload: tr('Sube un archivo PHP que luego le deja correr comandos.', 'Uploads a PHP file that later lets it run commands.'),
+  router: tr('Prueba la clave de fábrica de un router, para sumarlo a una red de bots.', 'Tries the factory password of a router, to add it to a botnet.'),
+  vpn: tr('Busca la VPN de la empresa, para entrar a la red con una clave robada o una falla vieja.', 'Looks for the company VPN, to get into the network with a stolen password or an old flaw.'),
+  ai: tr('Busca los ajustes de un asistente de IA que quedaron publicados, para robar sus llaves.', 'Looks for AI assistant settings left public, to steal their keys.'),
 }
 
 const plain = (text: string) => {

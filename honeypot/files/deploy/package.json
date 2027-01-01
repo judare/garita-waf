@@ -1,0 +1,16 @@
+{
+  "name": "app",
+  "version": "2.{{number minor 30}}.{{number patch 9}}",
+  "private": true,
+  "scripts": {
+    "start": "node dist/server.js",
+    "build": "tsc -p .",
+    "migrate": "DATABASE_URL=mysql://app:{{key db 14}}@10.0.{{number net 20}}.{{number db_host 200 10}}:3306/app_prod prisma migrate deploy",
+    "deploy": "./deploy.sh"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.4.1",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

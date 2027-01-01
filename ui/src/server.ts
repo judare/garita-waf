@@ -141,6 +141,7 @@ const EN: Record<string, string> = {
   'Cualquier archivo o carpeta que empiece por punto': 'Any file or folder starting with a dot',
   'Configuraciones, registros, llaves y comprimidos: .yml, .log, .key, .zip': 'Settings, logs, keys and archives: .yml, .log, .key, .zip',
   'Programas y páginas de otros lenguajes: .sh, .py, .pl, .do, .action': 'Programs and pages in other languages: .sh, .py, .pl, .do, .action',
+  'Archivos de despliegue y llaves: vercel.json, netlify.toml, auth.json': 'Deploy files and keys: vercel.json, netlify.toml, auth.json',
   'Paneles y servicios: Solr, Jenkins, WordPress, GraphiQL, Elasticsearch': 'Panels and services: Solr, Jenkins, WordPress, GraphiQL, Elasticsearch',
   'Tus rutas trampa': 'Your trap routes',
   'Escribe cada ruta así: /api/v1/admin/export, o /viejo/* para una carpeta': 'Write each route like this: /api/v1/admin/export, or /old/* for a folder',

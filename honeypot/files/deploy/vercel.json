@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "regions": ["iad1"],
+  "env": {
+    "NODE_ENV": "production",
+    "DATABASE_URL": "mysql://app:{{key db 14}}@10.0.{{number net 20}}.{{number db_host 200 10}}:3306/app_prod",
+    "API_KEY": "{{key api 26}}"
+  },
+  "crons": [{ "path": "/api/internal/users", "schedule": "0 5 * * *" }],
+  "rewrites": [
+    { "source": "/backoffice/:path*", "destination": "/admin/login" },
+    { "source": "/export", "destination": "/api/admin/export" }
+  ]
+}

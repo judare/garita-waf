@@ -6,8 +6,9 @@
 //! - Ningún dato es de verdad.
 //!
 //! Las páginas están en `honeypot/`, en HTML: se abren con el navegador y se cambian sin tocar esto (`honeypot/README.md`).
+//! Los archivos que se roban, en `honeypot/files/` (`templates.rs`).
 
-use crate::{honeypot::Bite, lures, rules, wire::sha256};
+use crate::{honeypot::Bite, lures, rules, templates, wire::sha256};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -32,6 +33,13 @@ const JENKINS: &str = page!("jenkins/login");
 const GRAFANA: &str = page!("grafana/login");
 const ADMIN: &str = page!("admin/login");
 const ADMIN_IN: &str = page!("admin/dashboard");
+const ROUTER: &str = page!("router/login");
+const ROUTER_IN: &str = page!("router/status");
+const FORTINET: &str = page!("vpn/fortinet");
+const CISCO: &str = page!("vpn/cisco");
+const VPN_IN: &str = page!("vpn/portal");
+const OUTLOOK: &str = page!("vpn/outlook");
+const OUTLOOK_IN: &str = page!("vpn/inbox");
 const PHPINFO: &str = page!("php/phpinfo");
 const SQL_ERROR: &str = page!("php/mysql-error");
 const ERROR: &str = page!("nginx/404");
@@ -95,7 +103,7 @@ impl Seed {
         format!("{before}{}{}", self.mark, self.mixed(what, after))
     }
 
-    fn mysql(&self) -> String {
+    pub fn mysql(&self) -> String {
         format!("8.0.{}", 28 + self.number("mysql v", 12))
     }
 
@@ -236,7 +244,7 @@ pub struct Fake {
 }
 
 /// Los señuelos que un proyecto puede apagar (`AppSettings::decoys_off`).
-pub const TYPES: [&str; 18] = [
+pub const TYPES: [&str; 21] = [
     "env",
     "git",
     "cloud",
@@ -255,6 +263,9 @@ pub const TYPES: [&str; 18] = [
     "shell",
     "webshell",
     "upload",
+    "router",
+    "vpn",
+    "ai",
 ];
 
 /// De qué señuelo es una respuesta, por su nombre.
@@ -491,6 +502,8 @@ impl<'a> Ask<'a> {
                 "passwd",
                 "pma_password",
                 "psw",
+                "psd",
+                "credential",
             ]
             .contains(&k.as_str())
         };
@@ -716,24 +729,23 @@ fn bait(ask: &Ask, seed: &Seed) -> Option<Fake> {
     if ask.has(&["/.git/"]) || ask.ends(&["/.git"]) {
         return Some(git(ask, seed));
     }
-    if let Some(f) = lures::google(ask, seed).or_else(|| lures::deploy(ask, seed)) {
-        return Some(f);
+    // lo que también podría ser de la app, solo si ella no lo usa
+    let free = ask.bite.bait || !ask.bite.own;
+    if let Some(file) = templates::find(&ask.path).filter(|f| free || !f.maybe) {
+        return Some(file.give(ask, seed));
+    }
+    if let Some(name) = lures::device(&ask.path) {
+        return Some(login(ask, seed, name, "network"));
     }
     if ask.has(&["/actuator"]) {
         return Some(lures::actuator(ask, seed));
     }
     // puesta por el proyecto, o que su app no usa
-    if let Some(what) = lures::api(&ask.path).filter(|_| ask.bite.bait || !ask.bite.own) {
+    if let Some(what) = lures::api(&ask.path).filter(|_| free) {
         return Some(lures::answer(what, ask, seed));
     }
     if ask.has(&["/.aws", "credentials", "/.s3cfg", "/.boto"]) {
-        let (id, secret) = (seed.key("aws", "AKIA", 10), seed.key("aws secret", "", 34));
-        let text = format!(
-            "[default]\naws_access_key_id = {id}\naws_secret_access_key = {secret}\nregion = us-east-1\n"
-        );
-        let mut f = fake("aws", "secrets", TEXT, text);
-        f.keys = vec![id, secret];
-        return Some(f);
+        return Some(templates::named("cloud/aws-credentials.txt").give(ask, seed));
     }
     if ask.has(&["id_rsa", "id_ed25519", "id_dsa", ".pem"]) || ask.ends(&[".key"]) {
         let mut text = format!("-----BEGIN {} PRIVATE KEY-----\n", "OPENSSH");
@@ -748,22 +760,8 @@ fn bait(ask: &Ask, seed: &Seed) -> Option<Fake> {
         );
         return Some(fake("ssh", "secrets", FILE, text));
     }
-    if ask.has(&[
-        "wp-config",
-        "config.php",
-        "configuration.php",
-        "settings.py",
-        "database.yml",
-        "config.inc",
-    ]) {
-        let (pass, salt) = (seed.key("db", "", 14), seed.mixed("salt", 64));
-        let text = format!(
-            "<?php\n// {}\ndefine( 'DB_NAME', 'app_prod' );\ndefine( 'DB_USER', 'app' );\ndefine( 'DB_PASSWORD', '{pass}' );\ndefine( 'DB_HOST', '127.0.0.1' );\ndefine( 'AUTH_KEY', '{salt}' );\n$table_prefix = 'wp_';\n",
-            ask.host
-        );
-        let mut f = fake("config", "secrets", TEXT, text);
-        f.keys = vec![pass];
-        return Some(f);
+    if ask.has(&["wp-config", "config.php", "configuration.php", "config.inc"]) {
+        return Some(templates::named("config/wp-config.txt").give(ask, seed));
     }
     if ask.has(&["phpinfo", "/info.php", "/test.php", "/i.php"]) {
         return Some(phpinfo(ask, seed));
@@ -972,60 +970,25 @@ fn database(ask: &Ask, seed: &Seed) -> Fake {
 }
 
 pub fn env(ask: &Ask, seed: &Seed) -> Fake {
-    let host = ask.host;
-    let (db, api, admin) = (
-        seed.key("db", "", 14),
-        seed.key("api", "", 26),
-        seed.key("admin", "", 8),
-    );
-    let (id, secret) = (seed.key("aws", "AKIA", 10), seed.key("aws secret", "", 34));
-    let text = format!(
-        "APP_NAME=app\nAPP_ENV=production\nAPP_KEY=base64:{}=\nAPP_DEBUG=false\nAPP_URL=https://{host}\n\nDB_CONNECTION=mysql\nDB_HOST=10.0.{}.{}\nDB_PORT=3306\nDB_DATABASE=app_prod\nDB_USERNAME=app\nDB_PASSWORD={db}\n\nREDIS_HOST=127.0.0.1\nREDIS_PORT=6379\n\nAPI_KEY={api}\nADMIN_EMAIL=admin@{host}\nADMIN_PASSWORD={admin}\n\nAWS_ACCESS_KEY_ID={id}\nAWS_SECRET_ACCESS_KEY={secret}\nAWS_DEFAULT_REGION=us-east-1\nAWS_BUCKET={}-backups\n\n# {}\n",
-        seed.mixed("app", 43),
-        seed.number("net", 20),
-        10 + seed.number("db host", 200),
-        seed.hex("bucket", 6),
-        seed.riddle().text,
-    );
-    let mut f = fake("env", "secrets", TEXT, text);
-    f.keys = vec![db, api, admin, id, secret];
-    f
+    templates::named("env/env.txt").give(ask, seed)
 }
 
 /// Unos ajustes con dos llaves señuelo: la de la base y la de la API.
 pub fn secrets_of(ask: &Ask, seed: &Seed) -> (Value, Vec<String>) {
-    let (db, api) = (seed.key("db", "", 14), seed.key("api", "", 26));
-    let value = json!({
-        "env": "production",
-        "url": format!("https://{}", ask.host),
-        "database": { "host": format!("10.0.{}.{}", seed.number("net", 20), 10 + seed.number("db host", 200)), "user": "app", "password": db },
-        "apiKey": api,
-        "build": seed.hex("build", 7),
-    });
-    (value, vec![db, api])
+    let f = templates::named("config/settings.json").give(ask, seed);
+    (serde_json::from_slice(&f.body).unwrap_or_default(), f.keys)
 }
 
+/// En el formato que dice su nombre: un `.yml` con JSON se delata.
 fn settings(ask: &Ask, seed: &Seed) -> Fake {
-    let (value, keys) = secrets_of(ask, seed);
-    // en el formato que dice su nombre: un `.yml` con JSON se delata
-    let (kind, text) = if ask.ends(&[".yml", ".yaml"]) {
-        (TEXT, lures::yaml(&value))
+    let name = if ask.ends(&[".yml", ".yaml"]) {
+        "config/settings.yml"
     } else if ask.ends(&[".properties"]) {
-        let of = |a: &str| text(&value["database"][a]).to_string();
-        let text = format!(
-            "spring.profiles.active=production\nspring.datasource.url=jdbc:mysql://{}:3306/app_prod\nspring.datasource.username={}\nspring.datasource.password={}\napp.api-key={}\n",
-            of("host"),
-            of("user"),
-            of("password"),
-            text(&value["apiKey"])
-        );
-        (TEXT, text)
+        "config/settings.properties"
     } else {
-        (JSON, value.to_string())
+        "config/settings.json"
     };
-    let mut f = fake("settings", "secrets", kind, text);
-    f.keys = keys;
-    f
+    templates::named(name).give(ask, seed)
 }
 
 fn git(ask: &Ask, seed: &Seed) -> Fake {
@@ -1113,7 +1076,15 @@ fn wordpress(ask: &Ask, seed: &Seed) -> Fake {
 /// Una entrada que siempre dice que no, hasta que después de varias parece que sí.
 fn login(ask: &Ask, seed: &Seed, name: &'static str, goal: &'static str) -> Fake {
     let base = name == "phpmyadmin";
-    let (page, inside) = if base && ask.has(&["adminer"]) {
+    let (page, inside) = if name == "router" {
+        (ROUTER, ROUTER_IN)
+    } else if name == "vpn" && ask.has(&lures::MAIL) {
+        (OUTLOOK, OUTLOOK_IN)
+    } else if name == "vpn" && ask.has(&["/remote/", "/sslvpn"]) {
+        (FORTINET, VPN_IN)
+    } else if name == "vpn" {
+        (CISCO, VPN_IN)
+    } else if base && ask.has(&["adminer"]) {
         (ADMINER, PHPMYADMIN_IN)
     } else if base {
         (PHPMYADMIN, PHPMYADMIN_IN)
@@ -1256,6 +1227,14 @@ mod tests {
             ("GET", "/docker-compose.yml", "", "probe", "compose"),
             ("GET", "/service-account.json", "", "", "google"),
             ("GET", "/firebase-config.json", "", "", "google"),
+            ("GET", "/vercel.json", "", "", "hosting"),
+            ("GET", "/%2edev.vars", "", "probe", "env"),
+            ("GET", "/.git/refs/heads/dev", "", "probe", "git"),
+            ("GET", "/HNAP1/", "", "probe", "device"),
+            ("GET", "/cgi-bin/luci", "", "probe", "router"),
+            ("GET", "/cgi-bin/webapi?x=;id", "", "rce", "shell"),
+            ("GET", "/owa/", "", "probe", "vpn"),
+            ("GET", "/rest/settings", "", "", "n8n"),
             ("GET", "/actuator/env", "", "probe", "actuator"),
             ("GET", "/alfa.php", "", "probe", "webshell"),
             ("GET", "/openapi.json", "", "", "openapi"),
@@ -1315,7 +1294,7 @@ mod tests {
     }
 
     /// Cómo se pide cada señuelo: método, ruta, cuerpo y qué regla lo habría visto. De aquí salen los ejemplos del panel.
-    const SAMPLES: [(&str, &str, &str, &str, &str); 18] = [
+    const SAMPLES: [(&str, &str, &str, &str, &str); 21] = [
         ("env", "GET", "/.env", "", "probe"),
         ("git", "GET", "/.git/config", "", "probe"),
         ("cloud", "GET", "/.aws/credentials", "", "probe"),
@@ -1376,6 +1355,15 @@ mod tests {
             "filename=\"shell.php\"\n\n<?php system($_GET['c']); ?>",
             "file",
         ),
+        (
+            "router",
+            "POST",
+            "/boaform/admin/formLogin",
+            "username=admin&psd=admin",
+            "probe",
+        ),
+        ("vpn", "GET", "/remote/login?lang=en", "", "probe"),
+        ("ai", "GET", "/.cursor/mcp.json", "", "probe"),
     ];
 
     /// Lo que enseña el panel de cada señuelo (`ui/src/decoySamples.json`) es lo que se contesta de verdad.
@@ -1418,6 +1406,10 @@ mod tests {
             ("/jenkins/login", "j_username"),
             ("/grafana/login", "Welcome to Grafana"),
             ("/admin/login", "Sign in to start"),
+            ("/GponForm/diag_Form", "GPON Home Gateway"),
+            ("/remote/login", "SSL-VPN Portal"),
+            ("/+CSCOE+/logon.html", "SSL VPN Service"),
+            ("/owa/auth/logon.aspx", "sign in"),
             ("/phpinfo.php", "PHP Version 8.1."),
             ("/backup/", "db.sql.gz"),
             ("/swagger-ui/", "Swagger UI"),

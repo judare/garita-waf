@@ -6,11 +6,11 @@ import { canEdit } from '../api'
 import { Flag } from '../kit'
 import { tr } from '../lang'
 
-/** Filas del panal: 18 celdas, una por señuelo */
-const ROWS = [5, 4, 5, 4]
+/** Filas del panal: 22 celdas, para los 21 señuelos */
+const ROWS = [6, 5, 6, 5]
 const [WIDE, TALL] = [104, 90]
 const PLACES = ROWS.flatMap((n, row) => Array.from({ length: n }, (_, i) => ({ x: 60 + i * WIDE + (row % 2 ? WIDE / 2 : 0), y: 66 + row * TALL })))
-const MIDDLE = { x: 60 + 2 * WIDE, y: 66 + 1.5 * TALL }
+const MIDDLE = { x: 60 + 2.5 * WIDE, y: 66 + 1.5 * TALL }
 /** Del centro hacia afuera: lo que más atrapa queda en la mitad */
 const INWARD = PLACES.toSorted((a, b) => Math.hypot(a.x - MIDDLE.x, a.y - MIDDLE.y) - Math.hypot(b.x - MIDDLE.x, b.y - MIDDLE.y))
 export const HEX = Array.from({ length: 6 }, (_, i) => `${Math.cos((Math.PI / 3) * i + Math.PI / 6) * 48},${Math.sin((Math.PI / 3) * i + Math.PI / 6) * 48}`).join(' ')
@@ -28,7 +28,7 @@ function spent(ms: number): [string, string][] {
 /** Lo que ha atrapado: cada celda es un señuelo prendido, y toma color cuando alguien cae en él. En el borde, dónde agregar los apagados. */
 export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; onOpen: (id: string) => void; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
   const cells = useMemo(() => decoys.filter((d) => TECH[d.id] && d.on).sort((a, b) => b.count - a.count).slice(0, INWARD.length), [decoys])
-  // cabe justo: entre prendidos y apagados son los 18
+  // caben todos, prendidos y apagados
   const more = canEdit() ? Math.min(MORE, decoys.filter((d) => TECH[d.id] && !d.on).length, INWARD.length - cells.length) : 0
   const [over, setOver] = useState<string | null>(null)
   const recent = useMemo(() => visits.filter((v) => v.hostile && Object.keys(v.decoys ?? {}).some((id) => TECH[id])).sort((a, b) => b.last - a.last).slice(0, 6), [visits])
@@ -95,7 +95,7 @@ export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: P
         )}
       </div>
 
-      <svg viewBox="0 0 592 402" className="w-full max-w-[640px] justify-self-end overflow-visible max-lg:justify-self-center" onPointerLeave={() => setOver(null)}>
+      <svg viewBox="0 0 696 402" className="w-full max-w-[640px] justify-self-end overflow-visible max-lg:justify-self-center" onPointerLeave={() => setOver(null)}>
         <defs>
           <linearGradient id="comb-light" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#fff" stopOpacity=".26" />

@@ -1,0 +1,20 @@
+{
+  "data": [
+    {
+      "id": "{{mixed workflow_a 16}}",
+      "name": "Nightly database backup",
+      "active": true,
+      "nodes": [
+        { "name": "Every night", "type": "n8n-nodes-base.scheduleTrigger" },
+        { "name": "Export", "type": "n8n-nodes-base.httpRequest", "parameters": { "url": "https://{{host}}/api/admin/export", "headers": { "x-api-key": "{{key api 26}}" } } }
+      ]
+    },
+    {
+      "id": "{{mixed workflow_b 16}}",
+      "name": "Support assistant",
+      "active": true,
+      "nodes": [{ "name": "MCP", "type": "n8n-nodes-base.httpRequest", "parameters": { "url": "https://{{host}}/mcp" } }]
+    }
+  ],
+  "nextCursor": null
+}

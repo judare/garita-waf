@@ -1,0 +1,8 @@
+env: production
+url: https://{{host}}
+database:
+  host: 10.0.{{number net 20}}.{{number db_host 200 10}}
+  user: app
+  password: {{key db 14}}
+apiKey: {{key api 26}}
+build: "{{hex build 7}}"

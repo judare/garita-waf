@@ -1,0 +1,9 @@
+# wrangler dev
+ENVIRONMENT=production
+DATABASE_URL=mysql://app:{{key db 14}}@10.0.{{number net 20}}.{{number db_host 200 10}}:3306/app_prod
+API_KEY={{key api 26}}
+SESSION_SECRET={{key session 34}}
+CLOUDFLARE_ACCOUNT_ID={{hex cf_account 32}}
+CLOUDFLARE_API_TOKEN={{key cloudflare 28}}
+
+# {{hint}}

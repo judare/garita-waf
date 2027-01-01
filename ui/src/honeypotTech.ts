@@ -17,5 +17,8 @@ export const TECH: Record<string, { color: string; logo?: string; line?: string;
   config: { color: '#7c8594', line: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400' },
   admin: { color: '#5e5ce6', line: 'M6 10.500h12v9H6zM8.500 10.500V7.700a3.500 3.500 0 0 1 7 0v2.800M12 14v2.200' },
   backup: { color: '#a0764b', line: 'M3.500 5h17v4h-17zM5 9v10h14V9M10 13h4' },
+  router: { color: '#0b7fab', line: 'M4 13.500h16v6H4zM7.500 16.500h.01M11 16.500h5.500M12 13.500V10M8.500 7.500a5 5 0 0 1 7 0M6 4.800a8.700 8.700 0 0 1 12 0' },
+  vpn: { color: '#c8372d', line: 'M12 3.500l7.500 2.800v5.200c0 4.600-3.100 7.700-7.500 9-4.400-1.300-7.500-4.400-7.500-9V6.300zM12 10.500v4M12 10.400v.01' },
+  ai: { color: '#d97757', line: 'M12 3.500l2 6.500 6.500 2-6.500 2-2 6.500-2-6.500-6.500-2 6.500-2z' },
   upload: { color: '#1fa3c7', line: 'M12 16V5M7.500 9 12 4.500 16.500 9M4.500 15v4.500h15V15' },
 }

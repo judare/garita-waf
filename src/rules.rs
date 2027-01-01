@@ -66,7 +66,10 @@ const DOUBTFUL: [&str; 6] = [
 ];
 
 /// Rutas que alguna app sí tiene: si el WAF ve la respuesta, espera a que diga que no existen (`Engine::absent`).
-pub const MAYBE: [&str; 3] = ["script-extension", "cms", "appliance"];
+pub const MAYBE: [&str; 4] = ["script-extension", "cms", "appliance", DEPLOY];
+
+/// Archivos que una app rara vez publica: cuenta solo si ella no los tiene, aunque conteste el honeypot.
+pub const DEPLOY: &str = "strict-deploy";
 
 /// El cuerpo se revisa hasta aquí; lo que sigue pasa sin revisar.
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -283,6 +286,11 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "strict-panels",
             "Paneles y servicios: Solr, Jenkins, WordPress, GraphiQL, Elasticsearch",
             r"(?i)/(?:solr|jenkins|wordpress|administrator|dbadmin|sqladmin|webadmin|filemanager|tinymce/plugins|console/login|invoker|telescope|horizon/api|__debug__|graphiql|_nodes|_cluster|metrics/v1|script/text|ghost/api|downloader|vpn/index|mapi|ews|reportserver|hsqldb)(?:[/._-]|$)",
+        ),
+        strict(
+            DEPLOY,
+            "Archivos de despliegue y llaves: vercel.json, netlify.toml, auth.json",
+            r"(?i)/(?:(?:vercel|auth|aws|(?:api|stripe|sendgrid)[_-]keys)\.json|netlify\.toml|wrangler\.toml|config\.(?:prod|production|staging|dev|development|local)\.json|[\w-]{0,40}\.tfvars\.json|portal/redlion)/?$|^/+mcp\.json/?$",
         ),
         // la busca `trapped`: sus rutas las pone cada proyecto
         rule(TRAP, Probe, true, "Tus rutas trampa", r"[^\s\S]"),
@@ -2059,6 +2067,14 @@ mod tests {
             ("/index.action", "strict-scripts"),
             ("/solr/", "strict-panels"),
             ("/jenkins/login", "strict-panels"),
+            ("/vercel.json", DEPLOY),
+            ("/app/vercel%2Ejson", DEPLOY),
+            ("/netlify.toml", "strict-files"),
+            ("/config.prod.json", DEPLOY),
+            ("/stripe-keys.json", DEPLOY),
+            ("/terraform/terraform.tfvars.json", DEPLOY),
+            ("/mcp.json", DEPLOY),
+            ("/portal/redlion", DEPLOY),
         ] {
             assert_eq!(strict(uri), Some(rule), "{uri}");
             assert_eq!(default_mode(rule), Some(Mode::Off));
@@ -2066,6 +2082,12 @@ mod tests {
         for uri in [
             "/.well-known/acme-challenge/abc",
             "/.well-known/assetlinks.json",
+            "/.well-known/mcp.json",
+            "/package.json",
+            "/config.js",
+            "/manifest.json",
+            "/blog/vercel.json-explicado",
+            "/mi-auth.json",
             "/api/v1/files/get?f=.env",
             "/v1/keys",
             "/v1/logs/list",

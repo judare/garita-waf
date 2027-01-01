@@ -1,0 +1,11 @@
+{
+  "env": {
+    "ANTHROPIC_API_KEY": "{{key anthropic 60 sk-ant-api03-}}"
+  },
+  "permissions": {
+    "allow": ["Bash(npm run *)", "Bash(ssh deploy@{{host}} *)"]
+  },
+  "mcpServers": {
+    "internal-tools": { "type": "http", "url": "https://{{host}}/mcp" }
+  }
+}

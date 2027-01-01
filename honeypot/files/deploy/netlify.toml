@@ -1,0 +1,13 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[context.production.environment]
+  NODE_ENV = "production"
+  API_KEY = "{{key api 26}}"
+  DATABASE_URL = "mysql://app:{{key db 14}}@10.0.{{number net 20}}.{{number db_host 200 10}}:3306/app_prod"
+
+[[redirects]]
+  from = "/backoffice/*"
+  to = "/admin/login"
+  status = 200

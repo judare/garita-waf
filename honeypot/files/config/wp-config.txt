@@ -1,0 +1,8 @@
+<?php
+// {{host}}
+define( 'DB_NAME', 'app_prod' );
+define( 'DB_USER', 'app' );
+define( 'DB_PASSWORD', '{{key db 14}}' );
+define( 'DB_HOST', '127.0.0.1' );
+define( 'AUTH_KEY', '{{mixed salt 64}}' );
+$table_prefix = 'wp_';

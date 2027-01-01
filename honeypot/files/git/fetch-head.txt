@@ -1,0 +1,3 @@
+{{commit}}		branch 'main' of https://git.{{host}}/app
+{{commit}}	not-for-merge	branch 'dev' of https://git.{{host}}/app
+{{commit}}	not-for-merge	branch 'staging' of https://git.{{host}}/app

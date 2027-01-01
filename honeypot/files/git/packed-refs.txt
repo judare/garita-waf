@@ -1,0 +1,4 @@
+# pack-refs with: peeled fully-peeled sorted 
+{{commit}} refs/remotes/origin/dev
+{{commit}} refs/remotes/origin/main
+{{commit}} refs/remotes/origin/staging

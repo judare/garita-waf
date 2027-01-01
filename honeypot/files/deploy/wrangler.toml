@@ -1,0 +1,13 @@
+name = "app"
+main = "src/worker.ts"
+compatibility_date = "2026-03-01"
+account_id = "{{hex cf_account 32}}"
+
+[vars]
+ENVIRONMENT = "production"
+API_KEY = "{{key api 26}}"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "app_prod"
+database_id = "{{hex d1 32}}"

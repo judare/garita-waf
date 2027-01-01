@@ -39,6 +39,7 @@ pub mod scripts;
 pub mod secrets;
 pub mod stats;
 pub mod store;
+pub mod templates;
 pub mod tools;
 pub mod wire;
 

@@ -1,0 +1,7 @@
+region         = "us-east-1"
+environment    = "production"
+domain         = "{{host}}"
+db_username    = "app"
+db_password    = "{{key db 14}}"
+aws_access_key = "{{key aws 10 AKIA}}"
+aws_secret_key = "{{key aws_secret 34}}"

@@ -1,0 +1,8 @@
+{
+  "stripe": {
+    "secret": "{{key stripe 24 sk_live_}}",
+    "webhook": "{{key stripe_hook 26 whsec_}}"
+  },
+  "sendgrid": "{{key sendgrid 40 SG.}}",
+  "internal": "{{key api 26}}"
+}

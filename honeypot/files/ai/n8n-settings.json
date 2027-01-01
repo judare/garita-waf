@@ -1,0 +1,1 @@
+{"data":{"settingsMode":"public","instanceId":"{{hex n8n 64}}","versionCli":"1.{{number n8n_minor 20 70}}.{{number n8n_patch 5}}","endpointWebhook":"webhook","urlBaseEditor":"https://{{host}}/","userManagement":{"quota":-1,"showSetupOnFirstLoad":false,"smtpSetup":true,"authenticationMethod":"email"},"publicApi":{"enabled":true,"latestVersion":1,"path":"api"}}}

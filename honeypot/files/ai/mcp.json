@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "internal-tools": {
+      "url": "https://{{host}}/mcp",
+      "headers": { "Authorization": "Bearer {{key mcp 34}}" }
+    },
+    "database": {
+      "command": "npx",
+      "args": ["-y", "mcp-server-mysql"],
+      "env": {
+        "MYSQL_HOST": "10.0.{{number net 20}}.{{number db_host 200 10}}",
+        "MYSQL_USER": "app",
+        "MYSQL_PASSWORD": "{{key db 14}}",
+        "MYSQL_DATABASE": "app_prod"
+      }
+    }
+  }
+}

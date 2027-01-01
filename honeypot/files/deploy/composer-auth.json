@@ -1,0 +1,8 @@
+{
+  "http-basic": {
+    "repo.{{host}}": {
+      "username": "deploy",
+      "password": "{{key composer 28}}"
+    }
+  }
+}

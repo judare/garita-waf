@@ -1,0 +1,1 @@
+{{zero}} {{stash}} {{who}} {{at}} +0000	WIP on main: {{short}} {{message}}

@@ -939,7 +939,8 @@ impl Engine {
     fn uses(&self, app: &str, uri: &str) -> bool {
         const A_FEW: u64 = 5;
         let path = uri.split('?').next().unwrap_or("").to_lowercase();
-        if crate::lures::api(&path).is_none() {
+        let maybe = || crate::templates::find(&path).is_some_and(|f| f.maybe);
+        if crate::lures::api(&path).is_none() && !maybe() {
             return false;
         }
         let key = (app.to_string(), path);
@@ -1400,20 +1401,28 @@ impl Engine {
             seen = found;
         }
         let wait = policy.waits(r.app);
-        let look = || {
+        let look = |but: &str| {
             timed(rules::TRAP, || rules::trapped(r.uri, &policy.traps))
                 .filter(|hit| policy.applies(hit.rule))
                 .or_else(|| {
                     policy.strongest(policy.mode, &|rules| {
                         let now = |rule: &'static Rule| {
-                            !(wait && rules::MAYBE.contains(&rule.id)) && rules(rule)
+                            rule.id != but
+                                && !(wait && rules::MAYBE.contains(&rule.id))
+                                && rules(rule)
                         };
                         rules::inspect(r.uri, r.agent, &now)
                             .or_else(|| rules::inspect_headers(r.headers?, &now))
                     })
                 })
         };
-        let hit = (policy.mode != Mode::Off).then(look).flatten();
+        let mut hit = (policy.mode != Mode::Off).then(|| look("")).flatten();
+        // el honeypot no deja esperar la respuesta: por lo que la app ha contestado se sabe si es suya
+        if (hit.as_ref())
+            .is_some_and(|h| h.rule.id == rules::DEPLOY && self.serves(&r.app.id, h.rule))
+        {
+            hit = look(rules::DEPLOY);
+        }
         // si además es un ataque manda su regla: una ruta del honeypot no evita que la IP quede bloqueada
         let stopped = (hit.as_ref()).is_some_and(|h| policy.act(policy.mode, h.rule).stops());
         if policy.mode != Mode::Off
@@ -2321,7 +2330,9 @@ impl Engine {
             })
         })?;
         // un error o una entrada también son respuestas de una app que sí tiene páginas de estas
-        if !matches!(status, 404 | 405 | 410) && self.serves(&r.app.id, hit.rule) {
+        if !matches!(status, 404 | 405 | 410)
+            && (hit.rule.id == rules::DEPLOY || self.serves(&r.app.id, hit.rule))
+        {
             return None;
         }
         if self.is_friend(r, &client) {

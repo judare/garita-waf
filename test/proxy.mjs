@@ -53,7 +53,7 @@ const app = http.createServer(async (req, res) => {
   const parts = [];
   for await (const p of req) parts.push(p);
   const body = Buffer.concat(parts);
-  res.writeHead(req.url === "/404" ? 404 : 200, [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"], ["content-type", "application/json"]]);
+  res.writeHead(req.url === "/404" || req.url.startsWith("/falta/") ? 404 : 200, [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"], ["content-type", "application/json"]]);
   res.end(JSON.stringify({ method: req.method, url: req.url, headers: req.headers, size: body.length, sha: sha(body) }));
 });
 app.on("upgrade", (req, socket) => {
@@ -587,6 +587,12 @@ try {
     const say = async (action, data = {}) => (await api(action, data)).json();
     const fromApp = (x) => x.text.includes('"sha"');
     ok("sin prender, todo sigue igual", (await call("/.env", { ip: "81.1.1.1" })).status === 403 && !(await say("apps")).apps.find((x) => x.id === "a").honeypot);
+    // los archivos de despliegue: apagada; prendida bloquea, pero solo si la app no los tiene
+    const files = async () => (await say("rules")).rules.find((x) => x.id === "strict-deploy");
+    ok("la de archivos de despliegue nace apagada", (await files()).mode === "off" && (await files()).strict && (await call("/falta/vercel.json", { ip: "85.1.1.1" })).status === 404);
+    await api("set-rule", { id: "strict-deploy", mode: "block" });
+    ok("prendida, detiene el que la app no tiene", (await call("/falta/vercel.json", { ip: "85.1.1.2" })).status === 403 && (await say("events", { q: "85.1.1.2" })).events[0]?.rule === "strict-deploy", await files());
+    ok("y deja el que la app sí sirve", fromApp(await call("/vercel.json", { ip: "85.1.1.3" })) && fromApp(await call("/package.json", { ip: "85.1.1.3" })));
     ok("solo se prende o se apaga", (await api("set-rule", { id: "honeypot", mode: "monitor" })).status === 400 && (await api("set-rule", { id: "honeypot", mode: "block" })).status === 200 && (await say("apps")).apps.find((x) => x.id === "a").honeypot);
     ok("una ruta de la app no se puede poner", (await api("set-honeypot", { routes: ["/stream"] })).status === 409 && (await api("set-honeypot", { routes: ["/panel-viejo/*"] })).status === 200);
     const hints = (await say("honeypot")).suggested;
@@ -670,6 +676,18 @@ try {
     ok("se apaga uno solo", (await api("set-decoy", { id: "webshell", on: false })).status === 200 && (await fell("/alfa.php", "84.1.1.3")).status === 403 && (await fell("/.env", "84.1.1.4")).status === 200);
     ok("y el panel lo sabe", (await say("honeypot")).decoys.some((d) => d.id === "webshell" && !d.on && d.count === 1));
     ok("uno que no existe no", (await api("set-decoy", { id: "nada", on: false })).status === 400 && (await api("set-lured", { id: "manual", to: "all" })).status === 400);
+    // los archivos de `honeypot/files` y las entradas de equipos
+    ok("lo que la app sí sirve tampoco lo toma el honeypot", fromApp(await call("/vercel.json", { ip: "85.1.1.4" })));
+    await api("set-rule", { id: "strict-deploy", mode: "off" });
+    r = await fell("/vercel.json", "84.1.1.1");
+    ok("un vercel.json falso, con llaves", r.status === 200 && r.headers["content-type"] === "application/json" && /mysql:\/\/app:\w+@/.test(r.json().env.DATABASE_URL), r.text.slice(0, 200));
+    const loot = r.json().env.API_KEY;
+    ok("y su llave bloquea a quien la use", (await call("/x", { ip: "85.1.1.5", headers: { "x-api-key": loot } })) && (await say("blocks")).blocks.some((b) => b.ip === "85.1.1.5" && b.rule === "honeypot-key"));
+    r = await fell("/boaform/admin/formLogin", "84.1.1.8", { method: "POST", body: "username=admin&psd=admin", headers: { "content-type": "application/x-www-form-urlencoded" } });
+    ok("un router que dice que la clave no es", r.status === 200 && r.text.includes("Username or password error"), r.text.slice(0, 200));
+    ok("una VPN y un correo", (await fell("/remote/login", "84.1.1.8")).text.includes("SSL-VPN") && (await fell("/owa/auth/logon.aspx", "84.1.1.8")).text.includes("sign in"));
+    const box = (await say("honeypot")).visits.find((v) => v.ip === "84.1.1.8");
+    ok("cada uno cuenta en su señuelo", box?.decoys.router === 1 && box.decoys.vpn === 2 && box.logins.length === 1, box);
     // a quién: por gravedad
     ok("solo a los ataques más graves", (await api("set-lured", { id: "attack:medium", to: "none" })).status === 200 && (await fell("/.aws/credentials", "84.1.1.5")).status === 403 && (await fell("/x?c=;cat%20/etc/passwd", "84.1.1.6")).status !== 403);
     await api("set-lured", { id: "attack:medium", to: null });
