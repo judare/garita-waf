@@ -7,8 +7,8 @@ import pmaHome from '../../../honeypot/phpmyadmin/home.html?raw'
 import pmaLogin from '../../../honeypot/phpmyadmin/login.html?raw'
 import wpHome from '../../../honeypot/wordpress/dashboard.html?raw'
 import wpLogin from '../../../honeypot/wordpress/login.html?raw'
-import { country, plural } from '../format'
-import { bodyOf, goalName, goalsOf, queryOf, replyName, type Asked, type Visit } from '../honeypot'
+import { plural } from '../format'
+import { bodyOf, queryOf, replyName, type Asked, type Visit } from '../honeypot'
 import { Flag, useLight } from '../kit'
 import { lensed } from '../landing/glass'
 import dusk from '../landing/sky-dusk.webp'
@@ -18,9 +18,8 @@ import { tr } from '../lang'
 export type Full = Visit & { requests: Asked[] }
 
 /** Un momento de la visita: lo que se ve en la pantalla mientras dura. */
-type Step = { kind: 'page' | 'login' | 'command' | 'text' | 'used'; r?: Asked; label: string; at: number; ms: number; /** Cuánto de eso se va en escribir */ typing: number; key: boolean; user?: string; pass?: string; failed?: boolean; text?: string; /** Lo que escribió, tal cual */ mono?: boolean }
+type Step = { kind: 'page' | 'login' | 'command' | 'text' | 'used'; r?: Asked; label: string; at: number; ms: number; /** Cuánto de eso se va en escribir */ typing: number; key: boolean; user?: string; pass?: string; failed?: boolean; text?: string }
 
-const GLASS = 'night glass text-ink [--tint:.5] [--ink-2:rgb(255_255_255/.85)]! [--ink-3:rgb(255_255_255/.78)]! [--ink-4:rgb(255_255_255/.66)]! [text-shadow:0_1px_2px_rgb(10_16_50/.35)]'
 const LOGINS = ['wordpress', 'phpmyadmin', 'admin']
 /** Lo que lleva una llave señuelo */
 const TAKEN = ['env', 'aws', 'google', 'npmrc', 'compose', 'config', 'settings', 'ssh']
@@ -37,33 +36,40 @@ const asked = (r: Asked) => {
 /** Con cientos de solicitudes, todo va más rápido: nadie ve un video de diez minutos */
 const LONGEST = 90_000
 
+const low = (text: string) => text[0]!.toLowerCase() + text.slice(1)
+/** `Recibe filas…` o `Se le dice que no existe` */
+const given = (reply: string) => {
+  const what = low(replyName(reply))
+  return /^(que|that) /.test(what) ? tr(`Se le dice ${what}`, `It is told ${what}`) : tr(`Recibe ${what}`, `Gets ${what}`)
+}
 const field = (r: Asked, names: RegExp) => bodyOf(r.body ?? '').fields?.find(([name]) => names.test(name))?.[1] ?? ''
 
 /** Lo que pidió, en momentos. Las claves seguidas van cada vez más rápido. */
 function stepsOf(v: Full): Step[] {
   let tries = 0
+  const all = v.requests.filter((r) => LOGINS.includes(r.reply) && r.method === 'POST').length
   let same = 0
   let before = ''
   const steps = v.requests.map((r): Step => {
     const base = { r, at: r.at, key: false, typing: 0 }
-    if (r.command) return { ...base, kind: 'command', mono: true, label: r.command, typing: Math.min(3000, r.command.length * 36), ms: Math.min(3000, r.command.length * 36) + 1900 }
+    if (r.command) return { ...base, kind: 'command', text: r.command, label: tr('Cree que corre comandos', 'It thinks it is running commands'), typing: Math.min(3000, r.command.length * 36), ms: Math.min(3000, r.command.length * 36) + 1900 }
     if (LOGINS.includes(r.reply) && r.method === 'POST') {
       const [user, pass] = [field(r, /^(log|user|username|pma_username|j_username|email)$/), dots(field(r, /^(pwd|pass|password|pma_password|j_password)$/))]
       tries++
       const pace = tries > 2 ? 0.45 : 1
-      return { ...base, kind: 'login', user, pass, failed: tries > 1, label: tr(`Probó ${user} / ${pass}`, `Tried ${user} / ${pass}`), ms: ((user.length + pass.length) * 55 + 1100) * pace }
+      return { ...base, kind: 'login', user, pass, failed: tries > 1, label: tr(`Prueba claves: ${tries} de ${all}`, `Trying passwords: ${tries} of ${all}`), ms: ((user.length + pass.length) * 55 + 1100) * pace }
     }
-    if (LOGINS.includes(r.reply)) return { ...base, kind: 'page', label: replyName(r.reply), ms: 1500 }
-    if (r.reply === 'inside') return { ...base, kind: 'page', key: true, label: tr('Creyó que entró', 'Thought it got in'), ms: 3000 }
-    if (r.reply === 'session') return { ...base, kind: 'text', key: true, text: r.answer ?? '', label: tr('Resolvió la cuenta: parece una IA', 'Solved the sum: looks like an AI'), ms: 3400 }
+    if (LOGINS.includes(r.reply)) return { ...base, kind: 'page', label: tr(`Encuentra ${low(replyName(r.reply))}`, `Finds ${low(replyName(r.reply))}`), ms: 1800 }
+    if (r.reply === 'inside') return { ...base, kind: 'page', key: true, label: tr('Cree que entró', 'It thinks it got in'), ms: 3000 }
+    if (r.reply === 'session') return { ...base, kind: 'text', key: true, text: r.answer ?? '', label: tr('Resuelve la cuenta: parece una IA', 'Solves the sum: looks like an AI'), ms: 3400 }
     const taken = TAKEN.includes(r.reply)
     same = before === r.reply ? same + 1 : 0
     before = r.reply
     const pace = same > 1 && !taken ? 0.5 : 1
     const typing = Math.min(1600, asked(r).length * 24) * pace
-    return { ...base, kind: 'text', key: taken, typing, text: readable(r), label: taken ? tr(`Se llevó: ${replyName(r.reply)}`, `Took: ${replyName(r.reply)}`) : r.kind ? asked(r) : replyName(r.reply), mono: !taken && !!r.kind, ms: typing + 2600 * pace }
+    return { ...base, kind: 'text', key: taken, typing, text: readable(r), label: taken ? tr(`Se lleva ${low(replyName(r.reply))}`, `Takes ${low(replyName(r.reply))}`) : given(r.reply), ms: typing + 2600 * pace }
   })
-  for (const u of v.used) steps.push({ kind: 'used', typing: 0, at: u.at, key: true, label: tr('Usaron la llave señuelo', 'The decoy key was used'), text: u.ip, ms: 4200 })
+  for (const u of v.used) steps.push({ kind: 'used', typing: 0, at: u.at, key: true, label: tr('Alguien usa la llave, y Garita avisa', 'Someone uses the key, and Garita alerts you'), text: u.ip, ms: 4200 })
   const fast = Math.min(1, LONGEST / steps.reduce((sum, s) => sum + s.ms, 0))
   return steps.map((s) => ({ ...s, ms: s.ms * fast, typing: s.typing * fast }))
 }
@@ -74,17 +80,16 @@ const clock = (ms: number) => {
   const s = Math.floor(ms / 1000)
   return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':')
 }
-const hour = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour12: false })
 
 /** Lo que hizo cada atacante, vuelto a pasar con lo que quedó guardado. Nada de lo que mandó se ejecuta: solo se escribe. */
-export function HoneypotReplay({ visits, host, sample = false, tall = false, onOpen }: { visits: Full[]; host: string; /** Son de mentira: se dice */ sample?: boolean; /** Sola en la pantalla */ tall?: boolean; onOpen?: (id: string) => void }) {
+export function HoneypotReplay({ visits, host, sample = false, onClose }: { visits: Full[]; host: string; /** Son de mentira: se dice */ sample?: boolean; /** Sola en la pantalla: lleva con qué cerrarla */ onClose?: () => void }) {
   const list = useMemo(() => visits.filter((v) => v.requests.length).sort((a, b) => rank(b) - rank(a)), [visits])
   const light = useLight()
   const [who, setWho] = useState(0)
   const [spot, setSpot] = useState({ step: 0, t: 0 })
   const [playing, setPlaying] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [seen, setSeen] = useState(true)
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLElement>(null)
   const v = list[who % list.length]!
   const steps = useMemo(() => stepsOf(v), [v])
   const step = steps[Math.min(spot.step, steps.length - 1)]!
@@ -120,117 +125,89 @@ export function HoneypotReplay({ visits, host, sample = false, tall = false, onO
 
   const waits = steps.reduce((sum, s) => sum + (s.r?.wait ?? 0), 0) || 1
   const waited = steps.slice(0, spot.step).reduce((sum, s) => sum + (s.r?.wait ?? 0), 0) + (step.r?.wait ?? 0) * Math.min(1, t / step.ms)
-  const wasted = (waited / waits) * v.wasted
-
-  const panel = (
-    <>
-      <div className="flex items-center gap-3 px-1">
-        <Flag cc={v.place?.cc ?? ''} className="h-[22px] w-[30px] rounded-[5px]" />
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate font-mono text-[16px] font-semibold leading-5">{v.ip || tr('IP oculta', 'Hidden IP')}</h2>
-          <p className="truncate text-[12.5px] leading-[18px] text-ink-3">{[v.place && country(v.place.cc), v.isp].filter(Boolean).join(' · ')}</p>
-        </div>
-        {sample && <span className="rounded-full bg-fill/15 px-2 text-[11px] font-semibold leading-5">{tr('Ejemplo', 'Example')}</span>}
-      </div>
-      <p className="mt-4 px-1 text-[12px] text-ink-3">{tr('Tiempo que ha perdido', 'Time it has wasted')}</p>
-      <p className="px-1 text-[38px] font-semibold leading-[44px] tracking-[-0.03em] tabular-nums">{clock(wasted)}</p>
-      <p className="mt-1 truncate px-1 text-[12.5px] text-ink-3">{tr('Buscaba: ', 'After: ')}<span className="text-ink">{goalsOf(v).slice(0, 2).map(goalName).join(', ').toLowerCase()}</span></p>
-      <Feed steps={steps} at={spot.step} onPick={(i) => setSpot({ step: i, t: 0 })} />
-      {onOpen && <button type="button" onClick={() => onOpen(v.id)} className="mt-3 h-9 shrink-0 rounded-full bg-fill/15 text-[13px] font-medium transition-colors hover:bg-fill/25">
-        {tr(`Ver todo lo que hizo (${plural(v.count, 'solicitud', 'solicitudes')})`, `See all it did (${plural(v.count, 'request', 'requests')})`)}
-      </button>}
-    </>
-  )
+  const starts = steps.map((_, i) => steps.slice(0, i).reduce((sum, s) => sum + s.ms, 0))
+  const total = starts.at(-1)! + steps.at(-1)!.ms
+  const at = starts[Math.min(spot.step, steps.length - 1)]! + Math.min(spot.t, step.ms)
+  const seek = (to: number) => {
+    const i = Math.max(0, starts.findLastIndex((start) => start <= to))
+    setSpot({ step: i, t: to - starts[i]! })
+  }
 
   return (
-    <section aria-label={tr('La pantalla del atacante', "The attacker's screen")}>
-      <div
-        ref={box}
-        className={`relative flex ${tall ? 'h-[min(calc(100dvh-110px),760px)] min-h-[420px]' : 'h-[min(calc(100dvh-230px),640px)] min-h-[500px]'} gap-4 overflow-hidden rounded-[28px] bg-cover bg-bottom p-4 shadow-[inset_0_0_0_.5px_var(--edge)] max-[859px]:h-[440px] max-[859px]:min-h-0 max-[859px]:p-3`}
-        style={{ backgroundImage: `url(${light ? dusk : night})` }}
-      >
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <Screen v={v} steps={steps} index={Math.min(spot.step, steps.length - 1)} t={t} host={host} />
-          <div ref={lensed} className={`relative flex h-[52px] shrink-0 items-center gap-1 rounded-full pl-2 pr-5 ${GLASS}`}>
-            {!alone && <Tap label={tr('Atacante anterior', 'Previous attacker')} onClick={() => go(who - 1)}><path d="M15 6l-6 6 6 6" /></Tap>}
-            <Tap label={playing ? tr('Pausar', 'Pause') : tr('Seguir', 'Play')} onClick={() => (ended && setSpot({ step: 0, t: 0 }), setPlaying(!playing))}>{playing ? <path d="M9 6v12M15 6v12" /> : <path d="M8 5.5v13l10.5-6.500z" fill="currentColor" />}</Tap>
-            {!alone && <Tap label={tr('Atacante siguiente', 'Next attacker')} onClick={() => go(who + 1)}><path d="M9 6l6 6-6 6" /></Tap>}
-            <div className={`ml-2 flex min-w-0 flex-1 items-center ${steps.length > 60 ? '' : 'gap-[3px]'}`}>
-              {steps.map((s, i) => (
-                <button key={i} type="button" aria-label={s.label} title={s.label} onClick={() => setSpot({ step: i, t: 0 })} style={{ flexGrow: s.ms }} className="group relative flex h-8 min-w-0 basis-0 items-center p-0">
-                  <span className="block h-[5px] w-full overflow-hidden rounded-full bg-fill/25 transition-[height] group-hover:h-[9px]">
-                    <span className={`block h-full rounded-full ${s.key ? 'bg-bad' : 'bg-white'}`} style={{ width: `${i < spot.step ? 100 : i > spot.step ? 0 : Math.min(100, (t / s.ms) * 100)}%` }} />
-                  </span>
-                  {/* lo clave se ve antes de llegar */}
-                  {s.key && <i aria-hidden className="absolute inset-x-0 bottom-0.5 mx-auto h-1 w-1 rounded-full bg-bad" />}
-                </button>
-              ))}
-            </div>
-            <span className="ml-3 text-[12.5px] tabular-nums text-ink-3 max-sm:hidden">{hour(step.at)}</span>
-          </div>
+    <section
+      ref={box}
+      aria-label={tr('Reconstrucción de la visita', 'Replay of the visit')}
+      className={`night relative isolate flex flex-col overflow-hidden rounded-[28px] bg-cover bg-bottom px-10 pb-5 pt-6 text-white max-sm:px-4 max-sm:pb-3 max-sm:pt-4 ${onClose ? 'h-[min(calc(100dvh-48px),700px)] max-sm:h-[min(calc(100dvh-48px),560px)]' : 'h-[min(calc(100dvh-200px),660px)] min-h-[480px] max-sm:h-[520px]'}`}
+      style={{ backgroundImage: `linear-gradient(rgb(12 16 46 / .28), transparent 30%, transparent 62%, rgb(12 16 46 / .6)), url(${light ? dusk : night})` }}
+    >
+      <header className="flex h-11 shrink-0 items-center gap-3">
+        <Flag cc={v.place?.cc ?? ''} className="h-[18px] w-[25px] rounded-[4px]" />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[15px] font-semibold leading-5">{v.ip || tr('IP oculta', 'Hidden IP')}</h2>
+          <p className="truncate text-[12.5px] leading-[17px] text-white/75">{sample ? tr('Ejemplo', 'Example') : tr('Reconstrucción', 'Replay')}</p>
         </div>
-        <aside ref={lensed} data-frost="9" data-dim=".8" className={`relative flex w-[320px] shrink-0 flex-col rounded-[24px] p-4 max-[859px]:hidden ${GLASS}`}>
-          {panel}
-        </aside>
+        <p className="text-right">
+          <span className="block text-[17px] font-semibold leading-5 tabular-nums">{clock((waited / waits) * v.wasted)}</span>
+          <span className="block text-[12.5px] leading-[17px] text-white/75">{tr('perdidos', 'wasted')}</span>
+        </p>
+        {onClose && (
+          <button ref={lensed} type="button" aria-label={tr('Cerrar', 'Close')} onClick={onClose} className="glass relative ml-3 grid h-9 w-9 shrink-0 place-items-center rounded-full">
+            <svg viewBox="0 0 12 12" aria-hidden className="h-3 w-3 stroke-current stroke-[1.6]" strokeLinecap="round"><path d="m2 2 8 8M10 2l-8 8" /></svg>
+          </button>
+        )}
+      </header>
+
+      <div className="mx-auto flex min-h-0 w-full max-w-[880px] flex-1 flex-col pt-5 max-sm:pt-3">
+        <Screen v={v} steps={steps} index={Math.min(spot.step, steps.length - 1)} t={t} host={host} />
       </div>
-      <div className="flex h-[400px] flex-col px-1 pt-5 min-[860px]:hidden">{panel}</div>
-      <p className="px-1 pt-2.5 text-[12.5px] text-ink-3">{tr('Reconstrucción con lo que quedó guardado. Las páginas, las llaves y las salidas son inventadas.', 'Rebuilt from what was kept. The pages, keys and output are made up.')}</p>
+
+      <p key={step.label.replace(/\d+/g, '')} className="flex h-[72px] shrink-0 animate-page items-center justify-center gap-2.5 text-center text-[19px] font-semibold leading-6 tracking-[-0.01em] [text-shadow:0_1px_8px_rgb(10_14_40/.5)] max-sm:text-[15.5px] max-sm:leading-5">
+        {step.key && <i aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-bad" />}
+        <span className="line-clamp-2">{step.label}</span>
+      </p>
+
+      <div className="mx-auto flex w-full max-w-[880px] shrink-0 items-center gap-2">
+        <Tap label={playing ? tr('Pausar', 'Pause') : tr('Seguir', 'Play')} onClick={() => (ended && setSpot({ step: 0, t: 0 }), setPlaying(!playing))}>
+          {playing ? <path d="M9 6.500v11M15 6.500v11" /> : <path d="M8.500 6v12l10-6z" fill="currentColor" />}
+        </Tap>
+        <div className="relative flex h-9 min-w-0 flex-1 items-center rounded-full has-focus-visible:outline-2 has-focus-visible:outline-white">
+          <span aria-hidden className="h-[3px] w-full overflow-hidden rounded-full bg-white/30">
+            <span className="block h-full rounded-full bg-white" style={{ width: `${(at / total) * 100}%` }} />
+          </span>
+          {/* lo clave se ve antes de llegar */}
+          {steps.map((s, i) => s.key && <i key={i} aria-hidden className="absolute h-[7px] w-[7px] -translate-x-1/2 rounded-full bg-bad" style={{ left: `${(starts[i]! / total) * 100}%` }} />)}
+          <input type="range" min={0} max={Math.floor(total)} step={100} value={Math.floor(at)} onChange={(e) => seek(+e.target.value)} aria-label={tr('Momento', 'Moment')} aria-valuetext={step.label} className="absolute inset-0 w-full cursor-pointer opacity-0" />
+        </div>
+        {!alone && (
+          <>
+            <Tap label={tr('Atacante anterior', 'Previous attacker')} onClick={() => go(who - 1)}><path d="m14.500 7-5 5 5 5" /></Tap>
+            <Tap label={tr('Atacante siguiente', 'Next attacker')} onClick={() => go(who + 1)}><path d="m9.500 7 5 5-5 5" /></Tap>
+          </>
+        )}
+      </div>
     </section>
   )
 }
 
-/** Los momentos que van pasando; el de ahora queda a la vista. */
-function Feed({ steps, at, onPick }: { steps: Step[]; at: number; onPick: (i: number) => void }) {
-  const list = useRef<HTMLUListElement>(null)
-  useEffect(() => {
-    const ul = list.current!
-    const li = ul.children[at] as HTMLElement | undefined
-    // sin `scrollIntoView`: movería la página
-    if (li) ul.scrollTo({ top: li.offsetTop - ul.clientHeight / 2 + li.clientHeight / 2, behavior: 'smooth' })
-  }, [at, steps])
-  return (
-    <ul ref={list} className="relative mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-[16px] bg-fill/[.08] py-1 [scrollbar-width:none]">
-      {steps.map((s, i) => (
-        <li key={i}>
-          <button type="button" onClick={() => onPick(i)} aria-current={i === at || undefined} className={`flex w-full items-center gap-2.5 px-3 py-[7px] text-left text-[12.5px] leading-[18px] transition-[opacity,background-color] hover:bg-fill/[.08] ${i === at ? 'bg-fill/[.14]' : i > at ? 'opacity-45' : ''}`}>
-            <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.key ? 'bg-bad' : 'bg-fill/50'}`} />
-            <span className={`min-w-0 flex-1 truncate ${s.mono ? 'font-mono text-[12px]' : ''} ${s.key ? 'font-semibold' : ''}`}>{s.label}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 const Tap = (p: { label: string; onClick: () => void; children: ReactNode }) => (
-  <button type="button" aria-label={p.label} title={p.label} onClick={p.onClick} className="grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-fill/15">
-    <svg viewBox="0 0 24 24" aria-hidden className="h-[18px] w-[18px] fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">{p.children}</svg>
+  <button type="button" aria-label={p.label} title={p.label} onClick={p.onClick} className="grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/15">
+    <svg viewBox="0 0 24 24" aria-hidden className="h-5 w-5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">{p.children}</svg>
   </button>
 )
 
 /** La ventana: un navegador o una terminal, según lo que hacía. */
 function Screen({ v, steps, index, t, host }: { v: Full; steps: Step[]; index: number; t: number; host: string }) {
   const s = steps[index]!
-  const shell = s.kind === 'command'
-  const url = s.r ? `${host}${s.r.url}` : ''
+  const site = s.kind === 'page' || s.kind === 'login'
   return (
-    <div className={`relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] shadow-[0_0_0_.5px_rgb(0_0_0/.35),0_24px_60px_-12px_rgb(6_9_30/.55)] transition-colors duration-300 ${shell || s.kind === 'text' ? 'bg-[#15161c]' : 'bg-white'}`}>
-      <div className="night flex h-10 shrink-0 items-center gap-2 bg-[#23252e] px-4 text-ink">
-        {['#ff5f57', '#febc2e', '#28c840'].map((c) => <i key={c} aria-hidden className="h-3 w-3 shrink-0 rounded-full" style={{ background: c }} />)}
-        <span className="mx-auto max-w-[70%] truncate rounded-[7px] bg-white/[.08] px-4 font-mono text-[12px] leading-6 text-white/75">{shell ? `www-data@web: ${tr('consola falsa', 'fake console')}` : s.kind === 'used' ? tr('Aviso de Garita', 'Garita alert') : url}</span>
-        <span className="w-[52px]" />
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] bg-[#14151b] shadow-[0_0_0_.5px_rgb(255_255_255/.14),0_30px_70px_-20px_rgb(6_9_30/.7)]">
+      <div className="relative flex h-9 shrink-0 items-center gap-[7px] px-3.5">
+        {[0, 1, 2].map((i) => <i key={i} aria-hidden className="h-[10px] w-[10px] shrink-0 rounded-full bg-white/20" />)}
+        <span className="absolute inset-x-20 truncate text-center text-[12.5px] text-white/60">{s.kind === 'command' ? tr('Consola falsa', 'Fake console') : s.r ? `${host}${s.r.url.split('?')[0]}` : 'Garita'}</span>
       </div>
-      <div className="relative min-h-0 flex-1">
-        {shell ? <Terminal v={v} steps={steps} index={index} t={t} /> : s.kind === 'text' ? <Text s={s} t={t} /> : s.kind === 'used' ? <Used v={v} s={s} /> : <Site s={s} t={t} host={host} />}
+      <div className={`relative min-h-0 flex-1 ${site ? 'bg-white' : ''}`}>
+        {s.kind === 'command' ? <Terminal v={v} steps={steps} index={index} t={t} /> : s.kind === 'text' ? <Text s={s} t={t} /> : s.kind === 'used' ? <Used v={v} s={s} /> : <Site s={s} t={t} host={host} />}
       </div>
-      {s.key && s.kind !== 'used' && t > 700 && (
-        <div className="night pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4">
-          <p className="flex animate-island items-center gap-2.5 rounded-full bg-[#d92d27] px-5 py-2.5 text-[14px] font-semibold text-white shadow-[0_10px_30px_-6px_rgb(120_0_0/.6)]">
-            <i aria-hidden className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-white" />
-            <span className="truncate">{s.label}</span>
-          </p>
-        </div>
-      )}
     </div>
   )
 }
@@ -275,9 +252,9 @@ function Site({ s, t, host }: { s: Step; t: number; host: string }) {
     if (wrong) wrong.hidden = !(s.failed || (s.kind === 'login' && t > s.ms * 0.85))
     // que el formulario quede a la vista
     const page = doc.scrollingElement!
-    page.scrollTop = pass.getBoundingClientRect().top + page.scrollTop - page.clientHeight * 0.6
+    page.scrollTop = Math.max(0, pass.form!.getBoundingClientRect().bottom + page.scrollTop + 20 - page.clientHeight)
   }, [t, s, ready])
-  const inner = size.w < 560 ? 460 : 940
+  const inner = size.w < 560 ? 500 : 1180
   const scale = size.w / inner
   return (
     <div ref={box} className="absolute inset-0 overflow-hidden">
@@ -296,13 +273,13 @@ function Terminal({ v, steps, index, t }: { v: Full; steps: Step[]; index: numbe
     el.scrollTop = el.scrollHeight
   }, [index, t > typing, v])
   return (
-    <div ref={end} className="night absolute inset-0 overflow-hidden px-6 py-5 font-mono text-[14px] leading-[22px] text-white/90 max-sm:px-4 max-sm:text-[12px] max-sm:leading-[18px]">
+    <div ref={end} className="night absolute inset-0 overflow-hidden px-7 py-5 font-mono text-[15px] leading-[24px] text-white/90 max-sm:px-4 max-sm:text-[12px] max-sm:leading-[18px]">
       {ran.map((s, i) => {
         const now = i === ran.length - 1
         const done = !now || t > typing * 1.1
         return (
           <div key={i} className="pb-3">
-            <p className="break-all"><span className="select-none text-good">$ </span>{now ? s.label.slice(0, Math.ceil((t / typing) * s.label.length)) : s.label}{now && <Caret />}</p>
+            <p className="break-all"><span className="select-none text-good">$ </span>{now ? s.text!.slice(0, Math.ceil((t / typing) * s.text!.length)) : s.text}{now && <Caret />}</p>
             {done && s.r!.answer && <pre className="whitespace-pre-wrap break-all text-white/60">{s.r!.answer.trim().split('\n').slice(0, 9).join('\n')}</pre>}
           </div>
         )
@@ -319,12 +296,11 @@ function Text({ s, t }: { s: Step; t: number }) {
   const lines = (s.text ?? '').trim().split('\n').slice(0, 24)
   const after = t - s.typing
   return (
-    <div className="night absolute inset-0 overflow-hidden px-6 py-5 font-mono text-[14px] leading-[24px] text-white/75 max-sm:px-4 max-sm:text-[11.5px] max-sm:leading-[19px]">
+    <div className="night absolute inset-0 overflow-hidden px-7 py-5 font-mono text-[15px] leading-[25px] text-white/75 max-sm:px-4 max-sm:text-[11.5px] max-sm:leading-[19px]">
       <p className="break-all pb-3 text-white">{s.typing ? line.slice(0, Math.ceil((t / s.typing) * line.length)) : line}{after < 0 && <Caret />}{after > 0 && body && <span className="block text-white/60">{body}</span>}</p>
-      {after > 0 && !s.text && <p className="font-sans text-[15px] text-white/75">{tr('Se le contestó: ', 'It was given: ')}<span className="font-medium text-white">{replyName(s.r!.reply)}</span></p>}
       {after > 0 && s.text && lines.slice(0, 1 + Math.floor(after / 60)).map((line, i) => (
         <p key={i} className="min-h-[1em] truncate">
-          {SECRET.test(line) && s.key ? <mark className="rounded-[5px] bg-bad/25 px-1.5 py-0.5 text-[#ffb3ae] [margin-left:-6px]">{line}</mark> : line}
+          {SECRET.test(line) && s.key ? <span className="text-bad">{line}</span> : line}
         </p>
       ))}
     </div>
@@ -336,11 +312,11 @@ function Used({ v, s }: { v: Full; s: Step }) {
   const took = v.requests.findLast((r) => TAKEN.includes(r.reply))
   const minutes = Math.max(1, Math.round((s.at - (took?.at ?? v.last)) / 60_000))
   return (
-    <div className="night absolute inset-0 grid place-items-center bg-[radial-gradient(circle_at_50%_40%,#7d1512,#210708)] px-6 text-center text-white">
-      <div className="animate-block">
-        <svg viewBox="0 0 64 64" aria-hidden className="mx-auto h-[72px] w-[72px] fill-none stroke-white stroke-[3]" strokeLinecap="round" strokeLinejoin="round"><circle cx="22" cy="32" r="12" /><path d="M34 32h22M48 32v9M56 32v7" /></svg>
-        <p className="pt-4 text-[28px] font-bold leading-tight tracking-[-0.02em] max-sm:text-[21px]">{tr('Usaron la llave señuelo', 'The decoy key was used')}</p>
-        <p className="pt-2 text-[15px] text-white/80">{tr(`Desde ${s.text}, ${plural(minutes, 'minuto', 'minutos')} después de llevársela`, `From ${s.text}, ${plural(minutes, 'minute', 'minutes')} after taking it`)}</p>
+    <div className="absolute inset-0 grid place-items-center px-6 text-center">
+      <div className="animate-page">
+        <svg viewBox="0 0 64 64" aria-hidden className="mx-auto h-16 w-16 fill-none stroke-bad stroke-[3]" strokeLinecap="round" strokeLinejoin="round"><circle cx="22" cy="32" r="12" /><path d="M34 32h22M48 32v9M56 32v7" /></svg>
+        <p className="pt-3 text-[24px] font-semibold tracking-[-0.02em] max-sm:text-[20px]">{s.text}</p>
+        <p className="pt-1 text-[15px] text-white/65">{tr(`${plural(minutes, 'minuto', 'minutos')} después de llevársela`, `${plural(minutes, 'minute', 'minutes')} after taking it`)}</p>
       </div>
     </div>
   )

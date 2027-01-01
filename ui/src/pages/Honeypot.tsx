@@ -290,12 +290,9 @@ function Replay({ v, host, onClose }: { v: Full; host: string; onClose: () => vo
       aria-label={tr('Reconstrucción', 'Replay')}
       onClose={(e) => (e.stopPropagation(), e.target === e.currentTarget && onClose())}
       onClick={(e) => (e.stopPropagation(), e.target === e.currentTarget && e.currentTarget.close())}
-      className="night m-auto w-[min(1240px,calc(100vw-32px))] max-w-none overflow-visible bg-transparent p-0 text-ink outline-none backdrop:bg-black/85 backdrop:backdrop-blur-xl max-sm:max-h-[calc(100dvh-24px)] max-sm:overflow-y-auto"
+      className="night m-auto w-[min(1120px,calc(100vw-24px))] max-w-none overflow-visible bg-transparent p-0 text-ink outline-none backdrop:bg-black/70 backdrop:backdrop-blur-xl"
     >
-      <div className="flex justify-end pb-2.5">
-        <button type="button" onClick={() => box.current?.close()} className="h-8 rounded-full bg-white/15 px-4 text-[13px] font-medium text-white transition-colors hover:bg-white/25">{tr('Cerrar', 'Close')}</button>
-      </div>
-      <HoneypotReplay tall visits={[v]} host={host} />
+      <HoneypotReplay visits={[v]} host={host} onClose={() => box.current?.close()} />
     </dialog>
   )
 }
