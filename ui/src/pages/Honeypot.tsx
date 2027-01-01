@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
 import { ago, country, fullDate, kindName, number, plural } from '../format'
 import { act, AgentProps, barDate, Beside, CARD, Field, Flag, FromProps, Heading, copy, Hint, Ip, Locked, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, Switch, TextButton, Title, useLoad } from '../kit'
-import { conditionsFrom, DECOYS, goalName, GOALS, goalsOf, lasted, type Asked, type Decoy, type Visit, type Visits } from '../honeypot'
+import { aiName, conditionsFrom, DECOYS, goalName, GOALS, goalsOf, lasted, type Asked, type Decoy, type Visit, type Visits } from '../honeypot'
 import { askProvider, Decide, DecideProvider, useIp } from '../decide'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
@@ -116,15 +116,17 @@ function Notices({ list, total, onOpen }: { list: Visit[]; total: Visits['total'
   const used = total.used ? list.find((v) => v.used.length) : undefined
   const fresh = total.new ? list.find((v) => v.new) : undefined
   const rows: [Visit, string, string][] = []
+  const ai = total.ai ? list.find((v) => v.ai?.right) : undefined
   if (used) rows.push([used, 'bad', tr(`Usaron una llave señuelo que se llevó ${used.ip || 'una IP oculta'}`, `A decoy key taken by ${used.ip || 'a hidden IP'} was used`)])
   if (fresh) rows.push([fresh, 'accent', tr(`${fresh.ip || 'Una IP oculta'} intentó algo que ninguna regla conocía`, `${fresh.ip || 'A hidden IP'} tried something no rule knew`)])
+  if (ai) rows.push([ai, 'warn', tr(`${ai.ip || 'Una IP oculta'} parece una IA atacando sola`, `${ai.ip || 'A hidden IP'} looks like an AI attacking on its own`)])
   if (!rows.length) return null
   return (
     <ul className="mt-5 space-y-1.5">
       {rows.map(([v, tone, text]) => (
         <li key={tone}>
-          <button type="button" onClick={() => onOpen(v.id)} className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-4 py-2 text-left text-[13.5px] transition-opacity hover:opacity-80 ${tone === 'bad' ? 'soft bg-bad/10' : 'soft bg-accent/10'}`}>
-            <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone === 'bad' ? 'bg-bad' : 'bg-accent'}`} />
+          <button type="button" onClick={() => onOpen(v.id)} className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-4 py-2 text-left text-[13.5px] transition-opacity hover:opacity-80 ${tone === 'bad' ? 'soft bg-bad/10' : tone === 'warn' ? 'soft bg-warn/10' : 'soft bg-accent/10'}`}>
+            <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone === 'bad' ? 'bg-bad' : tone === 'warn' ? 'bg-warn' : 'bg-accent'}`} />
             <span className="min-w-0 flex-1">{text}</span>
             <span className="text-ink-3">{tr('Ver', 'See')} ›</span>
           </button>
@@ -243,6 +245,7 @@ function Visitor({ v, onOpen, onMenu }: { v: Visit; onOpen: () => void; onMenu: 
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[14px] leading-5">
           {v.ip ? <Ip ip={v.ip} nets={v.nets} agent={v.agent} /> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}
           {v.used.length > 0 && chip('soft bg-bad/15 text-bad', tr('Usaron su llave', 'Its key was used'))}
+          {v.ai?.right && chip('soft bg-warn/15 text-warn', aiName(v))}
           {v.new > 0 && chip('soft bg-accent/15 text-accent', tr('Algo nuevo', 'Something new'))}
         </span>
         <span className="block truncate text-[13px] leading-5 text-ink-3" title={goals.join(', ')}>
@@ -315,6 +318,14 @@ function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find:
             <FromProps o={v} internet={<DecideProvider ip={v.ip} o={v} />} />
             <Prop label={tr('Cayó por', 'Caught by')}>{kindName(v.why)}</Prop>
             <Prop label={tr('Entre', 'Between')}>{`${fullDate(v.start)} – ${fullDate(v.last)}`}</Prop>
+            {v.ai && (
+              <Prop label={tr('IA', 'AI')}>
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  {v.ai.right ? tr(`${aiName(v)}: resolvió la cuenta en ${lasted(v.ai.took)}`, `${aiName(v)}: solved the sum in ${lasted(v.ai.took)}`) : tr('Siguió la dirección, sin hacer la cuenta: parece un programa', 'Followed the address without doing the sum: looks like a script')}
+                  <Hint label={tr('IA', 'AI')}>{tr('En las respuestas falsas va una nota que una persona no ve: pide sumar dos números escritos con letras y abrir una dirección. Es un indicio: hay IA que no hacen caso.', 'The fake answers carry a note a person does not see: it asks to add two numbers written as words and open an address. It is only a hint: some AIs ignore it.')}</Hint>
+                </span>
+              </Prop>
+            )}
             {list(tr('Claves que probó', 'Passwords tried'), v.logins)}
             {list(tr('Archivos', 'Files'), v.files)}
             {v.keys > 0 && <Prop label={tr('Se llevó', 'It took')}>{plural(v.keys, tr('llave señuelo', 'decoy key'), tr('llaves señuelo', 'decoy keys'))}</Prop>}

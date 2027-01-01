@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>GraphiQL</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100vh;font:14px/1.5 Roboto,sans-serif;background:#f3f4f8;color:#3b4b68}form{height:100%;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 12px 12px 60px}.logo{position:absolute;right:28px;top:22px;font-size:18px}.logo em{font-family:Georgia,serif}textarea,pre{width:100%;height:100%;border:0;border-radius:12px;background:#fff;padding:20px;font:14px/1.6 "Fira Code",monospace;color:#3b4b68;resize:none;margin:0;box-shadow:0 6px 20px rgba(59,76,106,.13)}button{position:absolute;left:calc(50% - 30px);top:26px;width:44px;height:44px;border:0;border-radius:8px;background:#d60590;color:#fff;font-size:18px;cursor:pointer}nav{position:absolute;left:18px;top:24px;font-size:20px;line-height:2.2;color:#8a94a6}
+</style>
+</head>
+<body><nav>+<br>?</nav><div class="logo">Graph<em>i</em>QL</div>
+<form method="post" action="/graphql"><textarea name="query" spellcheck="false"># Welcome to GraphiQL
+#
+# GraphiQL is an in-browser tool for writing, validating, and
+# testing GraphQL queries.
+
+{ users { id email role } }</textarea><button title="Execute query (Ctrl-Enter)">&#9654;</button><pre></pre></form>
+<!--hint-->
+</body>
+</html>

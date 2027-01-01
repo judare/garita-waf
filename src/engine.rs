@@ -874,7 +874,7 @@ impl Engine {
         // por su fama ya se sabe a qué viene, aunque no haya atacado aquí
         let bad = |kind: &str| clear(kind) || kind == rules::REPUTATION;
         let own = self.store().state.apps.get(&r.app.id).cloned()?;
-        let bait = rules::within(r.uri, &own.honeypot).is_some();
+        let bait = rules::within(r.uri, &own.honeypot).is_some() || self.honeypot.answers(r.uri);
         let (kind, rule) = match &block {
             Some((kind, rule)) => (kind.as_str(), rule.as_str()),
             None => (seen.kind.as_str(), seen.rule.as_str()),
@@ -1418,11 +1418,15 @@ impl Engine {
         let stopped = (hit.as_ref()).is_some_and(|h| policy.act(policy.mode, h.rule).stops());
         if policy.mode != Mode::Off
             && !stopped
-            && let Some(bait) = rules::within(r.uri, &policy.baits)
+            && let Some(bait) = rules::within(r.uri, &policy.baits).cloned().or_else(|| {
+                // la que se le pidió a una IA: la contesta el honeypot, no la app
+                let asked = self.honeypot.answers(r.uri) && self.lures(r.app);
+                asked.then(|| "/session/*".to_string())
+            })
         {
             let act = Mode::Deny.when(policy.mode.stops());
             let (id, kind) = (rules::BAIT, rules::HONEYPOT);
-            self.record(r, client, id, kind, "path", bait, action_of(act));
+            self.record(r, client, id, kind, "path", &bait, action_of(act));
             seen = Seen {
                 kind: kind.into(),
                 rule: id.into(),

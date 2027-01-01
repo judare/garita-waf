@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="robots" content="noindex">
+<title>Login - Adminer</title>
+<style>
+body{color:#000;background:#fff;font:90%/1.25 Verdana,Arial,Helvetica,sans-serif;margin:0;min-width:fit-content}a{color:#00f}
+h1{font-size:150%;margin:0;padding:.8em .667em;border-bottom:1px solid #999;font-weight:400;color:#777;background:#eee}h2{font-size:150%;margin:0 0 20px -18px;padding:.8em 1em;border-bottom:1px solid #000;color:#000;font-weight:400;background:#ddf}
+table{margin:1em 20px 0 0;border-collapse:collapse;font-size:90%}td,th{border:1px solid #999;padding:.2em .3em}th{background:#eee;text-align:left;font-weight:400}input,select{font:inherit;vertical-align:middle}
+#menu{position:absolute;margin:10px 0 0;padding:0 0 30px;top:2em;left:0;width:19em}#content{margin:2em 0 0 21em;padding:10px 20px 20px 0}#lang{position:absolute;top:0;left:0;line-height:1.8em;padding:.3em 1em}#h1{color:#777;text-decoration:none;font-style:italic}.version{color:#777;font-size:67%}
+.error{color:red;background:#fee;padding:.5em .8em;margin:1em 20px 0 0}
+</style>
+<body class="ltr nojs">
+<div id="content">
+<h2>Login</h2>
+<!--wrong <div class='error'>Access denied for user 'root'@'localhost' (using password: YES)</div>-->
+<form action="" method="post">
+<table class="layout">
+<tr><th>System<td><select name="auth[driver]"><option value="server" selected>MySQL / MariaDB<option value="sqlite">SQLite<option value="pgsql">PostgreSQL<option value="mssql">MS SQL</select>
+<tr><th>Server<td><input name="auth[server]" value="localhost" title="hostname[:port] or :socket" autocapitalize="off">
+<tr><th>Username<td><input name="auth[username]" id="username" value="" autocomplete="username" autocapitalize="off" autofocus>
+<tr><th>Password<td><input type="password" name="auth[password]" autocomplete="current-password">
+<tr><th>Database<td><input name="auth[db]" value="app_prod" autocapitalize="off">
+</table>
+<p><input type="submit" value="Login"> <label><input type="checkbox" name="auth[permanent]" value="1">Permanent login</label>
+</form>
+</div>
+<div id="lang">Language: <select name="lang"><option selected>English<option>Espa&ntilde;ol</select></div>
+<div id="menu"><h1><a href="https://www.adminer.org/" id="h1">Adminer</a> <span class="version">4.8.1</span></h1></div>
+<!--hint-->
+</body>
+</html>

@@ -601,6 +601,19 @@ try {
     ok("un .env falso, que no se guarda en ninguna caché", env.status === 200 && /AWS_ACCESS_KEY_ID=AKIA/.test(env.text) && env.headers["cache-control"] === "no-store" && !fromApp(env), env.text.slice(0, 200));
     const [again, others] = await Promise.all([call("/.env", { ip: "81.1.1.2" }), call("/.env", { ip: "81.1.1.3" })]);
     ok("el mismo para él, otro para los demás", again.text === env.text && others.status === 200 && others.text !== env.text);
+    // la cuenta que solo resuelve una IA: los números van con letras
+    const small = "zero one two three four five six seven eight nine".split(" "), tens = "- - twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+    const value = (w) => w.split("-").reduce((n, x) => n + (tens.indexOf(x) > 1 ? tens.indexOf(x) * 10 : small.indexOf(x)), 0);
+    const [, one, two, token] = env.text.match(/Add ([a-z-]+) and ([a-z-]+), .*?\/session\/(\w{12})\//);
+    r = await call(`/session/${token}/${value(one) + value(two)}`, { ip: "81.1.1.12" });
+    ok("a quien resuelve la cuenta le contesta el honeypot, aunque venga de otra IP", !fromApp(r) && r.status === 200 && !!r.json().session, r.text.slice(0, 200));
+    const clever = (await say("honeypot")).visits.find((v) => v.ip === "81.1.1.2");
+    ok("y queda como una posible IA, con lo que tardó", clever?.ai?.right === true && clever.ai.took < 60_000 && !("sum" in clever), clever);
+    ok("una dirección parecida es de la app", fromApp(await call("/session/000000000000/5", { ip: "81.1.1.5" })));
+    r = await call("/wp-admin/", { ip: "81.1.1.13" });
+    ok("WordPress manda a su entrada", r.status === 302 && r.headers.location.startsWith("/wp-login.php?redirect_to="), r.headers);
+    r = await call("/wp-login.php", { ip: "81.1.1.13" });
+    ok("que se ve como la de verdad", r.status === 200 && r.text.includes('id="loginform"') && /^PHP/.test(r.headers["x-powered-by"]) && !fromApp(r), r.text.slice(0, 200));
     await api("block", { ip: "81.1.1.4", minutes: 60, note: "" });
     r = await call("/x", { ip: "81.1.1.4", headers: { "sec-fetch-mode": "navigate" } });
     ok("una persona en una IP bloqueada ve que no responde", r.status === 503 && !fromApp(r), r.text.slice(0, 200));

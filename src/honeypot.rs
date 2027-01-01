@@ -85,6 +85,21 @@ pub struct Visit {
     pub wasted: u64,
     /// Lo que ninguna regla conocía
     pub new: u32,
+    /// La cuenta que se le dejó a una IA (`Seed::riddle`), cuándo la vio y qué hizo con ella
+    riddle: String,
+    sum: u64,
+    shown: Option<u64>,
+    pub ai: Option<Ai>,
+}
+
+/// Siguió lo que se le dejó escrito. Es un indicio: una persona que lea el HTML también puede, y una IA puede no hacerle caso.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Ai {
+    pub at: u64,
+    /// Cuánto tardó desde que lo vio, en milisegundos
+    pub took: u64,
+    /// Hizo bien la cuenta; si no, solo siguió la dirección, como un programa que recoge enlaces
+    pub right: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +189,8 @@ struct Inner {
     open: HashMap<(String, IpNet), String>,
     /// Llave señuelo → la visita que se la llevó
     keys: HashMap<String, String>,
+    /// El visitante de una cuenta → su visita
+    riddles: HashMap<String, String>,
     /// Lo que ya se vio alguna vez → cuándo
     known: HashMap<String, u64>,
     lines: Vec<(String, String)>,
@@ -291,9 +308,15 @@ impl Honeypot {
             known: index.known,
             ..Inner::default()
         };
-        for v in index.visits {
+        let mut visits = index.visits;
+        // la cuenta de una IP es la misma siempre: queda la de su última visita
+        visits.sort_by_key(|v| v.start);
+        for v in visits {
             for key in &v.keys {
                 inner.keys.insert(key.clone(), v.id.clone());
+            }
+            if !v.riddle.is_empty() {
+                inner.riddles.insert(v.riddle.clone(), v.id.clone());
             }
             inner.visits.insert(v.id.clone(), v);
         }
@@ -342,6 +365,11 @@ impl Honeypot {
         });
         let inner = lock(&self.inner);
         words.filter_map(|w| inner.keys.get(w).cloned()).next()
+    }
+
+    /// ¿Es la dirección que se le pidió a una IA? Nadie más la conoce.
+    pub fn answers(&self, uri: &str) -> bool {
+        decoy::solved(uri).is_some_and(|(token, _)| lock(&self.inner).riddles.contains_key(token))
     }
 
     /// Alguien usó una llave señuelo: queda en la visita de quien se la llevó.
@@ -409,6 +437,20 @@ impl Honeypot {
             return None;
         }
 
+        // siguió lo que se le dejó a una IA: cuenta la primera vez que lo hace bien, aunque venga de otra IP
+        let solved = decoy::solved(c.uri)
+            .and_then(|(token, sum)| Some((inner.riddles.get(token)?.clone(), sum)));
+        if let Some((id, sum)) = &solved
+            && let Some(v) = inner.visits.get_mut(id)
+            && v.ai.is_none_or(|ai| !ai.right)
+        {
+            v.ai = Some(Ai {
+                at,
+                took: at.saturating_sub(v.shown.unwrap_or(v.start)),
+                right: *sum == Some(v.sum),
+            });
+        }
+        let riddle = seed.riddle();
         let who = (c.app.to_string(), c.net);
         let open = inner.open.get(&who).and_then(|id| inner.visits.get(id));
         let id = match open.filter(|v| at.saturating_sub(v.last) < PAUSE) {
@@ -430,14 +472,22 @@ impl Honeypot {
                     },
                     start: at,
                     why: bite.why.clone(),
+                    riddle: riddle.token.clone(),
+                    sum: riddle.sum,
                     ..Visit::default()
                 };
+                inner.riddles.insert(riddle.token.clone(), id.clone());
                 inner.visits.insert(id.clone(), visit);
                 inner.open.insert(who, id.clone());
                 id
             }
         };
         let visit = inner.visits.get_mut(&id)?;
+        // una que ya estaba abierta al actualizar
+        if visit.riddle.is_empty() {
+            (visit.riddle, visit.sum) = (riddle.token.clone(), riddle.sum);
+            inner.riddles.insert(riddle.token.clone(), id.clone());
+        }
         let hostile = rules::is_attack(&bite.kind);
         visit.hostile |= hostile
             || bite.bait
@@ -447,7 +497,15 @@ impl Honeypot {
             || bite.why == rules::REPUTATION && !bite.person;
         let tries = visit.logins.len();
         let ask = Ask::new(c.method, c.uri, &text, c.host, bite, tries);
-        let mut fake = decoy::answer(&ask, &seed);
+        let mut fake = match &solved {
+            Some(_) => decoy::session(&seed),
+            None => decoy::answer(&ask, &seed),
+        };
+        if visit.shown.is_none()
+            && memchr::memmem::find(&fake.body, riddle.token.as_bytes()).is_some()
+        {
+            visit.shown = Some(at);
+        }
         let wait = fake.wait.filter(|_| slow).unwrap_or_else(|| {
             if !slow || bite.person {
                 return Duration::ZERO;
@@ -458,6 +516,7 @@ impl Honeypot {
 
         // lo que ninguna regla conoce: de ahí salen las nuevas. Una app de verdad que quedó bloqueada no enseña nada
         let odd = visit.hostile
+            && solved.is_none()
             && bite.kind.is_empty()
             && !bite.bait
             && !bite.person
@@ -665,6 +724,7 @@ impl Honeypot {
             "keys": sum(|v| v.keys.len() as u64),
             "used": sum(|v| v.used.len() as u64),
             "new": sum(|v| v.new.into()),
+            "ai": sum(|v| v.ai.is_some_and(|ai| ai.right).into()),
             "quiet": quiet.len(),
             "quiet_requests": quiet.iter().map(|v| u64::from(v.count)).sum::<u64>(),
         });
@@ -795,6 +855,7 @@ impl Inner {
     fn forget(&mut self, id: &str) {
         self.visits.remove(id);
         self.keys.retain(|_, of| of != id);
+        self.riddles.retain(|_, of| of != id);
         self.lines.retain(|(of, _)| of != id);
     }
 
@@ -831,7 +892,9 @@ fn public(v: &Visit) -> Value {
     let mut shown = json!(v);
     shown["keys"] = json!(v.keys.len());
     if let Some(all) = shown.as_object_mut() {
-        all.remove("bytes");
+        for hidden in ["bytes", "riddle", "sum", "shown"] {
+            all.remove(hidden);
+        }
     }
     shown
 }
@@ -1057,6 +1120,40 @@ mod tests {
         assert_eq!(at(HOUR, 5 * DAY), 6 * HOUR);
         assert_eq!(at(HOUR, 20 * DAY), DAY);
         assert_eq!(span(None, None), (HOUR, 24));
+    }
+
+    #[test]
+    fn reconoce_a_una_ia_por_lo_que_entiende() {
+        let (dir, pot) = pot("ia");
+        let go = |ip: &str, uri: &str| {
+            pot.answer(&ask(ip, "GET", uri, ""), &probe(), true)
+                .unwrap()
+        };
+        let visit = |ip: &str| pot.list("a", ip, "", None, 10, false)["visits"][0].clone();
+        let env = text(&go("8.8.1.1", "/.env"));
+        let token = env.split("/session/").nth(1).unwrap()[..12].to_string();
+        assert!(pot.answers(&format!("/session/{token}/1")));
+        assert!(!pot.answers("/session/000000000000/1") && !pot.answers("/session/x"));
+        // seguir la dirección no es entender la cuenta
+        go("8.8.1.1", &format!("/session/{token}/"));
+        assert_eq!(visit("8.8.1.1")["ai"]["right"], false);
+        // la cuenta va con letras: ningún número suelto la dice
+        let sum = lock(&pot.inner).visits.values().next().unwrap().sum;
+        assert!(!env.contains(&format!("{sum} ")) && !env.contains(&format!("/{sum}")));
+        // vale aunque vuelva desde otra IP, y después de reiniciar
+        pot.save(true).unwrap();
+        let pot = Honeypot::open(&dir);
+        let path = format!("/session/{token}/{sum}");
+        let said = pot.answer(&ask("9.9.1.1", "GET", &path, ""), &probe(), true);
+        assert_eq!(said.unwrap().fake.name, "session");
+        let seen = pot.list("a", "8.8.1.1", "", None, 10, false);
+        assert_eq!(seen["visits"][0]["ai"]["right"], true);
+        assert_eq!(seen["total"]["ai"], 1);
+        // lo que la delata no sale en el panel
+        assert!(
+            seen["visits"][0].get("sum").is_none() && seen["visits"][0].get("riddle").is_none()
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

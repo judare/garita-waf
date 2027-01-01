@@ -193,7 +193,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         ),
         see(
             "list_honeypot",
-            "Who the honeypot is answering, newest first: what each one was after, passwords tried (masked), commands, uploads, and whether a decoy key it took was used later. Only on projects with the `honeypot` rule on.",
+            "Who the honeypot is answering, newest first: what each one was after, passwords tried (masked), commands, uploads, whether a decoy key it took was used later, and `ai`: it followed the note left for AI agents (`right` = it solved the sum, `took` = milliseconds it needed; a hint, not proof). Only on projects with the `honeypot` rule on.",
             json!({
                 "q": text("Part of the IP, browser, password tried, command or file"),
                 "goal": one_of(&["secrets", "files", "database", "shell", "upload", "wordpress", "admin"], "Only who was after this"),

@@ -28,7 +28,11 @@ export type Visit = Origin & {
   /** Milisegundos que se le hizo esperar */
   wasted: number
   new: number
+  /** Siguió lo que se le dejó escrito a una IA: `took` en milisegundos; `right` = hizo bien la cuenta */
+  ai?: { at: number; took: number; right: boolean } | null
 }
+/** Un indicio, no una prueba: quien lo resuelve en un minuto casi seguro no es una persona leyendo el código. */
+export const aiName = ({ ai }: Pick<Visit, 'ai'>) => (!ai?.right ? '' : ai.took <= 60_000 ? tr('Parece una IA', 'Looks like an AI') : tr('Quizá una IA', 'Maybe an AI'))
 export type Asked = {
   at: number
   method: string
@@ -59,7 +63,7 @@ export type Visits = {
   routes: string[] | null
   /** Las que nadie abre por accidente y la app no usa (`suggestions` en `src/decoy.rs`) */
   suggested?: string[]
-  total: { visits: number; requests: number; wasted: number; keys: number; used: number; new: number; /** Bloqueadas que no han atacado: los demás totales no las cuentan */ quiet: number; quiet_requests: number }
+  total: { visits: number; requests: number; wasted: number; keys: number; used: number; new: number; /** Las que parecen una IA */ ai?: number; /** Bloqueadas que no han atacado: los demás totales no las cuentan */ quiet: number; quiet_requests: number }
   /** Un tramo de `step` por fila, desde `from`: visitas, solicitudes, milisegundos y llaves. Sin `step`, días */
   from: number
   step?: number
@@ -127,6 +131,7 @@ const REPLIES: Record<string, string> = {
   upload: tr('Que su archivo quedó subido', 'That its file was uploaded'),
   front: tr('Una portada con un enlace a un panel falso', 'A front page linking to a fake admin panel'),
   robots: tr('Un robots.txt que señala los señuelos', 'A robots.txt pointing at the decoys'),
+  session: tr('La sesión que se le ofrece a una IA', 'The session offered to an AI'),
   error: tr('Un error común', 'An ordinary error'),
   missing: tr('Que no existe', 'That it does not exist'),
   unavailable: tr('Que el sitio no responde', 'That the site is not responding'),

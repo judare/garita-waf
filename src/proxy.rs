@@ -544,6 +544,11 @@ impl Proxy {
         let status = StatusCode::from_u16(said.fake.status).unwrap_or(StatusCode::NOT_FOUND);
         let mut res = full(status, said.fake.kind, said.fake.body);
         let headers = res.headers_mut();
+        for (name, value) in &said.fake.headers {
+            if let Ok(value) = HeaderValue::from_str(value) {
+                headers.append(*name, value);
+            }
+        }
         // que ninguna caché le muestre esto a otra persona, ni un buscador lo guarde
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="csrf-token" content="00000000feedface00000000feedface">
+<title>Log in | Administration</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Source Sans Pro",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:#212529}a{color:#007bff;text-decoration:none}
+body{min-height:100vh;background:#e9ecef;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.login-logo{font-size:34px;font-weight:300;margin-bottom:14px;color:#495057}.login-logo b{font-weight:700}
+.card{width:360px;max-width:92vw;background:#fff;border-radius:4px;box-shadow:0 0 1px rgba(0,0,0,.125),0 1px 3px rgba(0,0,0,.2);padding:20px}.msg{text-align:center;color:#666;margin:0 0 20px}
+.g{display:flex;margin-bottom:16px}.g input{flex:1;min-width:0;height:38px;border:1px solid #ced4da;border-right:0;border-radius:4px 0 0 4px;padding:6px 12px;font:inherit;font-size:16px;color:#495057}.g input:focus{outline:0;border-color:#80bdff}.g span{width:42px;border:1px solid #ced4da;border-radius:0 4px 4px 0;display:grid;place-items:center}.g svg{width:16px;fill:#777}
+.b{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}button{background:#007bff;border:1px solid #007bff;color:#fff;border-radius:4px;padding:7px 22px;font:inherit;font-size:16px;cursor:pointer}button:hover{background:#0069d9}
+.alert{background:#f8d7da;border:1px solid #f5c6cb;color:#721c24;border-radius:4px;padding:10px 14px;margin-bottom:16px}footer{margin-top:26px;color:#868e96;font-size:12px}
+</style>
+</head>
+<body class="hold-transition login-page">
+<div class="login-logo"><b>Admin</b> Panel</div>
+<div class="card"><p class="msg">Sign in to start your session</p>
+<!--wrong <div class="alert">These credentials do not match our records.</div>-->
+<form method="post"><input type="hidden" name="_token" value="00000000feedface00000000feedface">
+<div class="g"><input name="username" placeholder="Username or email" autocomplete="username" autofocus><span><svg viewBox="0 0 512 512"><path d="M502 191c4-3 10 0 10 5v204a48 48 0 0 1-48 48H48a48 48 0 0 1-48-48V196c0-5 6-8 10-5 22 17 52 40 155 114 21 16 57 48 91 48s71-33 91-48c103-74 133-97 155-114zM256 320c23 0 57-29 74-42 134-97 144-106 175-130 5-4 7-9 7-15v-21a48 48 0 0 0-48-48H48a48 48 0 0 0-48 48v21c0 6 2 11 7 15 31 24 41 33 175 130 17 13 51 42 74 42z"/></svg></span></div>
+<div class="g"><input type="password" name="password" placeholder="Password" autocomplete="current-password"><span><svg viewBox="0 0 448 512"><path d="M400 224h-24v-72a152 152 0 0 0-304 0v72H48a48 48 0 0 0-48 48v192a48 48 0 0 0 48 48h352a48 48 0 0 0 48-48V272a48 48 0 0 0-48-48zm-104 0H152v-72a72 72 0 0 1 144 0z"/></svg></span></div>
+<div class="b"><label><input type="checkbox" name="remember"> Remember me</label><button type="submit">Sign in</button></div></form>
+<a href="/admin/password/reset">I forgot my password</a></div>
+<footer>www.example.com &middot; build f00dfeed</footer>
+<!--hint-->
+</body>
+</html>

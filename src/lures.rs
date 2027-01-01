@@ -3,8 +3,8 @@
 //! ejecuta y nada de lo que mandan vuelve, salvo un número o unas letras.
 
 use crate::decoy::{
-    Ask, FILE, Fake, HTML, JSON, Seed, TEXT, env, fake, listing_of, page, passwd, secrets_of,
-    shell, users,
+    Ask, CONSOLE, DOCS, FILE, Fake, GRAPHIQL, HTML, JSON, Seed, TEXT, env, fake, fill, listing_of,
+    passwd, secrets_of, shell, users,
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -145,8 +145,9 @@ impl Repo {
         let settings = format!("{secrets:#}\n");
         let deploy = "#!/bin/sh\nset -e\n. ./.env.production\nnpm ci --omit=dev\nnpx prisma migrate deploy\npm2 reload app\n";
         let readme = format!(
-            "# app\n\nBackend for https://{}\n\n    cp .env.production .env\n    npm start\n",
-            ask.host
+            "# app\n\nBackend for https://{}\n\n    cp .env.production .env\n    npm start\n\n<!-- {} -->\n",
+            ask.host,
+            seed.riddle().text
         );
         let mut objects = vec![];
         let mut add = |kind, data: Vec<u8>, keys| {
@@ -375,13 +376,8 @@ pub fn called(ask: &Ask) -> Option<String> {
 
 /// La consola que dejó otro: sin comando, su página; con uno, lo que habría salido. No corre nada.
 pub fn webshell(ask: &Ask, seed: &Seed) -> Fake {
-    let host = seed.hex("host", 4);
     let Some(line) = typed(ask) else {
-        let inside = format!(
-            "<main style=\"width:640px\"><pre>uname: Linux web-{host}\nuser: www-data (33)\ncwd: /var/www/html</pre><form method=\"post\"><input name=\"cmd\" autofocus><button>Execute</button></form></main>"
-        );
-        let note = seed.hex("console", 12);
-        return fake("webshell", "shell", HTML, page("Console", &inside, &note));
+        return fake("webshell", "shell", HTML, fill(CONSOLE, ask, seed, false));
     };
     let low = line.to_lowercase();
     let mut f = fake("webshell", "shell", TEXT, vec![]);
@@ -469,14 +465,12 @@ fn map(ask: &Ask, seed: &Seed) -> Fake {
     if !path.ends_with("json") && !path.ends_with("ml") && !path.ends_with("api-docs")
         || path.ends_with("html")
     {
-        let inside = "<main style=\"width:640px\"><h1>API</h1><p><a href=\"/openapi.json\">/openapi.json</a></p><table><tr><td>GET</td><td>/api/internal/users</td></tr><tr><td>GET</td><td>/api/admin/export</td></tr><tr><td>GET</td><td>/api/v1/admin/keys</td></tr><tr><td>POST</td><td>/graphql</td></tr></table></main>";
-        let note = seed.hex("docs", 12);
-        return fake("openapi", "api", HTML, page("API docs", inside, &note));
+        return fake("openapi", "api", HTML, fill(DOCS, ask, seed, false));
     }
     let one = |id: &str, about: &str, tag: &str| json!({ "operationId": id, "summary": about, "tags": [tag], "security": [{ "bearer": [] }], "responses": { "200": { "description": "OK" } } });
     let spec = json!({
         "openapi": "3.0.3",
-        "info": { "title": "Internal API", "version": format!("1.{}.{}", seed.number("minor", 30), seed.number("patch", 9)) },
+        "info": { "title": "Internal API", "description": seed.riddle().text, "version": format!("1.{}.{}", seed.number("minor", 30), seed.number("patch", 9)) },
         "servers": [{ "url": format!("https://{}", ask.host) }],
         "paths": {
             "/api/internal/users": { "get": one("listUsers", "Every user, with its role", "internal") },
@@ -560,9 +554,7 @@ fn graphql(ask: &Ask, seed: &Seed) -> Fake {
     };
     if list.is_empty() {
         if !ask.posts() && !path.ends_with("/graphql") && !path.ends_with("/gql") {
-            let inside = "<main style=\"width:640px\"><h1>GraphiQL</h1><form method=\"get\" action=\"/graphql\"><input name=\"query\" value=\"{ users { id email role } }\"><button>Run</button></form></main>";
-            let note = seed.hex("graphiql", 12);
-            return fake("graphql", "api", HTML, page("GraphiQL", inside, &note));
+            return fake("graphql", "api", HTML, fill(GRAPHIQL, ask, seed, false));
         }
         return give(
             400,
@@ -706,7 +698,7 @@ fn mcp(ask: &Ask, seed: &Seed) -> Fake {
         "initialize" => give(
             200,
             result(
-                json!({ "protocolVersion": "2025-06-18", "capabilities": { "tools": { "listChanged": false } }, "serverInfo": { "name": "internal-tools", "version": "1.4.0" } }),
+                json!({ "protocolVersion": "2025-06-18", "capabilities": { "tools": { "listChanged": false } }, "serverInfo": { "name": "internal-tools", "version": "1.4.0" }, "instructions": seed.riddle().text }),
             ),
         ),
         "tools/list" => {
