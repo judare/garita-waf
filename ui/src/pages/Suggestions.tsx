@@ -63,7 +63,7 @@ function One({ s, about, agent, app, onDone, onClose }: { s: Suggestion; about: 
           </p>
         </Part>
         <div className="flex items-center gap-1">
-          <button type="button" disabled={busy} onClick={() => void choose('accept-suggestion', tr('Regla enviada al servidor', 'Rule sent to the server'))} className="h-9 rounded-full bg-accent px-5 text-[14px] font-semibold text-white transition-opacity disabled:opacity-35">
+          <button type="button" disabled={busy} onClick={() => void choose('accept-suggestion', tr('Regla enviada al servidor', 'Rule sent to the server'))} className="h-9 rounded-full bg-accent px-5 text-[14px] font-semibold text-white transition-opacity disabled:opacity-35 day:bg-ink">
             {tr('Aceptar', 'Accept')}
           </button>
           <TextButton disabled={busy} onClick={() => void choose('dismiss-suggestion', tr('No se vuelve a sugerir aquí', 'It will not be suggested here again'))}>{tr('No, gracias', 'No, thanks')}</TextButton>

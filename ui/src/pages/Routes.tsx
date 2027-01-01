@@ -140,7 +140,7 @@ export function Routes({ project, first, onFirst, find, onStream }: {
         </Summary>
       )}
       {value && (
-        <div className="mt-5 flex items-center justify-between gap-4 rounded-[14px] py-2.5 pl-4 pr-2 shadow-[inset_0_0_0_1px_var(--edge)]">
+        <div className="mt-5 flex items-center justify-between gap-4 rounded-[14px] py-2.5 pl-4 pr-2 shadow-[inset_0_0_0_1px_var(--edge)] day:bg-card day:shadow-none">
           <p className="min-w-0 text-[14px]">
             {tr('Quién entra', 'Who gets in')}
             <span className="block text-[13px] text-ink-3">

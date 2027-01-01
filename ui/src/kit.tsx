@@ -318,7 +318,7 @@ export function Segmented<T extends string | number>(p: {
     <div
       role="group"
       aria-label={p.label}
-      className="relative grid shrink-0 auto-cols-fr grid-flow-col rounded-full bg-fill/[.07] p-1 shadow-[inset_0_0_0_.5px_var(--edge)]"
+      className="relative grid shrink-0 auto-cols-fr grid-flow-col rounded-full bg-fill/[.07] p-1 shadow-[inset_0_0_0_.5px_var(--edge)] day:shadow-none"
     >
       <span
         aria-hidden
@@ -779,7 +779,7 @@ export const Figure = ({ label, value, tone = '' }: { label: string; value: stri
 )
 
 /** El borde de lo que va arriba en Resumen y Tráfico. */
-export const CARD = 'overflow-hidden rounded-[20px] shadow-[inset_0_0_0_1px_var(--edge)]'
+export const CARD = 'overflow-hidden rounded-[20px] shadow-[inset_0_0_0_1px_var(--edge)] day:bg-card day:shadow-none'
 /** El título de una parte de la página. */
 export const Title = ({ children }: { children: ReactNode }) => <h2 className="text-[20px] font-bold tracking-[-0.02em]">{children}</h2>
 
@@ -1056,7 +1056,7 @@ export const Box = ({ title, action, hint, children }: { title?: string; /** Al 
 /** El botón que termina un formulario, al pie de un `Sheet`. */
 export const MainButton = ({ children, disabled, onClick }: { children: ReactNode; disabled?: boolean; onClick: () => void }) =>
   canEdit() ? (
-    <button type="button" disabled={disabled} onClick={onClick} className="h-9 rounded-full bg-accent px-5 text-[14px] font-semibold text-white transition-opacity disabled:opacity-35">
+    <button type="button" disabled={disabled} onClick={onClick} className="h-9 rounded-full bg-accent px-5 text-[14px] font-semibold text-white transition-opacity disabled:opacity-35 day:bg-ink">
       {children}
     </button>
   ) : null

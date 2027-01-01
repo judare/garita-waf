@@ -45,36 +45,38 @@
   --code-name: #b281eb;
   --code-note: #7f8c98;
 }
+/* de día: página blanca, superficies de un solo gris (`card`) sin borde, tinta para la acción principal y azul solo en enlaces */
 :root[data-theme='light'] {
   color-scheme: light;
   --ink: #1d1d1f;
-  --ink-2: #515154;
-  --ink-3: #6e6e73;
-  --ink-4: #86868b;
-  --accent: #006edb;
+  --ink-2: #6e6e73;
+  --ink-3: #86868b;
+  --ink-4: #a1a1a6;
+  --accent: #0071e3;
   --folder: #4fb0f7;
-  --picked: rgb(0 0 0 / 0.06);
-  --bad: #d9000d;
-  --warn: #b85000;
+  --picked: #f5f5f7;
+  --bad: #e0281e;
+  --warn: #b8730a;
   --robot: #6e6e73;
-  --good: #1a7f37;
-  --bar: #0a84ff;
+  --good: #248a3d;
+  --bar: #0071e3;
   --bad-dot: #ff3b30;
   --warn-dot: #ff9f0a;
   --good-dot: #34c759;
   --page: #fff;
   --panel: #fff;
   --card: #f5f5f7;
-  --float: #f4f4f6;
+  --float: #f5f5f7;
   --float-shade: rgb(0 0 0 / 0.07);
   --raised: #fff;
   --well: #f5f5f7;
-  --fill: #000;
+  /* un gris con algo de azul: con transparencia da el de `card` */
+  --fill: #4a4a68;
   --thumb: #fff;
   --thumb-shade: rgb(0 0 0 / 0.16);
-  --edge: rgb(0 0 0 / 0.1);
-  --shade: rgb(0 0 0 / 0.18);
-  --space: linear-gradient(#f0f0f3, #f0f0f3);
+  --edge: rgb(0 0 0 / 0.07);
+  --shade: rgb(0 0 0 / 0.14);
+  --space: linear-gradient(#f2f2f7, #f2f2f7);
 
   --code-word: #9b2393;
   --code-text: #c41a16;

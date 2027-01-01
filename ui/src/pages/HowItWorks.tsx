@@ -894,7 +894,7 @@ export function HowItWorks({ project: p, rules, onClose }: { project: Project; r
           <span className="pl-2.5 text-[12.5px] text-ink-3 max-sm:hidden">{tr('Simular', 'Simulate')}</span>
           <TextMenu label={tr('Caso para simular', 'Case to simulate')} options={cases.map((c) => [c.id, c.label] as const)} value={sim.id} onChange={(id) => jump(0, null, id)} />
           {sim.mode !== 'run' && <Round label={tr('Atrás', 'Back')} onClick={back} disabled={!active}><Glyph d="M12.5 3.5v9L6 8zM3.8 3.5v9" /></Round>}
-          <button type="button" onClick={play} title={tr('Es una animación: no envía nada', 'It is an animation: nothing is sent')} className="flex h-8 items-center gap-1.5 rounded-[9px] bg-accent pl-2.5 pr-3.5 text-[12.5px] font-semibold text-white">
+          <button type="button" onClick={play} title={tr('Es una animación: no envía nada', 'It is an animation: nothing is sent')} className="flex h-8 items-center gap-1.5 rounded-[9px] bg-accent pl-2.5 pr-3.5 text-[12.5px] font-semibold text-white day:bg-ink">
             <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5 fill-current"><path d={sim.mode === 'run' ? 'M4 3h3v10H4zM9 3h3v10H9z' : 'M4.5 2.8v10.4L13 8z'} /></svg>
             {sim.mode === 'run' ? tr('Pausar', 'Pause') : tr('Reproducir', 'Play')}
           </button>
