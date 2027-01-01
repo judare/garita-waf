@@ -136,7 +136,7 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
         <span className="whitespace-nowrap text-[13px] text-ink-3">{number(times.length)}{tr(' por minuto', ' per minute')}</span>
         <Field
           type="search"
-          className="ml-auto w-52 text-right max-sm:order-last max-sm:w-full max-sm:text-left"
+          className="ml-auto w-52 text-right max-sm:order-last max-sm:w-full max-sm:text-left day:w-60 day:rounded-full day:bg-card day:px-4 day:text-left day:max-sm:w-full"
           placeholder={tr('Buscar IP, URL o cuenta', 'Search IP, URL or account')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -410,11 +410,11 @@ const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; colum
   const bad = isBad(r)
   // la celda fija tapa el fondo del renglón: lleva encima el mismo
   // de día el renglón queda blanco: el color ya lo dice el resultado
-  const plain = 'day:bg-transparent day:hover:bg-fill/[.04] day:group-hover:bg-fill/[.04]'
-  const look = r.stopped ? `bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1] ${plain}` : bad ? `bg-warn/[.06] hover:bg-warn/[.1] group-hover:bg-warn/[.1] ${plain}` : 'hover:bg-fill/[.04] group-hover:bg-fill/[.04]'
+  const plain = 'day:bg-transparent day:hover:bg-transparent day:group-hover:bg-transparent'
+  const look = r.stopped ? `bg-bad/[.06] hover:bg-bad/[.1] group-hover:bg-bad/[.1] ${plain}` : bad ? `bg-warn/[.06] hover:bg-warn/[.1] group-hover:bg-warn/[.1] ${plain}` : `hover:bg-fill/[.04] group-hover:bg-fill/[.04] ${plain}`
   return (
     <tr onClick={() => onOpen(r)} onContextMenu={(e) => onMenu(r, e)} className={`group cursor-pointer ${look}`}>
-      <td className={`${FIXED} border-b border-fill/[.06]`}>
+      <td className={`${FIXED} border-b border-fill/[.06] day:rounded-l-[12px] day:border-transparent day:group-hover:bg-card`}>
         {/* con el teclado se entra por aquí */}
         <OnHover actions={<Decide ip={r.ip} />}>
         <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(r))} className={`flex h-9 w-full items-center gap-2 px-2 text-left focus-visible:outline-offset-[-2px] ${look}`}>
@@ -433,7 +433,7 @@ const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; colum
         </OnHover>
       </td>
       {columns.map((c) => (
-        <td key={c.id} title={c.title?.(r) ?? undefined} className={`border-b border-fill/[.06] px-3 text-ink-2 ${c.right ? 'text-right' : ''} ${c.id === 'device' || ACTIVE.includes(c.id) ? '' : 'truncate'}`}>
+        <td key={c.id} title={c.title?.(r) ?? undefined} className={`border-b border-fill/[.06] px-3 text-ink-2 day:border-transparent day:last:rounded-r-[12px] day:group-hover:bg-card ${c.right ? 'text-right' : ''} ${c.id === 'device' || ACTIVE.includes(c.id) ? '' : 'truncate'}`}>
           {c.cell(r)}
         </td>
       ))}
