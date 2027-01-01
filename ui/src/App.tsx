@@ -291,7 +291,7 @@ function Panel({ onExit }: { onExit: () => void }) {
       </div>
       </div>
       <main key={`${agent.id}/${id}/${at.tab}/${visit}`} className={hasMap ? 'pt-5' : 'animate-page pt-9'}>
-        {at.tab === 'resumen' && <Overview project={project} reload={load} find={find} onTab={(tab) => go(id, tab)} />}
+        {at.tab === 'resumen' && <div className="lively"><Overview project={project} reload={load} find={find} onTab={(tab) => go(id, tab)} /></div>}
         {hasMap && (
           <div className="mb-12">
             <LiveMap project={project} onStream={(wanted) => toStream(wanted)} find={find} />
@@ -302,7 +302,7 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'rutas' && <Routes project={project} first={route} onFirst={() => setRoute(null)} find={find} onStream={(f) => toStream(f)} />}
         {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} onHoneypot={toHoneypot} accounts={!!project.identity} />}
         {at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} onStream={toStream} reload={load} />}
-        {at.tab === 'confianza' && <TrustedIps app={id} accounts={!!project.identity} find={find} onStream={toStream} onRoute={(route) => toRoute(route)} />}
+        {at.tab === 'confianza' && <div className="lively"><TrustedIps app={id} accounts={!!project.identity} find={find} onStream={toStream} onRoute={(route) => toRoute(route)} /></div>}
         {at.tab === 'auditoria' && <AuditPage app={id} find={filters.auditoria} setFind={setAudit} />}
         {at.tab === 'configuracion' && <SettingsPage part={at.part} agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
         {at.tab === 'reglas' && <Rules project={project} agent={agent.id} suggested={pendingRules} onSuggested={() => void askSuggestions()} onHoneypot={() => toHoneypot(null)} onCode={!agent.owner && project.proxied ? () => goTo(`${agent.id}/${id}/configuracion/codigo`) : undefined} reload={load} find={find} onStream={toStream} first={rule} onFirst={() => setRule(null)} />}

@@ -84,6 +84,11 @@
   --code-name: #6c36a9;
   --code-note: #5d6c79;
 }
+/* Resumen y Confianza: de día, el mismo verde de la noche */
+:root[data-theme='light'] .lively {
+  --good: #30d158;
+  --good-dot: #30d158;
+}
 
 /* solo en el modo claro */
 @custom-variant day (&:where([data-theme='light'] *):not(:where(.night, .night *)));
