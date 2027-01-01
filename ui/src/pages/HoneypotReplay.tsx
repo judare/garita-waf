@@ -355,6 +355,33 @@ function Preview({ peek: { s, x, y }, host, box, onClose }: { peek: Peek; host: 
   )
 }
 
+/**
+ * El panel prohíbe estilos escritos en la página (CSP), y un `srcDoc` hereda esa regla: se sacan de aquí y `dress` los pone
+ * desde el código, que sí se permite. Se va además todo lo que correría o saldría a la red.
+ */
+function undress(html: string) {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const css = [...doc.querySelectorAll('style')].map((el) => (el.remove(), el.textContent ?? ''))
+  for (const el of doc.querySelectorAll('script,link,base,iframe,object,embed,meta[http-equiv=refresh i]')) el.remove()
+  for (const el of doc.querySelectorAll('*')) {
+    for (const { name, value } of [...el.attributes]) if (/^(on|autofocus|srcset|background|poster|ping)/i.test(name) || (/^(src|data|action|formaction)$/i.test(name) && !/^data:image\//i.test(value))) el.removeAttribute(name)
+    const own = el.getAttribute('style')
+    if (own === null) continue
+    el.removeAttribute('style')
+    el.setAttribute('data-style', own)
+  }
+  return { html: `<!doctype html>${doc.documentElement.outerHTML}`, css }
+}
+function dress(doc: Document, css: string[]) {
+  const { CSSStyleSheet: Sheet } = doc.defaultView as Window & typeof globalThis
+  doc.adoptedStyleSheets = css.map((text) => {
+    const sheet = new Sheet()
+    sheet.replaceSync(text)
+    return sheet
+  })
+  for (const el of doc.querySelectorAll<HTMLElement>('[data-style]')) el.style.cssText = el.dataset.style!
+}
+
 /** La página a escala, solo mientras está a la vista. Lo que escribió el atacante entra como valor de un campo: nunca como HTML. */
 export function Site({ page, name, inner, user, pass }: { page: Page; name: string; inner: number; user?: string; pass?: string }) {
   const box = useRef<HTMLSpanElement>(null)
@@ -367,6 +394,8 @@ export function Site({ page, name, inner, user, pass }: { page: Page; name: stri
     watch.observe(el)
     return () => watch.disconnect()
   }, [])
+  const { html, css } = useMemo(() => undress(page.html), [page.html])
+  const [ready, setReady] = useState(false)
   const fill = (doc: Document | null) => {
     const word = doc?.querySelector<HTMLInputElement>('input[type=password]')
     const who = doc?.querySelector<HTMLInputElement>('form input[type=text],form input:not([type])')
@@ -384,7 +413,12 @@ export function Site({ page, name, inner, user, pass }: { page: Page; name: stri
   const scale = size.w / inner
   return (
     <span ref={box} className="absolute inset-0 block overflow-hidden">
-      {near && size.w > 0 && <iframe title={name} aria-hidden tabIndex={-1} sandbox={page.ours ? 'allow-same-origin' : ''} srcDoc={page.html} onLoad={(e) => page.ours && fill(e.currentTarget.contentDocument)} className="pointer-events-none origin-top-left border-0 bg-white" style={{ width: inner, height: size.h / scale, transform: `scale(${scale})` }} />}
+      {near && size.w > 0 && <iframe title={name} aria-hidden tabIndex={-1} sandbox="allow-same-origin" srcDoc={html} onLoad={(e) => {
+          const doc = e.currentTarget.contentDocument
+          if (doc) dress(doc, css)
+          if (page.ours) fill(doc)
+          setReady(true)
+        }} className="pointer-events-none origin-top-left border-0 bg-white" style={{ width: inner, height: size.h / scale, transform: `scale(${scale})`, visibility: ready ? 'visible' : 'hidden' }} />}
     </span>
   )
 }
