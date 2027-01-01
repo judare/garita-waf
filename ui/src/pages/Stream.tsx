@@ -352,7 +352,7 @@ const ACTIVE = ['user', 'customer', 'isp']
 /** Un dato por columna. Lo primero cabe sin desplazarse: qué pidió y cómo le fue. */
 const COLUMNS: Column[] = [
   { id: 'at', label: tr('Hora', 'Time'), width: 84, cell: (r) => <span className="text-ink-3">{CLOCK.format(r.at)}</span>, title: (r) => fullDate(r.at) },
-  { id: 'route', label: tr('Solicitud', 'Request'), width: 310, cell: (r) => <RouteName route={`${r.method} ${r.url}`} />, title: (r) => `${r.method} ${r.url}` },
+  { id: 'route', label: tr('Solicitud', 'Request'), width: 310, cell: (r) => <span className="day:text-ink"><RouteName route={`${r.method} ${r.url}`} /></span>, title: (r) => `${r.method} ${r.url}` },
   {
     id: 'status',
     label: tr('Resp.', 'Status'),
@@ -370,7 +370,7 @@ const COLUMNS: Column[] = [
       const marked = r.tag === 'origin' && !!r.ip && r.nets.length > 0
       const { tone, dot } = tagLook(marked && !r.stopped ? { ...r, tag: 'clean' } : r)
       return (
-        <span className={`flex items-center gap-1.5 ${tone} ${isBad(r) ? 'font-semibold' : ''}`}>
+        <span className={`flex items-center gap-1.5 ${tone} ${isBad(r) ? 'font-semibold day:font-medium' : ''} day:text-ink`}>
           <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
           <span className="truncate">{!marked ? tagName(r) : r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean}</span>
         </span>
@@ -400,7 +400,7 @@ const COLUMNS: Column[] = [
   { id: 'city', label: tr('Ciudad', 'City'), width: 160, cell: (r) => r.place?.city || NONE, title: (r) => r.place?.city },
   { id: 'isp', label: tr('Proveedor', 'Provider'), width: 210, cell: (r) => withActions(r.isp, <DecideProvider ip={r.ip} o={r} />), title: (r) => r.isp },
   { id: 'asn', label: 'ASN', width: 96, cell: (r) => (r.asn ? <span className="text-ink-3">AS{r.asn}</span> : NONE) },
-  { id: 'net', label: tr('Red', 'Network'), width: 120, cell: (r) => (r.nets.length ? <span className="text-warn">{r.vpn ?? r.nets.map((n) => (n === 'tor' ? 'Tor' : 'VPN')).join(', ')}</span> : NONE), title: (r) => r.vpn },
+  { id: 'net', label: tr('Red', 'Network'), width: 120, cell: (r) => (r.nets.length ? <span className="text-warn day:text-ink-2">{r.vpn ?? r.nets.map((n) => (n === 'tor' ? 'Tor' : 'VPN')).join(', ')}</span> : NONE), title: (r) => r.vpn },
   { id: 'rule', label: tr('Regla', 'Rule'), width: 160, cell: (r) => (r.rule ? ruleName(r.rule) : NONE), title: (r) => r.rule && ruleName(r.rule) },
   { id: 'sample', label: tr('Coincidió', 'Matched'), width: 200, cell: (r) => (r.sample ? <Mono>{r.sample}</Mono> : NONE), title: (r) => r.sample },
 ]
@@ -427,7 +427,7 @@ const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; colum
             <span className="w-4 shrink-0" />
           )}
           <span className="truncate" title={r.ip}>{r.ip ? <Mono>{r.ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
-          <IpScore ip={r.ip} />
+          <IpScore ip={r.ip} className="day:text-ink-3" />
           <RobotMark agent={r.agent} />
         </button>
         </OnHover>
