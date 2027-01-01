@@ -137,9 +137,8 @@ pub struct App {
     #[serde(default = "block")]
     pub mode: Mode,
     /// Lo que se detecta en el cuerpo. Aparte porque es donde viven los falsos positivos: un editor de SQL o un correo
-    /// en HTML mandan a propósito lo mismo que un ataque
-    #[serde(default = "monitor")]
-    pub body: Mode,
+    /// en HTML mandan a propósito lo mismo que un ataque. Sin decirlo, se rechaza (`BODY`)
+    pub body: Option<Mode>,
     /// Peticiones por minuto de una IP, o de quien diga `flood_by`, antes de frenarla
     #[serde(default = "flood")]
     pub flood_per_minute: u32,
@@ -238,9 +237,8 @@ fn timeout() -> u64 {
 fn block() -> Mode {
     Mode::Block
 }
-fn monitor() -> Mode {
-    Mode::Monitor
-}
+/// Lo que se detecta en el cuerpo, mientras nadie diga otra cosa: no pasa, pero no bloquea la IP.
+pub const BODY: Mode = Mode::Deny;
 fn flood() -> u32 {
     1200
 }

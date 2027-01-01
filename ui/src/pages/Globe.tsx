@@ -134,11 +134,7 @@ export default function Globe(p: {
       map.current?.flyTo({ center: [lon, lat], zoom, duration: 1800, essential: true })
     },
     home() {
-      map.current?.flyTo({
-        center: middleOf(props.current.spots, props.current.server),
-        zoom: fit(box.current!, props.current.right) + 0.9,
-        duration: 1600,
-      })
+      map.current?.flyTo({ ...opening(box.current!, props.current), duration: 1600 })
     },
     world() {
       map.current?.flyTo({ center: middleOf(props.current.spots, props.current.server), zoom: fit(box.current!, props.current.right), duration: 1600 })
@@ -165,8 +161,7 @@ export default function Globe(p: {
       const m = new maplibregl.Map({
         container: el,
         style: styled(props.current.light),
-        center: middleOf(props.current.spots, props.current.server),
-        zoom: fit(el, props.current.right) + 0.9,
+        ...opening(el, props.current),
         attributionControl: false,
         dragRotate: false,
         touchPitch: false,
@@ -305,6 +300,28 @@ function middleOf(spots: Spot[], server: { lat: number; lon: number }): [number,
     z += w * Math.sin(s.lat * rad)
   }
   return [Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad]
+}
+
+/** Como abre el mapa. De día el globo llena el recuadro, también detrás del panel, y el servidor queda a la vista. */
+function opening(el: HTMLElement, { spots, server, right, light }: { spots: Spot[]; server: { lat: number; lon: number }; right: number; light: boolean }) {
+  const center = middleOf(spots, server)
+  const near = fit(el, right) + 0.9
+  if (!light) return { center, zoom: near }
+  const rad = Math.PI / 180
+  const [width, height] = [el.clientWidth, el.clientHeight]
+  const radius = Math.max(Math.hypot(width, height) / 2 + 6, (512 * 2 ** near) / (2 * Math.PI))
+  const from = new maplibregl.LngLat(...center)
+  const away = from.distanceTo(new maplibregl.LngLat(server.lon, server.lat)) / 6371008.8
+  const room = Math.asin(Math.min(1, (Math.min(width, height) / 2 - 40) / radius))
+  // al otro lado del mundo no caben los dos: se queda con la gente
+  if (away > room && away < 2 * room + 0.2) {
+    const part = (away - room) / away
+    const east = ((server.lon - center[0] + 540) % 360) - 180
+    center[0] += east * part
+    center[1] += (server.lat - center[1]) * part
+  }
+  // el globo crece con la latitud del centro
+  return { center, zoom: Math.log2((radius * 2 * Math.PI * Math.cos(center[1] * rad)) / 512) }
 }
 
 /** El zoom con el que el globo cabe entero. */

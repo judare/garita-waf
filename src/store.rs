@@ -401,6 +401,8 @@ pub struct State {
     pub split: bool,
     /// Ya se separó lo de cada herramienta de "Operadores" (`Store::tools`)
     pub tools: bool,
+    /// Ya se decidió qué pasa con los proyectos de antes de que el cuerpo se rechazara de fábrica (`Store::keep_body`)
+    pub firm: bool,
     pub blocks: Vec<Block>,
     pub accounts: Vec<AccountBlock>,
     pub trusted_accounts: Vec<AccountTrust>,
@@ -440,7 +442,10 @@ impl Store {
         let state = match fs::read(dir.join("state.json")) {
             // un estado ilegible detiene el arranque: seguir borraría los bloqueos (nginx deja pasar mientras tanto)
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("state.json: {e}"))?,
-            Err(_) => State::default(),
+            Err(_) => State {
+                firm: true,
+                ..State::default()
+            },
         };
         let since = now().saturating_sub(KEEP);
         let text = fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
@@ -486,6 +491,19 @@ impl Store {
                 }
             }
         }
+    }
+
+    /// Antes, lo que se detectaba en el cuerpo solo se registraba de fábrica. Quien ya estaba sigue así, una vez:
+    /// actualizar no le rechaza nada a su app. Cambiarlo es decisión suya, en Reglas.
+    pub fn keep_body(&mut self, apps: &[crate::config::App]) {
+        if std::mem::replace(&mut self.state.firm, true) {
+            return;
+        }
+        for app in apps.iter().filter(|a| a.body.is_none()) {
+            let own = self.state.apps.entry(app.id.clone()).or_default();
+            own.body.get_or_insert(Mode::Monitor);
+        }
+        self.dirty = true;
     }
 
     /// Una ruta que no revisaba "Operadores" tampoco revisa lo de Mongo, que salió de ahí, ni lo de las demás

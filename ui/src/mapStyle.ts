@@ -49,8 +49,20 @@ export const NIGHT = {
   horizon: '#2b3f94',
   plain: '#141f4a',
 }
-/** El del panel de día: el mismo mapa de la noche, y solo el aire que lo rodea es claro. */
-export const DAY: typeof NIGHT = { ...NIGHT, sky: '#ffffff', horizon: '#ffffff' }
+/** El del panel de día: el mapa de la noche, más vivo y con el aire claro. */
+export const DAY: typeof NIGHT = {
+  ...NIGHT,
+  water: '#2f5be0',
+  river: '#3f6df0',
+  country: '#ffffff',
+  border: '#dfe6f5',
+  closed: '#5d6b94',
+  relief: { ...NIGHT.relief, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 0.9, 8, 0.3], 'raster-brightness-max': 0.82, 'raster-saturation': 0.65 },
+  land: '#4f8a4a',
+  green: '#4f9a4c',
+  sky: '#ffffff',
+  horizon: '#ffffff',
+}
 /** El de la portada, claro. */
 export const COVER: typeof NIGHT = {
   ...NIGHT,

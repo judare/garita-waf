@@ -5,7 +5,7 @@ use crate::{
     activity::Activity,
     behavior::{self, Behavior},
     bots,
-    config::{App, Config, Counted, Failure, Mode, Reach},
+    config::{App, BODY, Config, Counted, Failure, Mode, Reach},
     cost::{self, Costs, timed},
     crowds::Hand,
     fields::{self, Fields},
@@ -580,13 +580,14 @@ fn credential<'a>(r: &'a Request) -> Option<&'a [u8]> {
 }
 
 impl Engine {
-    pub fn new(config: Config, store: Store, stats: Stats) -> Self {
+    pub fn new(config: Config, mut store: Store, stats: Stats) -> Self {
         let mut builtin = config.trusted_nets();
         builtin.extend(
             ["127.0.0.0/8", "::1"]
                 .iter()
                 .filter_map(|n| ip::parse_net(n)),
         );
+        store.keep_body(&config.apps);
         let behavior = Behavior::new(&config.data_dir, now());
         let scripts = Scripts::default();
         for (app, own) in &store.state.apps {
@@ -737,7 +738,7 @@ impl Engine {
         let own = store.state.apps.get(&app.id);
         (
             own.and_then(|o| o.mode).unwrap_or(app.mode),
-            own.and_then(|o| o.body).unwrap_or(app.body),
+            own.and_then(|o| o.body).or(app.body).unwrap_or(BODY),
             own.and_then(|o| o.flood_per_minute)
                 .unwrap_or(app.flood_per_minute),
         )
@@ -3438,11 +3439,35 @@ pub mod tests {
     }
 
     #[test]
+    fn el_cuerpo_se_rechaza_de_fabrica_y_quien_ya_estaba_sigue_igual() {
+        let mut e = engine("");
+        let app = e.config.apps[0].clone();
+        assert_eq!(e.settings(&app).1, Mode::Deny);
+        // un servidor que viene de antes: su proyecto solo registraba
+        let mut store = Store::open(&e.config.data_dir).unwrap();
+        store.state.firm = false;
+        store.keep_body(&e.config.apps);
+        assert_eq!(store.state.apps["a"].body, Some(Mode::Monitor));
+        // una sola vez: lo que escoja después se queda
+        store.state.apps.get_mut("a").unwrap().body = None;
+        store.keep_body(&e.config.apps);
+        assert_eq!(store.state.apps["a"].body, None);
+        // y lo que su archivo ya decía manda
+        store.state.firm = false;
+        e.config.apps[0].body = Some(Mode::Block);
+        store.keep_body(&e.config.apps);
+        assert_eq!(store.state.apps["a"].body, None);
+    }
+
+    #[test]
     fn lo_que_solo_registra_no_tapa_lo_que_bloquea() {
         let e = engine("");
         // `shell-word` solo registra y va antes que `event-handler`
-        assert_eq!(go(&e, "1.1.1.1", "/?a=;ls;"), Verdict::Pass);
-        assert_eq!(go(&e, "1.1.1.1", "/?a=;ls;&b=<x onerror=1>"), Verdict::Deny);
+        assert_eq!(go(&e, "1.1.1.1", "/?a=x;ls;"), Verdict::Pass);
+        assert_eq!(
+            go(&e, "1.1.1.1", "/?a=x;ls;&b=<x onerror=1>"),
+            Verdict::Deny
+        );
         // y lo que solo rechaza no tapa lo que bloquea
         set_rule(&e, "union-select", Mode::Deny);
         assert_eq!(go(&e, "1.1.1.2", "/?a=1 union select 2"), Verdict::Deny);
@@ -3643,9 +3668,13 @@ pub mod tests {
             e.check_body(&r, r#"{"sql":"select 1 union select 2"}"#, false)
                 .map_or(Verdict::Pass, |x| x.0)
         };
-        let e = engine("");
+        let e = engine("body='monitor'");
         assert_eq!(r(&e), Verdict::Pass);
         assert_eq!(e.store().events.len(), 1);
+        // de fábrica no pasa, y la IP sigue entrando
+        let e = engine("");
+        assert_eq!(r(&e), Verdict::Deny);
+        assert!(e.store().state.blocks.is_empty());
         assert_eq!(r(&engine("body='block'")), Verdict::Deny);
     }
 

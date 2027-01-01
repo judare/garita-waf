@@ -6,11 +6,13 @@ use hyper::HeaderMap;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde::Serialize;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 const CRLF: &str = "header-injection";
 /// Lo que se busca en los demás encabezados: ahí solo cabe lo que no puede ser otra cosa.
-const IN_HEADERS: [&str; 7] = [
+const IN_HEADERS: [&str; 9] = [
+    "callback-host",
+    "disguised-address",
     "expression",
     "next-middleware",
     "jndi",
@@ -20,10 +22,11 @@ const IN_HEADERS: [&str; 7] = [
     "strange-charset",
 ];
 /// Y esto, menos en el `Referer` del mismo sitio: ahí está la dirección de una página de la app, que ya se revisó.
-const IN_FOREIGN: [&str; 20] = [
+const IN_FOREIGN: [&str; 23] = [
     "encoded-sql",
     "js-disguised",
     "object-gadget",
+    "php-call",
     "php-code",
     "quote-tautology",
     "react-flight",
@@ -31,9 +34,11 @@ const IN_FOREIGN: [&str; 20] = [
     "script-tag",
     "sensitive-file",
     "serialized",
+    "shell-disguised",
     "sql-admin",
     "sql-blind",
     "sql-function",
+    "sql-script",
     "stacked-query",
     "template-engine",
     "template-probe",
@@ -51,9 +56,10 @@ const ONLY_HEADERS: [&str; 5] = [
     "url-override",
 ];
 /// Lo que alguien puede escribir sin mala intención: empieza solo registrando.
-const DOUBTFUL: [&str; 5] = [
+const DOUBTFUL: [&str; 6] = [
     "html-remote",
     "jwt-remote-key",
+    "local-address",
     "method-override",
     "shell-word",
     "sql-condition",
@@ -112,8 +118,32 @@ fn rule(id: &'static str, kind: Kind, instant: bool, about: &'static str, re: &s
         about,
         strict: false,
         path_only,
-        re: Regex::new(re).expect(id),
+        // con el `\b` de Unicode, una sola tilde en el texto la pasa a un motor veinte veces más lento
+        re: Regex::new(&re.replace(r"\b", r"(?-u:\b)")).expect(id),
     }
+}
+
+/// Como `rule`, con `\w` y `\d` solo de letras ASCII: con todo Unicode, una expresión larga pesa cien veces más.
+fn lean(id: &'static str, kind: Kind, instant: bool, about: &'static str, re: &str) -> Rule {
+    let (mut out, mut class, mut chars) = (String::new(), false, re.chars());
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            class = c == '[' || class && c != ']';
+            out.push(c);
+            continue;
+        }
+        match (chars.next(), class) {
+            (Some('w'), true) => out += "0-9A-Za-z_",
+            (Some('w'), false) => out += "[0-9A-Za-z_]",
+            (Some('d'), true) => out += "0-9",
+            (Some('d'), false) => out += "[0-9]",
+            (next, _) => {
+                out.push(c);
+                out.extend(next);
+            }
+        }
+    }
+    rule(id, kind, instant, about, &out)
 }
 
 /// Un dato que es todo él un número así, no un texto que lo menciona. Las direcciones y transacciones de
@@ -174,7 +204,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Probe,
             true,
             "Páginas PHP, ASP, JSP o CGI",
-            r"(?i)\.(?:php\d?|phtml|aspx?|ashx|asmx|jspx?|cgi|cfm)(?:/|$)",
+            r"(?i)\.(?:php\d?|phtml|phar|aspx?|ashx|asmx|jspx?|cgi|cfm)(?:/|$)|\.(?:php\d?|phtml|jspx?|aspx?)\.(?:jpe?g|png|gif|txt|bak)$",
         ),
         rule(
             "leaked-file",
@@ -213,12 +243,19 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "NemesIIS: código en la ruta de ASP.NET",
             r"(?i)/\([a-z]\([^)]{0,80}\)\)/[^\n]{0,200}[\x{201c}\x{201d}\x{2028}\x{2029}]|\bshared\s{1,5}sub\s{1,5}new\b",
         ),
+        lean(
+            "exploit-path",
+            Probe,
+            true,
+            "Rutas de fallas conocidas: WebLogic, SharePoint, Confluence, Hikvision",
+            r#"(?i)/(?:wls-wsat/|_async/asyncresponseservice|invoker/(?:jmx|ejb)invokerservlet|cfide/(?:administrator|adminapi)|_vti_(?:bin|pvt)/|_layouts/1[56]/toolpane\.aspx|sdk/weblanguage|vpns?/portal/scripts|webtools/control/(?:forgotpassword|programexport|xmlrpc)|setup/setup-s/|setup/setupadministrator\.action|setupwizard\.aspx/|apisix/(?:admin|batch-requests)(?:/|$)|plugins/servlet/gadgets/makerequest|securityrealm/user/|descriptorbyname/|api/jsonws/|v2/_catalog$|api/v1/namespaces/|manager/text/|mgmt/shared/|catalog-portal/ui/|api/2\.0/mlflow/|ajax-api/2\.0/|api/kernels$|computermetadata/v1|latest/meta-data|mifs/|telerik\.web\.ui|sitecore/shell|hoverfly|cslu/v1|geoserver/w[fm]s\?|functionrouter$)"#,
+        ),
         rule(
             "ai-tools",
             Probe,
             true,
             "Llaves de asistentes de IA y servidores de IA: .claude, .codex",
-            r"(?i)/\.(?:claude|codex|cursor|gemini|openclaw|anthropic|continue)(?:/|\.json$|$)|^/+mcp-rest/test/|^/+api/v1/build_public_tmp/",
+            r"(?i)/\.(?:claude|codex|cursor|gemini|openclaw|anthropic|continue|aider[\w.]{0,20}|windsurf|mcp|roo|cline|copilot|ollama|n8n|streamlit|huggingface|openai)(?:/|\.json$|$)|^/+mcp-rest/test/|^/+api/v1/build_public_tmp/",
         ),
         rule(
             "appliance",
@@ -267,6 +304,13 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         rule("null-byte", Traversal, false, "Byte nulo", r"\x00|\\u0000"),
         // --- Operadores
+        lean(
+            "path-disguised",
+            Traversal,
+            false,
+            "Rutas disfrazadas: ..%c1%1c, ....//, /var/run/secrets",
+            r#"(?i)(?:etc|winnt|windows)[/\\]{0,3}[\x{fffd}\x00-\x08\x0e-\x1f^]{1,3}[/\\\x00-\x08\x0e-\x1f]{0,3}(?:passwd|shadow|issue|hosts|group|system32)|(?:\.\.[\x01\x{fffd}]{1,3}[/\\\x1c]{1,2}){2}|\.{4,8}[/\\]{2,4}[\w.]|(?:%{2}5c\.\.){2}|etc/{2,4}(?:passwd|shadow|issue|hosts)\b|/var/run/secrets/|\\\\[\w:.-]{2,40}\\(?:[a-z]|admin|ipc)\$|[\\/\n]n?tuser\.dat\b|=[-/.\\]{0,80}/etc/[\w./-]{2,40}\s{0,3}(?:&|$)|(?:^|=)[-/.\\]{2,80}(?:winnt|windows)[/\\][\w./\\-]{2,40}|/proc/(?:\d{1,7}|thread-self)/(?:environ|cmdline|maps|fd)|/(?:root|home/[\w.-]{1,30})/\.(?:ssh|aws|bash_history|kube|docker)\b"#,
+        ),
         rule(
             "proto-pollution",
             Operator,
@@ -336,14 +380,14 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Mongo,
             true,
             "JavaScript dentro de Mongo: $accumulator, this.password",
-            r#""\$accumulator"\s{0,10}:|['"]\s{0,5}(?:\|\||&&)\s{0,5}!?this\.\w{1,40}|['"]\s{0,5};\s{0,5}return\s{1,5}(?:true|1)\b"#,
+            r#""\$accumulator"\s{0,10}:|['"]\s{0,5}(?:\|\||&&)\s{0,5}!?this\.\w{1,40}|['"]\s{0,5};\s{0,5}(?:return\b|while\s{0,3}\(|sleep\s{0,3}\()|['"\d]\s{0,5}\|\|\s{0,5}(?:['"]\w{0,8}['"]|\d{1,8})\s{0,3}={2,3}\s{0,3}(?:['"]\w{0,8}['"]?|\d{1,8})\s{0,5}(?:$|[&/;"'}])|\bfunction\s{0,3}\(\s{0,3}\)\s{0,3}\{\s{0,5}(?:return\s{1,3}(?:true|1)\b|sleep\s{0,3}\(|while\s{0,3}\()|;\s{0,3}sleep\s{0,3}\(\s{0,3}\d{3,6}\s{0,3}\)|\bthis\.\w{1,30}\.match\s{0,3}\(\s{0,3}/|(?:['"]|true|false|\d)\s{0,3},\s{0,3}\$(?:or|and|nor|where|ne|gt|regex)\s{0,3}:|\bdo\s{0,3}\{[^}\n]{0,100}\bnew\s{1,3}Date\s{0,3}\([^}\n]{0,60}\}\s{0,3}while\b"#,
         ),
         rule(
             "mongo-command",
             Mongo,
             false,
             "Comandos: dropDatabase, listCollections, mapReduce",
-            r#""(?:dropDatabase|listDatabases|listCollections|createUser|dropUser|grantRolesToUser|mapReduce|getParameter|setParameter)"\s{0,5}:\s{0,5}["\d]|\bdb\.(?:dropDatabase|adminCommand|createUser|\w{1,40}\.(?:drop|remove|deleteMany|mapReduce))\s{0,3}\("#,
+            r#""(?:dropDatabase|listDatabases|listCollections|createUser|dropUser|grantRolesToUser|mapReduce|getParameter|setParameter)"\s{0,5}:\s{0,5}["\d]|\bdb\.(?:dropDatabase|adminCommand|createUser|getCollectionNames|currentOp|\w{1,40}\.(?:drop|remove|deleteMany|mapReduce))\s{0,3}\(|(?:^|=)\s{0,3}db\.\w{1,40}\.(?:insert|insertOne|insertMany|update|updateMany|find|findOne|count|aggregate)\s{0,3}\(|\bObjectId\s{0,3}\(\s{0,3}\)"#,
         ),
         // --- GraphQL: lo que no es una expresión lo mira `graphql`
         rule(
@@ -413,8 +457,8 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             // "union select" también se busca y se escribe: hace falta algo de SQL antes o después
             r#"(?ix)
               /\*!\d{0,6}\s{0,3}union\b
-              |(?:['")\d]|--|\*/)[\s+]{0,10}union(?:\s{1,10}(?:all|distinct))?[\s(/*]{1,20}select\b
-              |\bunion(?:\s{1,10}(?:all|distinct))?[\s(/*]{1,20}select\b[\s(+~!-]{0,10}(?:null\b|\d|['"@*$]|[a-z0-9_.`]{1,60}\s{0,5}[,(]
+              |(?:['")\d]|--|\*/)[\s+]{0,10}union(?:[\s+]{1,10}(?:all|distinct))?[\s(/*+]{1,20}select\b
+              |\bunion(?:[\s+]{1,10}(?:all|distinct))?[\s(/*+]{1,20}select\b[\s(+~!-]{0,10}(?:select\b|null\b|\d|['"@*$]|\.\d|\[|[a-z0-9_.`]{1,60}\s{0,5}[,(]
                 |[\w.`]{1,60}\s{1,5}from\s{1,5}[\w.`]{1,60}\s{0,5}(?:$|[-\#&;)'"]|where\b|limit\b|order\b))"#,
         ),
         rule(
@@ -450,7 +494,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Sqli,
             true,
             "SLEEP, BENCHMARK, WAITFOR",
-            r#"(?i)(?:[-+*/=|,('")]|\b(?:and|or|select|union|when|then|else|by|xor|not)\b)\s{0,10}\(?\s{0,10}(?:pg_)?sleep\s{0,10}\(\s{0,10}[\d(@]|\bbenchmark\s{0,10}\(\s{0,10}\d{3,}|\bwaitfor\s{1,10}delay\s{1,10}'"#,
+            r#"(?i)(?:[-+*/=|&;,('")]|\b(?:and|or|select|union|when|then|else|by|xor|not)\b)\s{0,10}\(?\s{0,10}(?:pg_)?sleep\s{0,10}\(\s{0,10}[\d(@]|\bbenchmark\s{0,10}\(\s{0,10}\d{3,}|\bwaitfor\s{1,10}delay\s{1,10}'"#,
         ),
         rule(
             "schema-probe",
@@ -508,12 +552,57 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Condiciones raras: ' OR 1 IN (1), ' OR NOT 1=2",
             r#"(?i)['"]\s{0,5}\)?\s{0,5}(?:or|and|xor|\|\||&&)\s{1,5}(?:not\s{1,5})?(?:exists\s{0,5}\(|\w{1,40}\s{1,5}(?:not\s{1,5})?in\s{0,5}\(|\d{1,9}\s{1,5}between\s{1,5}\d|\w{1,40}\s{1,5}is\s{1,5}(?:not\s{1,5})?null\b|not\s{1,5}\d|\d{1,9}\s{0,5}(?:=\s{0,5}\d|--|#|$)|\w{1,40}\s{0,3}\()"#,
         ),
+        lean(
+            "mail-injection",
+            Operator,
+            false,
+            "Órdenes de correo metidas en un dato: Bcc:, RCPT TO, IMAP",
+            r#"(?i)[\r\n]\s{0,3}(?:bcc\s{0,3}:\s{0,3}[^\s@]{1,80}@|rcpt\s{1,3}to\s{0,3}:|mail\s{1,3}from\s{0,3}:\s{0,3}<?[^\s@]{1,80}@|(?:ehlo|helo)\s{1,3}[\w.-]{2,80}\s{0,3}[\r\n]|[a-z]{1,2}\d{1,4}\s{1,3}(?:capability|fetch\s|login\s|logout|select\s|create\s|delete\s|examine\s|list\s|noop)|(?:quit|rset)\s{0,3}(?:[\r\n]|$))"#,
+        ),
+        lean(
+            "sql-script",
+            Sqli,
+            false,
+            "Una sentencia completa como dato: select * from pg_shadow, declare @q",
+            r#"(?ix)
+              \bfrom\s{1,10}(?:dual|pg_(?:shadow|group|user|roles|database|tables|class|authid|stat_activity)|sys(?:users|databases|logins|columns|serverse?)|sys\.\w{1,40}|master\.\.\w{1,40}|(?:all|dba)_(?:users|tables|objects)|v\$\w{1,30}|msysaccessobjects|rdb\$\w{1,30})\b
+              |(?:^|[=\n]|":\s{0,3}")\s{0,5}\(?\s{0,3}select\s{1,10}(?:\*\s{1,10}from\s{1,10}[\w.`\["]{1,60}|'[^']{0,40}'\s{1,10}(?:from|where)\b|@@\w{1,30}|(?:count|group_concat|concat|database|user|version|current_database)\s{0,3}\()
+              |(?:^|[=\n])\s{0,5}select\s{1,10}(?:session_user|current_user|system_user|user)\s{0,3};?\s{0,3}(?:&|$)
+              |\bdeclare\s{1,10}@\w{1,30}\s{1,10}(?:as\s{1,5})?(?:n?varchar|int|sysname|table)\b
+              |\bexec(?:ute)?\s{0,5}\(\s{0,5}@\w
+              |\bexec\s{1,10}(?:master|sp_\w{1,40}|xp_\w{1,40})\b
+              |'\s{0,5};?\s{0,5}grant\s{1,10}\w{1,30}\s{1,10}to\b
+              |\bbackup\s{1,10}database\s{1,10}\w{1,60}\s{1,10}to\s{1,10}disks?\b
+              |\bchr\s{0,3}\(\s{0,3}\d{1,3}\s{0,3}\)\s{0,3}\|\|
+              |\|\|\s{0,5}(?:lpad|rpad|chr|pg_sleep|cast)\s{0,3}\(
+              |\(\s{0,3}select\s{0,3}\(\s{0,3}@|\(@\w{0,10}:=
+              |\b(?:or|and)\s{1,10}json_[a-z]{3,20}\s{0,3}\(
+              |\bgenerate_series\s{0,3}\(\s{0,3}\d{1,9}\s{0,3},
+              |\bdrop\s{1,10}(?:function|procedure|user|view|index|trigger)\s{1,10}\w{1,60}\s{0,5}(?:--|;)
+              |\bcreate\s{1,10}(?:or\s{1,5}replace\s{1,5})?(?:function|alias|user)\s{1,10}\w{1,60}\s{1,10}(?:as|identified|language)\b
+              |\binto\s{1,10}(?:@\w|\w{1,40}\s{1,5}fields\s{1,5}terminated)
+              |\b(?:json_keys|json_extract|st_latfromgeohash|gtid_subset|ordsys\.ord_dicom\.getmappingxpath|ctxsys\.drithsx\.sn|xmltype)\s{0,3}\(\s{0,3}\(?\s{0,3}(?:select|concat|user|chr)\b
+              |@@(?:servername|global\.\w{1,30}|session\.\w{1,30}|basedir|tmpdir)\b"#,
+        ),
+        lean(
+            "sql-logic",
+            Sqli,
+            false,
+            "Condiciones que siempre dan lo mismo: ' OR 1.5=1.5, (1)and(1)=(1)",
+            r#"(?ix)
+              ['"]\s{0,5}\)?\s{0,5}(?:or|and|xor|\|\||&&)\s{0,5}(?:\(?\s{0,3}exists\b|if\s{0,3}\(|\d{1,9}(?:\.\d{1,9})?\s{0,5}(?:=|<>|!=|<|>)\s{0,5}\d|\d{1,9}\s{1,5}limit\b|'[^']{0,20}'\s{0,5}(?:=|like|<|>))
+              |(?:^|[=\n])\s{0,5}['"]?\(?\d{0,9}\)?\s{0,5}\b(?:or|and|xor)\b\s{0,5}\(?\s{0,3}(?:\d{1,9}\s{0,3}\)?\s{0,3}(?:=|<>|!=|<|>)\s{0,3}\(?\s{0,3}\d|'[^']{1,20}'\s{0,3}=\s{0,3}'|([xyz])\s{0,3}=\s{0,3}[xyz]\s{0,5}(?:&|$|--|\#)|\[randnum\])
+              |(?:^|[=\n])\s{0,5}['"]?\)?\s{0,5}(?:order|group)\s{1,10}by\s{1,10}\d{1,3}\s{0,5}(?:&|$|--|\#|,\s{0,3}\d)
+              |(?:^|[=\n])\s{0,5}-?\d{1,9}['"]?\)?\s{1,5}(?:or|and)\s{1,5}(?:sleep|benchmark|length|ascii|substr(?:ing)?|exists|not\s{1,5}exists|if|\(\s{0,3}select)\s{0,3}\(?
+              |\)\s{0,5}(?:or|and)\s{0,5}\(\s{0,3}(?:'[^']{0,20}'\s{0,3}=\s{0,3}'|\d{1,9}\s{0,3}=\s{0,3}\d)
+              |(?:^|[=\n])\s{0,5}\d{1,9}\s{0,5}(?:\|\||&&)\s{0,5}\w{1,40}\s{1,5}is\s{1,5}(?:not\s{1,5})?null\b"#,
+        ),
         rule(
             "ldap-xpath",
             Operator,
             false,
             "Filtros de LDAP y XPath: *)(uid=*",
-            r#"(?i)\(\s{0,3}objectclass\s{0,3}=|\*\)\s{0,5}\({1,2}\s{0,5}[|&!]|[*\w]\)\s{0,5}\(\s{0,5}(?:[|&!]\s{0,5}\(|\w{1,30}=\*)|['"]\s{1,10}(?:or|and)\s{1,10}count\s{0,5}\(\s{0,5}/"#,
+            r#"(?i)\(\s{0,3}objectclass\s{0,3}=|\*\)\s{0,5}\({1,2}\s{0,5}[|&!]|[*\w]\)\s{0,5}\(\s{0,5}(?:[|&!]\s{0,5}\(|\w{1,30}=\*)|['"]\s{1,10}(?:or|and)\s{1,10}count\s{0,5}\(\s{0,5}/|\b\w{2,30}:[\d.]{3,40}:=|[\w*]\)\s{0,3}\((?:uid|cn|sn|mail|ou|dc|userpassword|objectclass|samaccountname)\s{0,3}[=~<>]|\(&\(\w{1,30}=[^)]{0,60}\)\(|['"]\s{0,3}\]\s{0,3}\|\s{0,3}//|\b(?:substring|string-length|name|count)\s{0,3}\(\s{0,3}/{1,2}[*\w]"#,
         ),
         // --- Ejecución remota
         rule(
@@ -537,12 +626,49 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Código en plantillas: Twig, FreeMarker, ERB",
             r"(?i)_self\.env\.\w|freemarker\.template\.utility|<%=?\s{0,5}(?:system|exec|`\s?[a-z]{2,20}\b|IO\.popen|File\.(?:open|read)|(?:eval|execute)[\s(]{1,5}request)",
         ),
+        lean(
+            "shell-disguised",
+            Rce,
+            false,
+            "Comandos partidos para esconderlos: /bin$u/cat$u, $(echo … | rev)",
+            r#"(?i)/(?:bin|etc|usr|tmp)\$\w{0,10}/|\$\(\s{0,5}(?:echo|printf|expr)\b[^)\n]{0,200}(?:\|\s{0,5}(?:rev|base64|xxd|sh|bash|tr|sed)\b|>)|\[\s{1,3}\d{1,9}\s{1,3}-(?:ne|eq|gt|lt)\s{1,3}\$\(|\$\(\s{0,3}\x60?\s{0,3}(?:ls|dir|id|whoami|pwd|uname|hostname|ifconfig|cat|rm|curl|wget|nslookup|ping|sleep|touch|nc)\b[^)\n]{0,200}\)|\b(?:echo|printf)\s[^\n|]{2,400}\|\s{0,5}(?:base64\s{1,3}(?:-d|-D|--decode)|xxd\s{1,3}-r)|\{(?:cat|ls|curl|wget|nc|ping|echo),(?:[-/"']|https?:|\d)[^}\s]{0,80}\}|\b(?:cat|ls|head|tail|less|more|nl|tac|od|xxd|strings)\s{0,3}<\s{0,3}/(?:etc|proc|var|root|home)/|/[a-z?*]{1,4}[?*][a-z?*]{0,4}/[a-z?*]{1,6}[?*][a-z?*]{0,6}\s{1,3}/"#,
+        ),
+        lean(
+            "shell-value",
+            Rce,
+            false,
+            "Un comando como dato: ;id, 127.0.0.1; ls, cat /etc/hosts",
+            r#"(?ix)
+              (?:=|":\s{0,3}"|^)\s{0,3}["')]{0,3}(?:;|\|{1,2}|&&|&\s)\s{0,3}(?:(?:/usr)?/?(?:bin/)?(?:id|dir|ls|pwd|env|set|whoami|hostname|ipconfig|ifconfig|uname|ps|w|who|netstat|systeminfo|tasklist|ver|date)|net\s{1,3}(?:view|user|localgroup))(?:\s{1,3}[-/]\w{1,8}){0,3}\s{0,3}(?:[;|\#&]|\\n|\n|"|$)
+              |\)\s{0,3}(?:;|\|{1,2}|&&)\s{0,3}(?:id|whoami|ls|dir|pwd)\s{0,3}(?:[;|]|\\n|&|$)
+              |\b\d{1,3}(?:\.\d{1,3}){3}\s{0,3}(?:;|\|{1,2}|&&|&\s|\n)\s{0,3}(?:(?:/usr)?/s?bin/)?(?:id|ls|dir|cat|ping|pwd|whoami|echo|sleep|uname|hostname|netstat|ifconfig|ipconfig|curl|wget|nslookup|dig|nc|ncat|bash|sh|ps|touch|env|printenv|head|tail|type|net|python3?|perl|php|ruby|rm|cp|mv)(?:\s|[;|&"]|$)
+              |=\s{0,3}\n\s{0,5}(?:(?:/usr)?/bin/)?(?:id|ls|ping|cat|whoami|uname|pwd|curl|wget|nslookup|sleep|env)\b[^\n&]{0,80}(?:\n|&|$)
+              |(?:^|=)\s{0,3}(?:ls\s{1,3}-[a-z]{1,6}\s{1,3}/|cat\s{1,3}/(?:etc|proc|var|home|root)/|dir\s{1,3}[a-z]:\\|ipconfig\s{1,3}/all|netstat\s{1,3}-\w{1,6}|nc(?:at)?\s{1,3}-\w{1,6}\s|net\s{1,3}(?:user|view|localgroup)\b|type\s{1,3}[a-z]:\\|(?:/usr)?/bin/[a-z]{2,10}(?:\s|;|\||&|$))
+              |(?:^|=)\s{0,3}\x60\s{0,3}(?:ping|curl|wget|nslookup|dig|touch|id|whoami|sleep|cat|ls|nc|uname|host)\b[^\x60\n]{0,150}\x60\s{0,3}(?:&|$|--)
+              |(?:[;|]|&&)\s{0,5}(?:touch\s{1,3}/|nslookup\s{1,3}\S|dig\s{1,3}[\w.-]{1,60}\.[a-z]|chmod\s{1,3}[0-7+ax]{2,5}\s|(?:cat|head|tail|more)\s{1,3}/|net\s{1,3}(?:user|view)\b|set\s{1,3}/a\b|certutil\s|bitsadmin\s|crontab\s{1,3}-|useradd\s|kill\s{1,3}-9|ping\s{1,3}-[cnwi]\s{0,3}\d)
+              |\bnc(?:at)?\s{1,5}(?:-?\w{1,20}\s{1,5}){1,5}-[ec]\s{1,5}(?:/bin/|cmd|sh\b|bash\b)
+              |--open-files-in-pager=|(?:^|=)-TvTT=|"utilcmdargs""#,
+        ),
+        lean(
+            "php-call",
+            Rce,
+            false,
+            "Funciones de PHP como dato: phpinfo(), ${@print(…)}",
+            r#"(?i)(?:^|[=;|&:{@\n'"])\s{0,5}php(?:info|version)\s{0,3}\(\s{0,3}-?\d{0,3}\s{0,3}\)|\$\{\s{0,5}@?\s{0,5}(?:print|system|exec|eval|phpinfo|passthru|shell_exec|assert|sleep|md5|die)\s{0,3}\(|\{\$\{?_?(?:GET|POST|REQUEST|COOKIE|SERVER)\s{0,3}\[|\b(?:system|exec|shell_exec|passthru|eval|assert|include|require)\s{0,3}\(?\s{0,3}\$_(?:GET|POST|REQUEST|COOKIE|SERVER)\b|=\s{0,3}(?:file_put_contents|file_get_contents|call_user_func(?:_array)?|create_function|shell_exec|proc_open|passthru|pcntl_exec|array_map|assert)\s{0,3}(?:&|$)|\brunphp\s{0,3}=\s{0,3}['"]yes|\{[a-z]{2,20}(?:/[a-z]{2,20})?:if[:(]|;\s{0,3}(?:system|exec|passthru|shell_exec)\s{0,3}\(\s{0,3}['"]|\bset_time_limit\s{0,3}\(\s{0,3}0\s{0,3}\)\s{0,3};"#,
+        ),
+        lean(
+            "code-exec",
+            Rce,
+            false,
+            "Programas abiertos desde Groovy, Lua, Python o Ruby",
+            r#"(?i)["']\s{0,3}\.\s{0,3}execute\s{0,3}\(\s{0,3}\)|\bio\.popen\s{0,3}\(|\bos\.execute\s{0,3}\(|\bnew\s{1,5}(?:java\.lang\.)?ProcessBuilder\s{0,3}\(|__import__\s{0,3}\(\s{0,3}['"](?:os|subprocess|pty|socket)|\bimport\s{1,3}os\s{0,3};\s{0,3}os\.|\bpty\.spawn\s{0,3}\(|\bKernel\.(?:exec|system|open)\b|\bIO\.popen\s{0,3}\(|\bProcess\.(?:spawn|Start)\s{0,3}\(\s{0,3}["']|\bchild_process\b[^\n]{0,40}\b(?:exec|spawn)(?:Sync)?\s{0,3}\(|\bWScript\.Shell\b|\bCreateObject\s{0,3}\(\s{0,3}"|\bInvoke-(?:Expression|WebRequest)\b|\bIEX\s{0,3}\(|\bDownloadString\s{0,3}\(|@GrabConfig|@ASTTest|\bScriptEngineManager\b|\bexec\s{0,3}\(\s{0,3}["']import\s"#,
+        ),
         rule(
             "server-include",
             Rce,
             false,
             "Inclusiones del servidor: <!--#exec",
-            r"(?i)<!--\s{0,5}#\s{0,5}(?:exec|include|echo|config|printenv)\b",
+            r"(?i)<!--\s{0,5}#\s{0,5}(?:exec|include|echo|config|printenv|set|fsize)\b|<esi:(?:include|vars|inline|debug)\b",
         ),
         // --- Fallas conocidas, por lo que mandan
         rule(
@@ -648,7 +774,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             true,
             "Shellshock: () { :; };",
-            r"\(\)[\s.]{0,5}\{[\s.]{0,5}[:_]\w{0,10}[\s.]{0,5};|(?:^|=)\(\)\s{1,3}\{\s",
+            r"\([\x00\s]{0,3}\)[\s.]{0,5}\{[\s.]{0,5}[:_]\w{0,10}[\s.]{0,5};|(?:^|=)\(\)\s{1,3}\{\s",
         ),
         rule(
             "template-object",
@@ -676,7 +802,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Rce,
             true,
             "Motores de plantillas: Jinja, Velocity, Smarty, Vue",
-            r#"(?i)\{\{[^{}]{0,80}(?:\.constructor\s{0,3}[.(]|\bconstructor\.constructor|\b(?:cycler|joiner|lipsum|namespace)\.|\.__init__)|\{\{\s{0,5}\d{1,6}\s{0,5}\*\s{0,5}['"]\d|#set\s{0,3}\(\s{0,3}\$\w{1,40}\s{0,3}=|\{/?php\}|\{%\s{0,5}(?:debug\s{0,5}%|print\s{0,3}\()|[*@~]\{\s{0,3}\d{1,4}\s{0,3}\*\s{0,3}\d{1,4}\s{0,3}\}|\$\{\s{0,3}T\s{0,3}\("#,
+            r#"(?i)\{\{[^{}]{0,80}(?:\.constructor\s{0,3}[.(]|\bconstructor\.constructor|\b(?:cycler|joiner|lipsum|namespace)\.|\.__init__)|\{\{\s{0,5}\d{1,6}\s{0,5}\*\s{0,5}['"]\d|#set\s{0,3}\(\s{0,3}\$\w{1,40}\s{0,3}=|\{/?php\}|\{%\s{0,5}(?:debug\s{0,5}%|print\s{0,3}\()|\{\{\s{0,5}(?:config(?:\.|\s{0,3}\}\})|self\.|settings\.SECRET|url_for\.|get_flashed_messages|get_user_file|_self|dump\s{0,3}\(|app\.request|\[\]\.|['"]{2}\.)|\{\{=?\s{0,3}\d{1,6}\s{0,3}[-+*/]\s{0,3}\d{1,6}\s{0,3}\}|@\(\s{0,3}\d{1,5}\s{0,3}[*+]\s{0,3}\d{1,5}\s{0,3}\)|<#assign\s|\?new\s{0,3}\(\s{0,3}\)|\[\[\$\{|__\$\{|\{\{#with\s{1,5}["']|\{%\s{0,5}(?:import|include|extends|for\s[^%]{1,60}\bin\b)[^%]{0,80}(?:\bos\b|__|/etc/|popen)|[*@~%]\{\s{0,3}\d{1,4}\s{0,3}\*\s{0,3}\d{1,4}\s{0,3}\}|\$\{\s{0,3}T\s{0,3}\("#,
         ),
         rule(
             "internal-address",
@@ -685,12 +811,40 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Datos internos de la nube: 169.254.169.254",
             r"(?i)169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|://(?:2852039166|0xa9fea9fe)\b",
         ),
+        lean(
+            "disguised-address",
+            Rce,
+            true,
+            "Direcciones internas disfrazadas: 0x7f000001, [::ffff:127.0.0.1]",
+            r#"(?i)://(?:[^/\s@]{0,60}@)?(?:0x(?:7f|a9|0a|c0a8)[0-9a-f]{4,6}|2130706433|2852039166|3232235\d{3}|0?17700000001|0?25177524776|(?:0x[0-9a-f]{1,2}|0[0-7]{2,4})(?:\.(?:0x[0-9a-f]{1,2}|[0-7]{1,4})){3}|(?:127|169)\.\d{1,8}|(?:127|169)\.\d{1,3}\.\d{3,5}|\[(?:0{0,4}:){2,7}(?:ffff:)?(?:127\.|10\.|169\.254|a9fe:|7f00:|0{0,3}1\])[0-9a-f:.]{0,12}\]?|\[fd00:ec2::254\]|(?:127\.0\.0\.1|169\.254\.169\.254|localhost)\.)(?:[:/?#\s"'&]|$)|(?:127\.0\.0\.1|169\.254\.169\.254|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\.(?:nip|sslip|xip)\.io|\b(?:localtest|lvh|vcap)\.me\b|https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?@|\binstance-data(?:\.ec2\.internal)?/|/computeMetadata/v1|/latest/(?:meta-data|user-data|api/token)\b|/metadata/(?:instance|identity)\b\?"#,
+        ),
+        lean(
+            "local-address",
+            Rce,
+            false,
+            "Una dirección de la misma máquina: http://localhost, http://127.0.0.1",
+            r#"(?i)=\s{0,3}https?://(?:[^/\s@]{0,60}@)?(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|\[::1?\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?:[:/?&]|$)"#,
+        ),
+        lean(
+            "callback-host",
+            Rce,
+            true,
+            "Dominios con que se prueba si un ataque sirvió: oast.fun, interact.sh",
+            r#"(?i)\b[\w-]{1,63}\.(?:oast\.(?:fun|pro|live|site|online|me)|oastify\.com|interact\.sh|interactsh\.com|burpcollaborator\.net|dnslog\.(?:cn|link|pw)|ceye\.io|requestrepo\.com|bxss\.(?:me|in)|xss\.(?:ht|report)|eyes\.sh|dnslog\.store|r87\.(?:me|com)|pipedream\.net/[\w-]{0,40}(?:ssrf|xxe|rce))\b"#,
+        ),
         rule(
             "file-scheme",
             Traversal,
             false,
             "php://, gopher://, file:///etc",
-            r"(?i)\b(?:php|phar|expect|gopher|dict)://|\bfile:/{1,3}(?:etc|proc|root|var|home)/",
+            r"(?i)\b(?:php|phar|expect|gopher|dict|netdoc|zip|compress\.zlib|glob|ogg|ssh2(?:\.\w{1,8})?)://|(?:^|=)\s{0,3}(?:ldaps?|tftp|jar:https?|netdoc)://|=\s{0,3}file://[\w:.]{1,40}/|\bfile:/{1,3}(?:etc|proc|root|var|home)/",
+        ),
+        lean(
+            "xml-doctype",
+            Traversal,
+            false,
+            "XML que trae otro documento o crece sin fin: DOCTYPE SYSTEM, lol",
+            r#"(?i)<!entity\s{1,5}%\s|<!doctype\s{1,5}[\w:.-]{1,60}\s{1,5}system\s{1,5}["']\s{0,3}(?:["']|https?:|ftp:|file:|/)|<!entity[^>]{1,100}["']\s{0,3}(?:&\w{1,20};\s{0,2}){3}|<xi:include\b[^>]{0,200}\bhref|<!entity[^>]{1,100}\bpublic\b[^>]{1,100}["'](?:file|ftp|php|expect):"#,
         ),
         rule(
             "xml-entity",
@@ -704,7 +858,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Operator,
             true,
             "Encabezados metidos en la dirección",
-            r"(?i)[\r\n]\s{0,5}(?:set-cookie|location|content-(?:type|length)|transfer-encoding|x-[a-z-]{1,40})\s{0,5}:",
+            r"(?i)[\r\n\x{560a}\x{560d}]\s{0,5}(?:set-cookie|location|content-(?:type|length)|transfer-encoding|x-[a-z-]{1,40})\s{0,5}:",
         ),
         rule(
             "strange-charset",
@@ -765,6 +919,34 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
               |\beval\s{0,3}\(\s{0,3}atob\s{0,3}\(
               |<\s{0,3}animate\b[^>]{0,200}\battributeName\s{0,3}=\s{0,3}["']?(?:xlink:)?href"#,
         ),
+        lean(
+            "js-loose",
+            Xss,
+            false,
+            "JavaScript suelto: alert(document.domain), document.cookie",
+            r#"(?ix)
+              (?:^|[=;"'>}()!,\s:?&|\[])(?:alert|confirm|prompt)\s{0,3}(?:\?\.)?\s{0,3}(?:\(|\x60)\s{0,3}(?:document|window|self|top|origin|location|string\.fromcharcode|atob|/\w{1,20}/|["'\x60]?\s{0,2}(?:xss\w{0,10}|\d{1,6})\s{0,2}["'\x60]?\s{0,3}[)\x60])
+              |\bdocument\s{0,3}(?:\?\.|\.|\[\s{0,3}['"]{1,2})\s{0,3}(?:cookie|vulnerable)\b
+              |\bdocument\s{0,3}\.\s{0,3}write(?:ln)?\s{0,3}(?:\x60|\(\s{0,3}(?:atob|["'\x60]\s{0,3}<\s{0,3}(?:script|img|iframe)|string\.fromcharcode))
+              |\(\s{0,3}(?:alert|confirm|prompt)\s{0,3}\)\s{0,3}[(\x60]
+              |["']\s{0,3}on[a-z]{3,20}\s{0,3}=\s{0,3}["']?\s{0,3}\(?\s{0,3}\w{1,30}\s{0,3}\)?\s{0,3}(?:\(\s{0,3}["'\x60]?\w{0,20}["'\x60]?\s{0,3}\)|\x60)\s{0,3}(?:&|$|//|>|["'])
+              |\[[^\]\n]{0,10}\]\s{0,3}\.\s{0,3}(?:some|map|find|every|filter|foreach|findindex)\s{0,3}\(\s{0,3}(?:alert|confirm|prompt|eval)\b
+              |(?:^|[^\w.])string\.fromcharcode\s{0,3}\(\s{0,3}(?:\d{1,3}\s{0,3},\s{0,3}){2}
+              |\bexpression\s{0,3}\(\s{0,3}(?:alert|confirm|prompt|eval|document|\(\s{0,3}window)
+              |["'=\s](?:livescript|mocha)\s{0,3}:\s{0,3}[\w\[]
+              |\bjav\s{1,5}ascript\s{0,3}:|scrscriptipt|\bjavascript\#|java\\?s\\?c\\ript
+              |-moz-binding\s{0,3}:|\bbehaviou?r\s{0,3}:\s{0,3}url\s{0,3}\(|\bbinding\s{0,3}:\s{0,3}url\s{0,3}\(
+              |\bdatasrc\s{0,3}=\s{0,3}["']?\#
+              |<\s{0,3}style\b[^>]{0,80}\btype\s{0,3}=\s{0,3}["']?text/javascript
+              |@im\\port
+              |<\s{0,3}(?:table|body|td|th|thead|tbody|tfoot|tr)\b[^>]{0,80}\bbackground\s{0,3}=\s{0,3}["']?\s{0,3}(?:https?:)?//
+              |\.constructor\s{0,3}\.\s{0,3}prototype\s{0,3}[}.\[]|'constructor'\s{0,3};
+              |\b(?:self|window|top|this|parent)\s{0,3}\[[^\]\n]{1,80}\]\s{0,3}\(\s{0,3}(?:\d|["'\x60/]|document|self)
+              |\blocation\s{0,3}(?:\.\s{0,3}href\s{0,3})?=\s{0,3}["'\x60](?:\\x|\\u|javascript|data:)
+              |\b(?:setTimeout|setInterval|Function|eval)\s{0,3}(?:\(|\x60)\s{0,3}["'\x60]\s{0,3}(?:alert|confirm|prompt|document|\\x|\\u|fetch\s{0,3}\()
+              |\bimport\s{0,3}\(\s{0,3}["'\x60](?:https?:)?//
+              |\bon[a-z]{3,30}\s{0,5}=\s{0,5}["']?\s{0,3}(?:(?:window|self|top|parent|globalthis|document|location|this)\s{0,3}[.\[=]|javascript\b|fetch\s{0,3}\(|import\s{0,3}\(|new\s{1,3}function|\\u|\[)"#,
+        ),
         rule(
             "js-breakout",
             Xss,
@@ -821,7 +1003,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Tool,
             true,
             "sqlmap, nuclei, ffuf, nikto, Artex…",
-            r"(?i)sqlmap|artex-assessment|fuzz faster|projectdiscovery|kiterunner|dirsearch|katana/|jwt_?tool|dalfox|x8/|whatweb|wapiti|burpcollaborator|\bbbot/|havij|sqlninja|jsql|nikto|acunetix|nessus|openvas|wpscan|joomscan|nuclei|zgrab|masscan|dirbuster|gobuster|feroxbuster|ffuf|wfuzz|nmap scripting|w3af|arachni|netsparker|appscan|commix|xsstrike|l9explore|l9tcpid|libredtail",
+            r"(?i)sqlmap|artex-assessment|fuzz faster|projectdiscovery|kiterunner|dirsearch|katana/|jwt_?tool|dalfox|x8/|whatweb|wapiti|burpcollaborator|\bbbot/|havij|sqlninja|jsql|nikto|acunetix|nessus|openvas|wpscan|joomscan|nuclei|zgrab|masscan|dirbuster|gobuster|feroxbuster|ffuf|wfuzz|nmap scripting|w3af|arachni|netsparker|appscan|commix|xsstrike|l9explore|l9tcpid|libredtail|hexstrike|pentest-?gpt|\bstrix/|\bzap/|owasp[ _-]?zap|burp ?suite|interactsh|subfinder|naabu|gospider|hakrawler|crlfuzz|tplmap|sstimap|ssrfmap|nosqlmap|paramspider|droopescan|cmsmap|metasploit|\bvega/|skipfish|whatwaf|wafw00f|jaeles|xray/|goby/|leakix|\bcairn-agent|\.nasl\b",
         ),
     ]
 });
@@ -864,6 +1046,16 @@ pub fn inspect_headers(
     let from = from.and_then(|v| v.to_str().ok()?.split_once('?'));
     scan(&all, Part::Headers, &|r| strict(r) || foreign(r))
         .or_else(|| scan(&own, Part::Headers, &strict))
+        // un ataque en base64 dentro de una cookie
+        .or_else(|| {
+            base64_in(&all).find_map(|open| {
+                scan(&decode(&open, false), Part::Headers, &|r| {
+                    IN_FOREIGN.contains(&r.id)
+                        && !["serialized", "sensitive-file"].contains(&r.id)
+                        && allowed(r)
+                })
+            })
+        })
         .or_else(|| {
             let hit = unwrapped(&decode(from?.1, true), Part::Query, &|r| {
                 // `and 1=1` también lo busca quien quiere aprender
@@ -1364,7 +1556,8 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
             Part::Path => !matches!(rule.kind, Kind::Tool | Kind::Encoded),
             // `U; id;` en un navegador es el idioma, no un comando
             Part::Agent => {
-                matches!(rule.kind, Kind::Tool | Kind::Rce) && rule.id != "shell-word"
+                matches!(rule.kind, Kind::Tool | Kind::Rce)
+                    && !["shell-word", "shell-value"].contains(&rule.id)
                     || IN_FOREIGN.contains(&rule.id)
             }
             Part::Headers => true,
@@ -1392,15 +1585,40 @@ fn sample(rule: &'static Rule, text: &str, part: Part) -> Option<String> {
         return graphql(rule, text);
     }
     // empieza por lo que sea: buscar primero la palabra cuesta diez veces menos
-    static UNION: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i-u)union").expect("válida"));
-    if rule.id == "union-select" && !UNION.is_match(text) {
+    static FIRST: LazyLock<HashMap<&str, Regex>> = LazyLock::new(|| {
+        [
+            ("union-select", "union"),
+            (
+                "mongo-code",
+                r"accumulator|this\.|\|\||return|while|sleep|function|,\s?\$",
+            ),
+            (
+                "ldap-xpath",
+                r"objectclass|\*\)|\)\s?\(|:=|\(&\(|\]\s?\||(?:count|name|string-length|substring)\s?\(",
+            ),
+            (
+                "redis-command",
+                "flush|config|slaveof|replicaof|module|bgrewriteaof|redis",
+            ),
+            ("mail-injection", r"bcc|rcpt|from|[eh][eh]lo|quit|rset|capability|fetch|log|select|create|delete|examine|list|noop"),
+            ("sql-condition", r"(?:or|and|xor|\|\||&&)\s"),
+            ("sql-logic", r"\bor|\band|xor|\|\||&&|by\s"),
+        ]
+        .into_iter()
+        .map(|(id, words)| {
+            let re = Regex::new(&format!("(?i-u){words}"));
+            (id, re.expect("expresión válida"))
+        })
+        .collect()
+    });
+    if FIRST.get(rule.id).is_some_and(|re| !re.is_match(text)) {
         return None;
     }
     // OR 1=1: el mismo número a los dos lados (`regex` no tiene referencias)
     let found = if rule.id == "numeric-tautology" {
         // `id=2 and 1=2`: con un número antes no hace falta que sean iguales
         static AFTER: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r#"(?i)(?:^|[=&"])-?\d{1,10}\s{1,10}(?:or|and)\s{1,10}\d{1,10}\s{0,10}=\s{0,10}\d{1,10}\b"#)
+            Regex::new(r#"(?i)(?:^|[=&"])-?\d{1,10}\s{1,10}(?:or|and)\s{1,10}\d{1,10}\s{0,10}=\s{0,10}\d{1,10}(?-u:\b)"#)
                 .expect("expresión válida")
         });
         rule.re
@@ -1418,6 +1636,14 @@ fn sample(rule: &'static Rule, text: &str, part: Part) -> Option<String> {
                 && m.as_str() == "/../"
                 && !text[m.end()..].starts_with("../")
         };
+        // hay programas que mandan un byte nulo suelto: en un cuerpo solo cuenta junto al nombre de un archivo
+        static CUT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"[A-Za-z0-9_-]\.[A-Za-z0-9]{1,6}(?:\x00|\\u0000)|(?:\x00|\\u0000)\.[A-Za-z0-9]{2,5}")
+                .expect("expresión válida")
+        });
+        if rule.id == "null-byte" && part == Part::Body && !CUT.is_match(text) {
+            return None;
+        }
         all.find(|m| !m.as_str().starts_with("/.well-known") && !plain(m))
     }?;
     Some(clip(found.as_str()))
@@ -1432,7 +1658,7 @@ const GRAPHQL_DEPTH: usize = 15;
 fn graphql(rule: &'static Rule, text: &str) -> Option<String> {
     static QUERY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?:^|"query"\s{0,5}:\s{0,5}"|\bquery=)\s{0,20}(?:\\n|\s){0,20}(?:\{\s{0,10}[A-Za-z_]|(?:query|mutation|subscription)\b[^{]{0,300}\{)"#,
+            r#"(?:^|"query"\s{0,5}:\s{0,5}"|(?-u:\b)query=)\s{0,20}(?:\\n|\s){0,20}(?:\{\s{0,10}[A-Za-z_]|(?:query|mutation|subscription)(?-u:\b)[^{]{0,300}\{)"#,
         )
         .expect("expresión válida")
     });
@@ -1479,8 +1705,11 @@ fn clip(text: &str) -> String {
 /// Lo primero sospechoso en la ruta, la consulta o el `User-Agent`.
 pub fn inspect(uri: &str, agent: &str, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
     let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+    let path = decode(path, false).replace('\\', "/");
     scan(agent, Part::Agent, allowed)
-        .or_else(|| scan(&decode(path, false).replace('\\', "/"), Part::Path, allowed))
+        .or_else(|| scan(&path, Part::Path, allowed))
+        // un ataque en base64, o con sus letras en HTML, como un trozo de la ruta
+        .or_else(|| hidden(&path, Part::Path, allowed, 1))
         .or_else(|| unwrapped(&decode(query, true), Part::Query, allowed))
 }
 
@@ -1510,17 +1739,92 @@ fn unwrapped(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) ->
             text.into()
         };
         let clean = || (open != text).then(|| deep(&open, part, allowed))?;
-        clean().or_else(|| hidden(&open, part, allowed, 2))
+        clean()
+            .or_else(|| disguised(&open, part, allowed))
+            .or_else(|| hidden(&open, part, allowed, 3))
     })
+}
+
+/// El mismo ataque con adornos que se salta el programa que lo corre: letras anchas, comentarios, comillas vacías. Cada
+/// forma se busca solo en lo suyo, y solo si el texto la trae.
+fn disguised(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
+    let look = |plain: &str, kinds: &[Kind]| {
+        (plain != text).then(|| {
+            scan(plain, part, &|r| {
+                unhideable(r) && kinds.contains(&r.kind) && allowed(r)
+            })
+        })?
+    };
+    use Kind::{Operator, Rce, Sqli, Traversal, Xss};
+    // `＜script＞`, `SCRİPT` y los espacios que no se ven: la base o el navegador los leen como los de siempre
+    let odd = |c: char| matches!(c, '\u{ff01}'..='\u{ff5e}' | 'İ' | 'ı' | '\u{a0}' | '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{2060}' | '\u{3000}' | '\u{feff}' | '\u{fffd}');
+    if !text.is_ascii() && text.contains(odd) {
+        let plain: String = text
+            .chars()
+            .filter_map(|c| match c {
+                '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0),
+                'İ' | 'ı' => Some('i'),
+                // el byte A0 suelto es un espacio para MySQL
+                '\u{a0}' | '\u{3000}' | '\u{2028}' | '\u{2029}' | '\u{fffd}' => Some(' '),
+                c if odd(c) => None,
+                c => Some(c),
+            })
+            .collect();
+        if let Some(hit) = look(&plain, &[Sqli, Rce, Xss, Operator]) {
+            return Some(hit);
+        }
+    }
+    static SQL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)/\*\*/|/\*[^!].{0,200}?\*/|(?:#|--)[^\n]{0,200}\n")
+            .expect("expresión válida")
+    });
+    let sql = || {
+        static WORDS: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new("(?i-u)sel|union|sle").expect("expresión válida"));
+        WORDS.is_match(text)
+    };
+    if (text.contains("/*") || text.contains('\n') && (text.contains('#') || text.contains("--")))
+        && sql()
+    {
+        for with in [" ", ""] {
+            if let Some(hit) = look(&SQL.replace_all(text, with), &[Sqli]) {
+                return Some(hit);
+            }
+        }
+    }
+    static HTML: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<!--.{0,60}?-->|<!-{0,2}\[cdata\[|<!\[|\]\]>?|/\*.{0,60}?\*/|\*/|\x00|\\0|</?[a-z]{1,10}/?>|\{\{|\}\}")
+            .expect("expresión válida")
+    });
+    if text.contains('<') || text.contains("/*") || text.contains("{{") {
+        let plain = HTML.replace_all(text, "");
+        if let Some(hit) = look(&plain, &[Xss]) {
+            return Some(hit);
+        }
+    }
+    static SHELL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(\$\{?IFS\}?(?:\$\d)?)|'|\x22|\x60\x60|\$[@*]|\\([a-z/])|\$\{?[a-z_]{1,12}\}?(/|\s|$)")
+            .expect("expresión válida")
+    });
+    if text.contains(['\\', '$', '`']) || text.contains(['\'', '"']) && text.contains('/') {
+        let plain = SHELL.replace_all(text, |c: &regex::Captures| {
+            let kept = c.get(2).or_else(|| c.get(3)).map_or("", |m| m.as_str());
+            if c.get(1).is_some() { " " } else { kept }.to_string()
+        });
+        if let Some(hit) = look(&plain, &[Rce, Traversal]) {
+            return Some(hit);
+        }
+    }
+    None
 }
 
 /// Lo que se mira de un dato escondido: lo que en un texto cualquiera ya sería un ataque.
 fn unhideable(rule: &Rule) -> bool {
-    matches!(
+    let plain = matches!(
         rule.kind,
         Kind::Sqli | Kind::Rce | Kind::Traversal | Kind::Operator | Kind::Xss
-    ) && !["null-byte", CRLF].contains(&rule.id)
-        && !DOUBTFUL.contains(&rule.id)
+    ) || ["mongo-code", "mongo-command"].contains(&rule.id);
+    plain && !["null-byte", CRLF].contains(&rule.id) && !DOUBTFUL.contains(&rule.id)
 }
 
 /// Un ataque en base64 o con sus letras en HTML (`j&#97;vascript:`). `left` es cuántas envolturas más se abren.
@@ -1539,15 +1843,17 @@ fn hidden(
         return None;
     }
     base64_in(plain.as_deref().unwrap_or(text)).find_map(|open| {
-        let open = unescape(&open);
-        deep(&open, part, &only).or_else(|| hidden(&open, part, allowed, left - 1))
+        let open = unescape(&decode(&open, false));
+        deep(&open, part, &only)
+            .or_else(|| disguised(&open, part, &only))
+            .or_else(|| hidden(&open, part, allowed, left - 1))
     })
 }
 
 /// `&#97;`, `&#x61` y `&#0000097`: letras para quien pinte el HTML, aunque les falte el `;`.
 fn letters(text: &str) -> Option<String> {
     static LETTER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)&#(?:x0{0,8}([0-9a-f]{1,6})|0{0,8}(\d{1,7}));?|&(?:(colon)|(tab|newline)|(sol)|(bsol));")
+        Regex::new(r"(?i)&#(?:x0{0,8}([0-9a-f]{1,6})|0{0,8}(\d{1,7}));?|&(?:(colon)|(tab|newline)|(sol)|(bsol)|(equals)|(lpar)|(rpar)|(grave));?")
             .expect("expresión válida")
     });
     if !text.contains('&') || !LETTER.is_match(text) {
@@ -1566,6 +1872,10 @@ fn letters(text: &str) -> Option<String> {
             None if c.get(3).is_some() => ":".into(),
             None if c.get(5).is_some() => "/".into(),
             None if c.get(6).is_some() => "\\".into(),
+            None if c.get(7).is_some() => "=".into(),
+            None if c.get(8).is_some() => "(".into(),
+            None if c.get(9).is_some() => ")".into(),
+            None if c.get(10).is_some() => "`".into(),
             None => String::new(),
         }
     });
@@ -1594,7 +1904,9 @@ fn base64_in(text: &str) -> impl Iterator<Item = String> {
         })
         .take(MOST)
         .filter_map(|m| {
-            let mut data = m.as_str().trim_matches(['=', '&']).replace(' ', "+");
+            // en la ruta viene tras un `/`, que también es una letra de base64
+            let data = m.as_str().trim_matches(['=', '&']);
+            let mut data = data.trim_start_matches('/').replace(' ', "+");
             data.truncate(LONG);
             let open = unbase64url(&data.replace('+', "-").replace('/', "_"));
             let odd = open
@@ -1608,7 +1920,7 @@ fn base64_in(text: &str) -> impl Iterator<Item = String> {
 /// `UNION/**/SELECT` y `/*!50000UNION*/` son SQL igual: si hay comentarios se mira también sin ellos.
 fn deep(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Option<Hit> {
     static COMMENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"/\*(?:[^!*][^*]{0,200})?\*/|/\*!\d{0,6}|\*/").expect("expresión válida")
+        Regex::new(r"(?s)/\*\*/|/\*[^!].{0,200}?\*/|/\*!\d{0,6}|\*/").expect("expresión válida")
     });
     scan(text, part, allowed).or_else(|| {
         let plain = text
@@ -1794,6 +2106,63 @@ mod tests {
         assert_eq!(body(r#"{"note":"mira /wp-admin y .env"}"#, false), None);
     }
 
+    /// Cada familia, con lo que debe caer y lo parecido que escribe cualquiera.
+    #[test]
+    fn disfraces() {
+        let uri = |v: &str| {
+            let sent = percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC);
+            format!("/x?q={sent}")
+        };
+        for (value, kind) in [
+            ("1+union+select+1,2,3--", Kind::Sqli),
+            ("1 un/**/ion sel/**/ect 1,2", Kind::Sqli),
+            ("1 union#x\nselect 1,2", Kind::Sqli),
+            ("1\u{a0}union\u{a0}select 1", Kind::Sqli),
+            ("select * from pg_shadow;", Kind::Sqli),
+            ("' or 1.5=1.5", Kind::Sqli),
+            (";id", Kind::Rce),
+            ("/bin$u/cat$u /etc$u/passwd", Kind::Rce),
+            ("; c'a't /et'c'/passwd", Kind::Rce),
+            ("phpinfo();", Kind::Rce),
+            ("<SCRİPT>alert(1)</SCRİPT>", Kind::Xss),
+            ("＜script＞alert(1)", Kind::Xss),
+            ("<scr<x>ipt>alert(1)</scr<x>ipt>", Kind::Xss),
+            ("(alert)(1)", Kind::Xss),
+            ("....//....//etc/issue", Kind::Traversal),
+            ("http://2130706433/", Kind::Rce),
+            ("http://0x7f000001/", Kind::Rce),
+            ("x\r\nBcc: a@b.co", Kind::Operator),
+        ] {
+            let found = inspect(&uri(value), "x", &|r| {
+                !r.strict && !DOUBTFUL.contains(&r.id)
+            });
+            let found = found.map(|h| h.rule.kind);
+            // `/etc/passwd` escondido puede caer como ruta o como comando
+            let same = found == Some(kind) || kind == Kind::Rce && found == Some(Kind::Traversal);
+            assert!(same, "{value}: {found:?}");
+        }
+        for value in [
+            "Chrome 99.0.0.0|Google|Windows",
+            "el servidor 10.0.0.5; revisar mañana",
+            "ordenar=nombre;id",
+            "campos: nombre|id|correo",
+            "tengo ${nombre} y ${apellido}",
+            "precio: $5 && envío $3",
+            "https://8018084441.co",
+            "Juan \"El Duro\" Pérez && Cía",
+            "drop de precios; update mañana",
+            "file:///C:/Users/ana/foto.png",
+            "www.localhost.co",
+            "日本語（テスト）；確認",
+            "{{nombre}} {{ cliente.correo }}",
+        ] {
+            let found = inspect(&uri(value), "x", &|r| {
+                !r.strict && !DOUBTFUL.contains(&r.id)
+            });
+            assert!(found.is_none(), "{value}");
+        }
+    }
+
     /// `cargo test --release -- --ignored --nocapture cuanto`
     #[test]
     #[ignore]
@@ -1807,18 +2176,20 @@ mod tests {
             println!("{size} KB: {:?} {hit:?}", at.elapsed());
         }
         // las que más pesan, en microsegundos por 256 KB
+        let text = unescape(&text);
         let part = &text[..text.floor_char_boundary(256 * 1024)];
         let mut each: Vec<_> = RULES
             .iter()
             .map(|r| {
-                r.re.is_match(part);
+                sample(r, part, Part::Body);
                 let at = std::time::Instant::now();
-                r.re.find_iter(part).count();
+                sample(r, part, Part::Body);
                 (at.elapsed().as_micros(), r.id)
             })
             .collect();
         each.sort_unstable_by(|a, b| b.cmp(a));
-        println!("{:?}", &each[..12]);
+        println!("{:?}", &each[..20]);
+        println!("todas: {}", each.iter().map(|e| e.0).sum::<u128>());
     }
 
     #[test]

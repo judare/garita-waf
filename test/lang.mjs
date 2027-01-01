@@ -12,7 +12,7 @@ const said = [
   ...all(rust('admin'), String.raw`StatusCode::(?:BAD_REQUEST|UNAUTHORIZED|CONFLICT|NOT_FOUND|TOO_MANY_REQUESTS),\s*TEXT`),
   ...all(rust('admin'), String.raw`row\([^;]*?json!\([^)]*\),\s*TEXT`),
   ...all(rust('admin'), String.raw`\["detail"\] = json!\(\s*TEXT\s*\)`),
-  ...all(rust('rules'), String.raw`rule\(\s*"[^"]+",\s*\w+,\s*\w+,\s*TEXT`),
+  ...all(rust('rules'), String.raw`(?:rule|lean)\(\s*"[^"]+",\s*\w+,\s*\w+,\s*TEXT`),
   ...all(rust('rules'), String.raw`\bfile\(\s*"[^"]+",\s*TEXT`),
   ...all(rust('rules'), String.raw`(?:about|detail): TEXT`),
   ...all(rust('rules'), String.raw`\("errors-\d+", \d+, TEXT\)`),

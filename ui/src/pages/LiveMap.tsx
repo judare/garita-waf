@@ -91,7 +91,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
           <ul
             onPointerEnter={(e) => e.pointerType === 'mouse' && setStill(recent)}
             onPointerLeave={() => setStill(null)}
-            className="overflow-hidden rounded-[16px] bg-raised"
+            className="overflow-hidden rounded-[16px] bg-raised day:bg-white/45"
           >
             {groups.map(({ r, times }) => (
               <Line key={r.id} cc={r.place?.cc ?? ''} onClick={() => r.place && globe.current?.go({ ...r.place, zoom: 4 })} onSee={() => (setStill(null), setOpen(r))} actions={<Decide ip={r.ip} />}>
@@ -131,7 +131,8 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
               closed={closed}
               server={{ lat: value.server[0], lon: value.server[1] }}
               spots={spots}
-              right={wide ? PANEL + 20 : 0}
+              // de día el panel es de vidrio: el globo sigue por detrás
+              right={wide && !light ? PANEL + 20 : 0}
               onReady={() => setReady(true)}
               onPick={setPicked}
             />
@@ -142,7 +143,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
         )}
         {wide && (
           <aside
-            className="absolute bottom-4 right-4 top-4 flex flex-col rounded-[24px] bg-panel/85 p-3.5 shadow-[0_0_0_.5px_var(--edge),0_8px_28px_var(--float-shade)] backdrop-blur-2xl backdrop-saturate-150"
+            className="absolute bottom-4 right-4 top-4 flex flex-col rounded-[24px] bg-panel/85 p-3.5 day:bg-panel/70 shadow-[0_0_0_.5px_var(--edge),0_8px_28px_var(--float-shade)] backdrop-blur-2xl backdrop-saturate-150"
             style={{ width: PANEL }}
           >
             {panel}
@@ -160,7 +161,7 @@ export function LiveMap({ project, onStream, find: findAttacks }: { project: Pro
             <path d="M5 12h14" />
           </Round>
         </div>
-        <p className="absolute bottom-3 left-5 text-[11px] text-fill/45">
+        <p className="absolute bottom-3 left-5 text-[11px] text-fill/45 day:left-4 day:rounded-full day:bg-panel/70 day:px-2.5 day:py-0.5 day:text-ink-2">
           © OpenFreeMap © OpenStreetMap ·{' '}
           <a href="https://db-ip.com" target="_blank" rel="noreferrer" className="hover:text-fill/80">
             IP Geolocation by DB-IP
@@ -197,7 +198,7 @@ const Line = (p: { cc: string; onClick: () => void; onSee: () => void; /** Salen
       <Flag cc={p.cc} className="h-[17px] w-[23px] rounded-[4px]" />
       <span className="min-w-0 flex-1 border-b border-fill/[.07] py-2 pr-11 group-last:border-0">{p.children}</span>
     </button>
-    <span className="absolute right-10 top-1/2 flex -translate-y-1/2 rounded-[8px] bg-raised py-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:hidden">{p.actions}</span>
+    <span className="absolute right-10 top-1/2 flex -translate-y-1/2 rounded-[8px] bg-raised py-1.5 day:bg-panel opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:hidden">{p.actions}</span>
     <button
       type="button"
       aria-label={tr('Ver la solicitud', 'See the request')}

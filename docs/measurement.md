@@ -6,16 +6,16 @@ Measured in December 2026, with the app answering 200 to everything. In Spanish:
 
 | Samples | Profile | Attacks | Real use |
 |---|---|---|---|
-| [WAF Comparison Project](https://github.com/openappsec/waf-comparison-project) (73,924 and 1,040,242) | body | 70.41% → **97.96%** | 6.31%* → **0.087%** |
-| | out of the box | 48.98% | |
-| [blazehttp](https://github.com/chaitin/blazehttp) (658 and 33,219) | body | 53.50% → **91.19%** | 5.11% → **0.13%** |
-| | out of the box | 48.18% → **74.01%** | 4.48% → **0.06%** |
-| [GoTestWAF](https://github.com/wallarm/gotestwaf) (249 and 94) | body | 44.18% → **65.86%** | 2.13% → **0%** |
+| [WAF Comparison Project](https://github.com/openappsec/waf-comparison-project) (73,924 and 1,040,242) | out of the box | 48.98% → **99.88%** | **0.080%** |
+| | body | 97.96% → **99.88%** | 0.087% → **0.080%** |
+| [blazehttp](https://github.com/chaitin/blazehttp) (658 and 33,219) | out of the box | 74.01% → **96.66%** | 0.06% → **0.14%** |
+| | body | 91.19% → **96.66%** | 0.13% → **0.14%** |
+| [GoTestWAF](https://github.com/wallarm/gotestwaf)\* (668 and 141) | body | 64.67% → **97.75%** | 0% → **0%** |
 
-- **Out of the box**: anything suspicious in a body is only logged. That is why it stops far less: half of these attacks travel there.
-- **body**: also with "Attacks in the data sent" set to Reject. It is how the others are measured.
-- The arrow goes from version 1.11.1 to the next one.
-- \* With 1 in 10 real requests; the rest, with all of them.
+- **Out of the box**: a new project, untouched. Anything suspicious in a body is rejected without blocking the IP. It used to be only logged, and projects that already existed stay that way until you change it.
+- **body**: with "Attacks in the data sent" on Reject. It is how the others are measured and, from now on, the same as out of the box.
+- The arrow goes from version 1.21.0 to the next one.
+- \* Its own payloads, encodings and places, sent with a program of ours: it is not the figure GoTestWAF gives.
 
 ## Against others
 
@@ -23,8 +23,8 @@ With the WAF Comparison Project samples. The figures of the others were [publish
 
 | WAF | Attacks | Real use | Average |
 |---|---|---|---|
+| **Garita**, out of the box | 99.88% | 0.08% | 99.9 |
 | open-appsec, default | 99.56% | 0.99% | 99.3 |
-| **Garita**, body | 97.96% | 0.09% | 98.9 |
 | F5 NGINX App Protect, default | 91.01% | 2.87% | 94.1 |
 | F5 BIG-IP Advanced WAF | 79.04% | 2.89% | 88.1 |
 | AWS WAF, managed rules | 79.89% | 6.05% | 86.9 |
@@ -37,8 +37,7 @@ Average = that of attacks stopped and real use left alone.
 
 ## What to know before trusting it
 
-- The rules were improved by looking at the misses in blazehttp and WAF Comparison Project: on attacks nobody has seen it detects less. GoTestWAF is the more independent measure.
-- It does not detect MongoDB injection written as loose JavaScript, nor mail injection: most of what is missing in GoTestWAF is that.
+- The rules were improved by looking at the misses in these same samples: on attacks nobody has seen it detects less. The first time GoTestWAF was measured, before looking at its misses, it stopped 77.10%: that is the closest figure to the unknown.
 - Each sample is a single request from a different IP. Blocks, the limit per minute, bots, reputation and the honeypot are not measured.
 - A detector does not replace updating the app or validating what it receives.
 

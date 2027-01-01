@@ -64,7 +64,7 @@ app.on("upgrade", (req, socket) => {
 await new Promise((r) => app.listen(5601, "127.0.0.1", r));
 
 const dir = mkdtempSync(join(tmpdir(), "waf-"));
-writeFileSync(join(dir, "waf.toml"), `proxy_listen="127.0.0.1:5600"\ncheck_listen="127.0.0.1:5602"\ndata_dir="${dir}/data"\nlists="${dir}"\n[cloud]\nurl="http://127.0.0.1:1"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5601"\n[[apps]]\nid="down"\nname="Caído"\nhosts=["down.co"]\nupstream="127.0.0.1:5699"\n[[apps]]\nid="fijo"\nname="Fijo"\nhosts=["fijo.co"]\n[[apps]]\nid="who"\nname="Con cuentas"\nhosts=["*.who.co", "who.co"]\nupstream="127.0.0.1:5601"\n[apps.identity]\npath="/interna/quien"\ntoken=["bearer","cookie:sid"]\ntimeout_ms=400\n`);
+writeFileSync(join(dir, "waf.toml"), `proxy_listen="127.0.0.1:5600"\ncheck_listen="127.0.0.1:5602"\ndata_dir="${dir}/data"\nlists="${dir}"\n[cloud]\nurl="http://127.0.0.1:1"\n[[apps]]\nid="a"\nname="A"\nhosts=["a.co"]\nupstream="127.0.0.1:5601"\nbody="monitor"\n[[apps]]\nid="down"\nname="Caído"\nhosts=["down.co"]\nupstream="127.0.0.1:5699"\n[[apps]]\nid="fijo"\nname="Fijo"\nhosts=["fijo.co"]\n[[apps]]\nid="who"\nname="Con cuentas"\nhosts=["*.who.co", "who.co"]\nupstream="127.0.0.1:5601"\n[apps.identity]\npath="/interna/quien"\ntoken=["bearer","cookie:sid"]\ntimeout_ms=400\n`);
 writeFileSync(join(dir, "tor.txt"), "66.6.6.6\n");
 writeFileSync(join(dir, "vpn-nord.txt"), "79.1.1.0/24\n");
 {
@@ -132,7 +132,7 @@ try {
   ok("dominio ajeno", (await call("/", { host: "otro.co" })).status === 404);
   ok("upstream caído", (await call("/", { host: "down.co" })).status === 502);
   r = await call("/q", { method: "POST", body: '{"sql":"1 union select 2"}', headers: { "content-type": "application/json" }, ip: "7.7.7.7" });
-  ok("cuerpo sospechoso solo se anota", r.status === 200);
+  ok("cuerpo sospechoso: se anota si así se pide, y de fábrica se rechaza sin bloquear", r.status === 200 && (await call("/q", { host: "who.co", method: "POST", body: '{"sql":"1 union select 2"}', headers: { "content-type": "application/json" }, ip: "7.7.7.8" })).status === 403 && (await call("/", { host: "who.co", ip: "7.7.7.8" })).status === 200);
   ok("ataque rechazado", (await call("/.env", { ip: "6.6.6.6" })).status === 403);
   ok("y su IP bloqueada", (await call("/", { ip: "6.6.6.6" })).status === 403);
   // con cuántas respuestas de error se bloquea: solo cuentan los intentos distintos
@@ -356,7 +356,8 @@ try {
     const walk = async (tok, ip, n) => { const out = []; for (let i = 0; i < n; i++) out.push((await as(tok, { ip, path: `/facturas/${i}` })).status); return out; };
     const walked = await walk("viajera", "31.8.1.1", 200);
     ok("recorrer datos en orden: empieza pasando y termina rechazado", walked[0] === 200 && walked.at(-1) === 429, walked.join());
-    ok("cambiar de IP no lo salva, y otra cuenta sigue", (await as("viajera", { ip: "31.8.1.2" })).status === 429 && (await as("ana", { ip: "31.8.1.1" })).status === 200);
+    const [moved, other] = [(await as("viajera", { ip: "31.8.1.2" })).status, (await as("ana", { ip: "31.8.1.1" })).status];
+    ok("cambiar de IP no lo salva, y otra cuenta sigue", moved === 429 && other === 200, `${moved}, ${other}`);
     const strange = (await mind()).odd[0];
     ok("dice quién y por qué", strange.score >= 97 && strange.who?.userId && strange.why.some((x) => x.about === "datos en orden"), JSON.stringify(strange));
     const told = (await mineOf("events", { rule: "behavior" })).events[0];

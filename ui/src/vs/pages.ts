@@ -21,7 +21,7 @@ type Rival = {
   pick: readonly Text[]
 }
 
-export const GARITA = { stops: 97.96, hurts: 0.087, plain: 48.98 }
+export const GARITA = { stops: 99.88, hurts: 0.08 }
 
 const CLOSED: Text = ['Cerrado', 'Closed']
 const OPEN: Text = ['Abierto, licencia MIT', 'Open, MIT license']
@@ -177,8 +177,7 @@ export function build(shell: string, id: string, lang: Lang) {
 </section>
 <div class="over">
 <section class="w" id="ataques"><h2>${tr('Mil ataques.', 'A thousand attacks.')}</h2><p class="lead">${tr('Cada luz roja llegó a la app.', 'Every red light reached the app.')}</p>
-<div class="fields">${card('Garita', passG, tr('entraron', 'got in'), true)}${card(r.name, passR, tr('entraron', 'got in'), false)}</div>
-<p class="fine">${tr(`Garita, con “Ataques en los datos enviados” en Rechazar. De fábrica solo los registra, para que primero veas tu tráfico: así entran ${of1000(100 - GARITA.plain)}.`, `Garita with “Attacks in the data sent” set to Reject. Out of the box it only logs them, so you see your traffic first: that way ${of1000(100 - GARITA.plain)} get in.`)}</p></section>
+<div class="fields">${card('Garita', passG, tr('entraron', 'got in'), true)}${card(r.name, passR, tr('entraron', 'got in'), false)}</div></section>
 <section class="w" id="clientes"><h2>${tr('Mil clientes.', 'A thousand customers.')}</h2><p class="lead">${near ? tr('Casi nadie se queda afuera por error. Aquí empatan.', 'Almost nobody is left out by mistake. Here it is a tie.') : tr('Cada luz roja es alguien que se quedó afuera por error.', 'Every red light is someone left out by mistake.')}</p>
 <div class="fields">${card('Garita', hurtG, tr('afuera por error', 'left out by mistake'), true)}${card(r.name, hurtR, tr('afuera por error', 'left out by mistake'), false)}</div></section>
 <section class="w" id="diferencias"><h2>${tr('Lo que cambia.', 'What changes.')}</h2>
@@ -193,7 +192,7 @@ ${r.more.map((m) => row(m[0][at]!, m[1][at]!, m[2][at]!)).join('\n')}
 <div><b>${n(73924)}</b><p>${tr('ataques y', 'attacks and')} ${n(1040242)} ${tr('solicitudes reales de 692 sitios, del', 'real requests from 692 sites, from the')} <a href="https://github.com/openappsec/waf-comparison-project">WAF Comparison Project</a>.</p></div>
 <div><b>${pct(GARITA.stops)}</b><p>${tr(`de los ataques detuvo Garita, y frenó ${pct(GARITA.hurts, 2)} del uso real. Lo medimos nosotros en diciembre de 2026.`, `of the attacks stopped by Garita, and ${pct(GARITA.hurts, 2)} of real use. We measured it in December 2026.`)}</p></div>
 <div><b>${pct(r.stops)}</b><p>${tr(`detuvo ${r.name}, y frenó ${pct(r.hurts, 2)}, ${r.setup[0]}. Lo`, `stopped by ${r.name}, and ${pct(r.hurts, 2)} of real use, ${r.setup[1]}.`)} <a href="https://www.openappsec.io/post/best-waf-solutions-in-2026-real-world-comparison">${tr('publicó open-appsec', 'Published by open-appsec')}</a>${tr(', que hace otro WAF.', ', who make another WAF.')}</p></div></div>
-<p class="fine">${tr(`No son dos pruebas idénticas: la de ellos tiene 360 ataques más. Mejoramos nuestras reglas mirando estas muestras; en GoTestWAF, que es más independiente, Garita detiene 65,9 %. Con otros ajustes, ${r.name} da otras cifras.`, `These are not two identical tests: theirs has 360 more attacks. We improved our rules by looking at these samples; on GoTestWAF, which is more independent, Garita stops 65.9%. With other settings, ${r.name} gives other figures.`)} <a href="${REPO}/blob/main/docs/${at ? 'measurement' : 'medicion'}.md">${tr('Todo, y cómo repetirlo →', 'All of it, and how to run it again →')}</a></p></section>
+<p class="fine">${tr(`No son dos pruebas idénticas: la de ellos tiene 360 ataques más. Mejoramos nuestras reglas mirando estas muestras; la primera vez que la medimos con GoTestWAF, antes de mirar sus fallos, Garita detuvo 77,1 %. Con otros ajustes, ${r.name} da otras cifras.`, `These are not two identical tests: theirs has 360 more attacks. We improved our rules by looking at these samples; the first time we measured it with GoTestWAF, before looking at its misses, Garita stopped 77.1%. With other settings, ${r.name} gives other figures.`)} <a href="${REPO}/blob/main/docs/${at ? 'measurement' : 'medicion'}.md">${tr('Todo, y cómo repetirlo →', 'All of it, and how to run it again →')}</a></p></section>
 </div>
 <section class="end w" id="instalar"><h2>${tr('Pon tu garita.', 'Put up your garita.')}</h2><p class="lead">${tr('Crea tu cuenta, copia la línea con tu llave y pégala en tu servidor.', 'Create your account, copy the line with your key and paste it on your server.')}</p><div class="go"><a class="pill" href="./app?crear">${tr('Crear cuenta', 'Create account')}</a><a href="${REPO}">${tr('Ver el código →', 'See the code →')}</a></div></section>
 <footer class="w"><nav class="versus" aria-label="${tr('Comparaciones', 'Comparisons')}">${links(lang, id)}</nav><div><a href="${home}#inicio">${tr('Inicio', 'Home')}</a><a href="${pathOf(id, at ? 'es' : 'en')}" hreflang="${at ? 'es' : 'en'}" lang="${at ? 'es' : 'en'}">${at ? 'Español' : 'English'}</a><a href="${REPO}">GitHub</a><span>MIT</span></div><p>${tr(`${r.name} es marca de su dueño. Garita no tiene relación con él.`, `${r.name} is a trademark of its owner. Garita is not affiliated with it.`)}</p></footer></main>`

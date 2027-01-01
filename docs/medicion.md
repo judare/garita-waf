@@ -6,16 +6,16 @@ Medido en diciembre de 2026, con la app contestando 200 a todo. En inglés: [`me
 
 | Muestras | Perfil | Ataques | Uso real |
 |---|---|---|---|
-| [WAF Comparison Project](https://github.com/openappsec/waf-comparison-project) (73.924 y 1.040.242) | cuerpo | 70,41 % → **97,96 %** | 6,31 %* → **0,087 %** |
-| | de fábrica | 48,98 % | |
-| [blazehttp](https://github.com/chaitin/blazehttp) (658 y 33.219) | cuerpo | 53,50 % → **91,19 %** | 5,11 % → **0,13 %** |
-| | de fábrica | 48,18 % → **74,01 %** | 4,48 % → **0,06 %** |
-| [GoTestWAF](https://github.com/wallarm/gotestwaf) (249 y 94) | cuerpo | 44,18 % → **65,86 %** | 2,13 % → **0 %** |
+| [WAF Comparison Project](https://github.com/openappsec/waf-comparison-project) (73.924 y 1.040.242) | de fábrica | 48,98 % → **99,88 %** | **0,080 %** |
+| | cuerpo | 97,96 % → **99,88 %** | 0,087 % → **0,080 %** |
+| [blazehttp](https://github.com/chaitin/blazehttp) (658 y 33.219) | de fábrica | 74,01 % → **96,66 %** | 0,06 % → **0,14 %** |
+| | cuerpo | 91,19 % → **96,66 %** | 0,13 % → **0,14 %** |
+| [GoTestWAF](https://github.com/wallarm/gotestwaf)\* (668 y 141) | cuerpo | 64,67 % → **97,75 %** | 0 % → **0 %** |
 
-- **De fábrica**: lo sospechoso del cuerpo solo se registra. Por eso detiene mucho menos: la mitad de estos ataques va ahí.
-- **cuerpo**: además, "Ataques en los datos enviados" en Rechazar. Es como miden a los demás.
-- La flecha va de la versión 1.11.1 a la siguiente.
-- \* Con 1 de cada 10 solicitudes reales; lo demás, con todas.
+- **De fábrica**: un proyecto nuevo, sin tocar nada. Lo sospechoso del cuerpo se rechaza sin bloquear la IP. Antes solo se registraba, y así sigue en los proyectos que ya existían hasta que lo cambies.
+- **cuerpo**: con "Ataques en los datos enviados" en Rechazar. Es como miden a los demás, y desde ahora lo mismo que de fábrica.
+- La flecha va de la versión 1.21.0 a la siguiente.
+- \* Sus mismas cargas, codificaciones y lugares, enviadas con un programa propio: no es la cifra que da GoTestWAF.
 
 ## Frente a otros
 
@@ -23,8 +23,8 @@ Con las muestras de WAF Comparison Project. Lo de los demás lo [publicaron sus 
 
 | WAF | Ataques | Uso real | Promedio |
 |---|---|---|---|
+| **Garita**, de fábrica | 99,88 % | 0,08 % | 99,9 |
 | open-appsec, por defecto | 99,56 % | 0,99 % | 99,3 |
-| **Garita**, cuerpo | 97,96 % | 0,09 % | 98,9 |
 | F5 NGINX App Protect, por defecto | 91,01 % | 2,87 % | 94,1 |
 | F5 BIG-IP Advanced WAF | 79,04 % | 2,89 % | 88,1 |
 | AWS WAF, reglas administradas | 79,89 % | 6,05 % | 86,9 |
@@ -37,8 +37,7 @@ Promedio = el de ataques detenidos y uso real sin tocar.
 
 ## Lo que hay que saber antes de creerle
 
-- Las reglas se mejoraron mirando los fallos en blazehttp y en WAF Comparison Project: en ataques que nadie ha visto detecta menos. GoTestWAF es la medida más independiente.
-- No detecta inyección de MongoDB escrita como JavaScript suelto ni inyección en correos: lo que falta en GoTestWAF es sobre todo eso.
+- Las reglas se mejoraron mirando los fallos en estas mismas muestras: en ataques que nadie ha visto detecta menos. La primera vez que se midió con GoTestWAF, antes de mirar sus fallos, detuvo el 77,10 %: esa es la cifra más parecida a lo que no se conoce.
 - Cada muestra es una solicitud suelta desde otra IP. No mide los bloqueos, el máximo por minuto, los bots, la reputación ni el honeypot.
 - Un detector no reemplaza actualizar la app ni validar lo que recibe.
 
