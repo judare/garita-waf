@@ -9,7 +9,7 @@ pub const LANDING_EN: &str = include_str!("../../ui/dist/landing-en.html");
 const CSS_TYPE: &str = "text/css; charset=utf-8";
 const JS_TYPE: &str = "text/javascript; charset=utf-8";
 /// El mapa y el editor de código van aparte: pesan y solo se bajan al abrirlos. `main` es la presentación
-pub const FILES: [(&str, &str, &[u8]); 26] = [
+pub const FILES: [(&str, &str, &[u8]); 27] = [
     (
         "/app.css",
         CSS_TYPE,
@@ -37,7 +37,16 @@ pub const FILES: [(&str, &str, &[u8]); 26] = [
         JS_TYPE,
         include_bytes!("../../ui/dist/countries.js"),
     ),
-    ("/lang.js", JS_TYPE, include_bytes!("../../ui/dist/lang.js")),
+    (
+        "/glass.js",
+        JS_TYPE,
+        include_bytes!("../../ui/dist/glass.js"),
+    ),
+    (
+        "/decoySamples.js",
+        JS_TYPE,
+        include_bytes!("../../ui/dist/decoySamples.js"),
+    ),
     (
         "/rolldown-runtime.js",
         JS_TYPE,
@@ -127,3 +136,24 @@ pub const PHISHING: &str = include_str!("../../ui/dist/phishing.html");
 pub static VERSUS: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist/vs");
 /// Banderas del paquete `flag-icons` (MIT): `/flags/co.svg`
 pub static FLAGS: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist/flags");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Vite puede partir el panel de otra forma: un archivo que falte aquí da 404 en producción.
+    #[test]
+    fn estan_todos_los_del_build() {
+        let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/dist");
+        for file in std::fs::read_dir(dist).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            if [".js", ".css", ".webp", ".jpg"]
+                .iter()
+                .any(|end| name.ends_with(end))
+            {
+                let path = format!("/{name}");
+                assert!(FILES.iter().any(|(p, ..)| *p == path), "falta {name}");
+            }
+        }
+    }
+}

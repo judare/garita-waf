@@ -1118,11 +1118,6 @@ impl Admin {
                     found.ok_or((StatusCode::NOT_FOUND, "Esa visita ya no está guardada"))?,
                 ))
             }
-            "honeypot-decoy" => {
-                let input: OneVisit = read(body)?;
-                let host = self.known(&input.app)?.hosts.first().cloned();
-                Ok(decoy::sample(&input.id, &host.unwrap_or_default()).ok_or(BAD)?)
-            }
             "set-honeypot" => {
                 let input: SetHoneypot = read(body)?;
                 let routes = self.fake_routes(&input.app, &input.routes)?;

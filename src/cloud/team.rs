@@ -67,7 +67,7 @@ const EVERYWHERE: (StatusCode, &str) = (
 );
 pub const VIEWER: (StatusCode, &str) = (StatusCode::FORBIDDEN, "Solo puedes ver este proyecto");
 
-const READS: [&str; 22] = [
+const READS: [&str; 21] = [
     "account",
     "accounts",
     "activity",
@@ -79,7 +79,6 @@ const READS: [&str; 22] = [
     "crowds",
     "events",
     "honeypot",
-    "honeypot-decoy",
     "honeypot-visit",
     "map",
     "networks",

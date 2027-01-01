@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ago, number, plural } from '../format'
 import { ATTACKS, bodyOf, DECOYS, DOES, type Decoy, type Visit } from '../honeypot'
 import { TECH } from '../honeypotTech'
-import { act, Flag, Hint, Locked, Sheet, Switch, TextButton, useLoad } from '../kit'
+import { act, Flag, Hint, Locked, Sheet, Switch, TextButton } from '../kit'
 import { tr } from '../lang'
 import { HEX, Mark } from './HoneypotComb'
 import { LOCKED, Output, Site } from './HoneypotReplay'
@@ -19,11 +19,15 @@ const turn = (app: string, id: string, on: boolean) => {
   return act('set-decoy', { app, id, on }, on ? tr(`${name}: prendido`, `${name}: on`) : tr(`${name}: apagado`, `${name}: off`))
 }
 
+/** Lo saca `cada_tipo_tiene_su_muestra`, en `src/decoy.rs`, de lo que el servidor contesta */
 type Sample = { method: string; url: string; body: string; kind: string; answer: string }
 
 /** Un señuelo: qué hace, qué ve quien cae, quiénes han caído, y prenderlo o apagarlo. */
 export function DecoySheet({ app, host, d, visits, onChange, onVisit, onClose }: { app: string; host: string; d: Decoy; visits: Visit[]; onChange: () => void; onVisit: (id: string) => void; onClose: () => void }) {
-  const { value: sample } = useLoad<Sample>('honeypot-decoy', { app, id: d.id }, false)
+  const [sample, setSample] = useState<Sample | null>(null)
+  useEffect(() => {
+    void import('../decoySamples.json').then((all) => setSample((all.default as Record<string, Sample>)[d.id] ?? null), () => {})
+  }, [d.id])
   const [busy, setBusy] = useState(false)
   const fell = visits.filter((v) => v.decoys?.[d.id]).sort((a, b) => b.last - a.last).slice(0, 6)
   const set = async (on: boolean) => {
@@ -58,7 +62,7 @@ export function DecoySheet({ app, host, d, visits, onChange, onVisit, onClose }:
 
       {fell.length > 0 && (
         <>
-          <Subtitle>{tr('Los últimos en caer', 'Latest to fall for it')}</Subtitle>
+          <h3 className="pt-8 text-[17px] font-semibold tracking-[-0.01em]">{tr('Los últimos en caer', 'Latest to fall for it')}</h3>
           <ul className="-mx-3 pt-1">
             {fell.map((v) => (
               <li key={v.id}>
@@ -79,30 +83,38 @@ export function DecoySheet({ app, host, d, visits, onChange, onVisit, onClose }:
 const PANE = 'night mt-3 overflow-hidden rounded-[14px] bg-[#14151c] font-mono text-[12.5px] leading-5 text-white ring-1 ring-white/10'
 
 /** Un ataque de muestra, y lo que recibiría quien lo manda: la página, o la respuesta tal cual. */
-function Seen({ id, s, host }: { id: string; s: Sample; host: string }) {
+function Seen({ id, s: raw, host }: { id: string; s: Sample; host: string }) {
+  const s = useMemo(() => ({ ...raw, answer: raw.answer.replaceAll('www.example.com', host).replaceAll('PRIVATE_KEY', 'PRIVATE KEY') }), [raw, host])
+  const [open, setOpen] = useState(false)
   return (
-    <>
-      <Subtitle>{tr('Un ataque de ejemplo', 'An example attack')}</Subtitle>
-      <p className="pt-1 text-[14px] leading-5 text-ink-3">{ATTACKS[id]}</p>
-      <div className={`${PANE} px-4 py-3`}>
-        <p className="break-all"><span className="text-[#c4a7ff]">{s.method}</span> <span className="text-white/45">{host}</span>{s.url}</p>
-        {s.body && <pre className="whitespace-pre-wrap break-all pt-2 text-white/65">{s.body}</pre>}
-      </div>
-
-      <Subtitle>{tr('Lo que vería el atacante', 'What the attacker would see')}</Subtitle>
-      <div className={PANE}>
-        {s.kind.startsWith('text/html') ? (
-          <div className="relative h-[330px] bg-white max-sm:h-[240px]"><Site page={{ html: LOCKED + s.answer, ours: false }} name={DECOYS[id]?.[0] ?? id} inner={900} /></div>
-        ) : (
-          <div className="max-h-[330px] overflow-auto px-4 py-3 text-white/65">
-            {spread(s).split('\n').slice(0, 60).map((line, i) => <Output key={i} line={line} hot />)}
+    <div className="mt-3 rounded-[14px] bg-fill/[.05]">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-[52px] w-full items-center gap-4 rounded-[14px] px-4 text-left text-[15px] font-medium transition-colors hover:bg-fill/[.04]">
+        <span className="flex-1">{tr('Un ataque de ejemplo', 'An example attack')}</span>
+        <svg viewBox="0 0 12 12" aria-hidden className={`h-3.5 w-3.5 fill-none stroke-ink-3 stroke-[1.6] transition-transform duration-300 ease-apple ${open ? 'rotate-180' : ''}`} strokeLinecap="round" strokeLinejoin="round"><path d="m2.500 4.500 3.500 3.500 3.500-3.500" /></svg>
+      </button>
+      {open && (
+        <div className="animate-page px-4 pb-4 pt-1.5">
+          <p className="text-[14px] leading-5 text-ink-3">{ATTACKS[id]}</p>
+          <div className={`${PANE} px-4 py-3`}>
+            <p className="break-all"><span className="text-[#c4a7ff]">{s.method}</span> <span className="text-white/45">{host}</span>{s.url}</p>
+            {s.body && <pre className="whitespace-pre-wrap break-all pt-2 text-white/65">{s.body}</pre>}
           </div>
-        )}
-      </div>
-    </>
+
+          <h3 className="pt-5 text-[15px] font-medium">{tr('Lo que vería el atacante', 'What the attacker would see')}</h3>
+          <div className={PANE}>
+            {s.kind.startsWith('text/html') ? (
+              <div className="relative h-[330px] bg-white max-sm:h-[240px]"><Site page={{ html: LOCKED + s.answer, ours: false }} name={DECOYS[id]?.[0] ?? id} inner={900} /></div>
+            ) : (
+              <div className="max-h-[330px] overflow-auto px-4 py-3 text-white/65">
+                {spread(s).split('\n').slice(0, 60).map((line, i) => <Output key={i} line={line} hot />)}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
-const Subtitle = ({ children }: { children: ReactNode }) => <h3 className="pt-8 text-[17px] font-semibold tracking-[-0.01em]">{children}</h3>
 /** Un JSON en una sola línea no se lee */
 const spread = (s: Sample) => (s.kind.includes('json') ? bodyOf(s.answer).text : s.answer).trim()
 

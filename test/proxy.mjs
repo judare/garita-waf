@@ -635,8 +635,6 @@ try {
     ok("una petición suma en todos los señuelos que busca", both?.env && both.wordpress && both.database, both);
     r = await say("honeypot-visit", { id: visit.id });
     ok("con lo que mandó y lo que se le dio", r.requests.length === 3 && r.requests[0].url === "/.env" && r.requests[0].reply === "env", r);
-    const shown = await say("honeypot-decoy", { id: "env" });
-    ok("lo que ve quien cae en un señuelo, con llaves de nadie", shown.url === "/.env" && /AKIA/.test(shown.answer) && !shown.answer.includes(key) && (await api("honeypot-decoy", { app: "who", id: "nada" })).status === 400, shown);
     ok("la de otro proyecto no se ve", (await api("honeypot-visit", { app: "who", id: visit.id })).status === 404);
     const person = seen.visits.find((v) => v.ip === "81.1.1.4");
     ok("de la persona no queda nada más que la ruta", (await say("honeypot-visit", { id: person.id })).requests[0].headers.length === 0);

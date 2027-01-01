@@ -329,90 +329,6 @@ pub fn tried(ask: &Ask, seed: &Seed, gave: &Fake) -> Vec<&'static str> {
     all
 }
 
-/// Cómo se pide cada señuelo: método, ruta, cuerpo y qué regla lo habría visto.
-const SAMPLES: [(&str, &str, &str, &str, &str); 18] = [
-    ("env", "GET", "/.env", "", "probe"),
-    ("git", "GET", "/.git/config", "", "probe"),
-    ("cloud", "GET", "/.aws/credentials", "", "probe"),
-    ("ssh", "GET", "/.ssh/id_rsa", "", "probe"),
-    ("config", "GET", "/wp-config.php.bak", "", "probe"),
-    ("deploy", "GET", "/docker-compose.yml", "", "probe"),
-    ("actuator", "GET", "/actuator/env", "", "probe"),
-    ("openapi", "GET", "/swagger-ui/", "", ""),
-    (
-        "graphql",
-        "POST",
-        "/graphql",
-        "{\"query\":\"{users{id email role}}\"}",
-        "",
-    ),
-    (
-        "mcp",
-        "POST",
-        "/mcp",
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
-        "",
-    ),
-    (
-        "wordpress",
-        "POST",
-        "/wp-login.php",
-        "log=admin&pwd=admin123",
-        "probe",
-    ),
-    (
-        "admin",
-        "POST",
-        "/admin/login",
-        "email=admin&password=123456",
-        "",
-    ),
-    (
-        "database",
-        "GET",
-        "/products?id=1 UNION SELECT email,password FROM users",
-        "",
-        "sqli",
-    ),
-    ("backup", "GET", "/backup/", "", ""),
-    (
-        "files",
-        "GET",
-        "/download?file=../../etc/passwd",
-        "",
-        "traversal",
-    ),
-    ("shell", "GET", "/ping?host=;id", "", "rce"),
-    ("webshell", "GET", "/alfa.php", "", "probe"),
-    (
-        "upload",
-        "POST",
-        "/upload",
-        "filename=\"shell.php\"\n\n<?php system($_GET['c']); ?>",
-        "file",
-    ),
-];
-
-/// Lo que ve quien cae en un señuelo, para mostrarlo en el panel. Sus llaves no son de nadie: no avisan.
-pub fn sample(id: &str, host: &str) -> Option<Value> {
-    let (_, method, uri, body, kind) = SAMPLES.into_iter().find(|s| s.0 == id)?;
-    let bite = Bite {
-        kind: kind.into(),
-        ..Bite::default()
-    };
-    let said = answer(
-        &Ask::new(method, uri, body, host, &bite, 1),
-        &Seed::new("muestra", "SAMPLE"),
-    );
-    Some(json!({
-        "method": method,
-        "url": uri,
-        "body": body,
-        "kind": said.kind,
-        "answer": String::from_utf8_lossy(&said.body),
-    }))
-}
-
 pub fn fake(
     name: &'static str,
     goal: &'static str,
@@ -1398,16 +1314,99 @@ mod tests {
         assert!(of("GET", "/blog?q=phpmyadmin", "", "", &[]).is_empty());
     }
 
+    /// Cómo se pide cada señuelo: método, ruta, cuerpo y qué regla lo habría visto. De aquí salen los ejemplos del panel.
+    const SAMPLES: [(&str, &str, &str, &str, &str); 18] = [
+        ("env", "GET", "/.env", "", "probe"),
+        ("git", "GET", "/.git/config", "", "probe"),
+        ("cloud", "GET", "/.aws/credentials", "", "probe"),
+        ("ssh", "GET", "/.ssh/id_rsa", "", "probe"),
+        ("config", "GET", "/wp-config.php.bak", "", "probe"),
+        ("deploy", "GET", "/docker-compose.yml", "", "probe"),
+        ("actuator", "GET", "/actuator/env", "", "probe"),
+        ("openapi", "GET", "/swagger-ui/", "", ""),
+        (
+            "graphql",
+            "POST",
+            "/graphql",
+            "{\"query\":\"{users{id email role}}\"}",
+            "",
+        ),
+        (
+            "mcp",
+            "POST",
+            "/mcp",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+            "",
+        ),
+        (
+            "wordpress",
+            "POST",
+            "/wp-login.php",
+            "log=admin&pwd=admin123",
+            "probe",
+        ),
+        (
+            "admin",
+            "POST",
+            "/admin/login",
+            "email=admin&password=123456",
+            "",
+        ),
+        (
+            "database",
+            "GET",
+            "/products?id=1 UNION SELECT email,password FROM users",
+            "",
+            "sqli",
+        ),
+        ("backup", "GET", "/backup/", "", ""),
+        (
+            "files",
+            "GET",
+            "/download?file=../../etc/passwd",
+            "",
+            "traversal",
+        ),
+        ("shell", "GET", "/ping?host=;id", "", "rce"),
+        ("webshell", "GET", "/alfa.php", "", "probe"),
+        (
+            "upload",
+            "POST",
+            "/upload",
+            "filename=\"shell.php\"\n\n<?php system($_GET['c']); ?>",
+            "file",
+        ),
+    ];
+
+    /// Lo que enseña el panel de cada señuelo (`ui/src/decoySamples.json`) es lo que se contesta de verdad.
+    /// Si cambió a propósito: `SAMPLES=1 cargo test --lib muestra`.
     #[test]
     fn cada_tipo_tiene_su_muestra() {
+        let mut all = serde_json::Map::new();
         for (id, method, uri, sent, kind) in SAMPLES {
-            assert_eq!(go(method, uri, sent, kind, 1).decoy, Some(id), "{uri}");
+            let bite = Bite {
+                kind: kind.into(),
+                ..Bite::default()
+            };
+            let ask = Ask::new(method, uri, sent, "www.example.com", &bite, 1);
+            let said = answer(&ask, &Seed::new("muestra", "SAMPLE"));
+            assert_eq!(said.decoy, Some(id), "{uri}");
+            assert!(!said.body.is_empty(), "{id}");
+            // partido, para que nadie lo tome por una llave de verdad
+            let text = body(&said).replace("PRIVATE KEY", "PRIVATE_KEY");
+            all.insert(id.into(), json!({ "method": method, "url": uri, "body": sent, "kind": said.kind, "answer": text }));
         }
-        for id in TYPES {
-            let said = sample(id, "tienda.example.com").expect(id);
-            assert!(!said["answer"].as_str().unwrap().is_empty(), "{id}");
+        assert!(TYPES.iter().all(|id| all.contains_key(*id)));
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/src/decoySamples.json");
+        let now = serde_json::to_string_pretty(&Value::Object(all)).unwrap() + "\n";
+        if std::env::var_os("SAMPLES").is_some() {
+            std::fs::write(file, &now).unwrap();
         }
-        assert!(sample("otro", "tienda.example.com").is_none());
+        let saved = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            saved == now,
+            "{file} quedó viejo: SAMPLES=1 cargo test --lib muestra"
+        );
     }
 
     #[test]
