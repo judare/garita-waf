@@ -6,6 +6,9 @@ import { aiName, conditionsFrom, DECOYS, goalName, GOALS, goalsOf, lasted, type 
 import { askProvider, Decide, DecideProvider, useIp } from '../decide'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
+import { lensed } from '../landing/glass'
+import night from '../landing/sky-night.webp'
+import { HoneypotReplay, type Full } from './HoneypotReplay'
 import { HoneypotSheet } from './HoneypotSheet'
 import { CHIP, Commands, Step } from './HoneypotStep'
 import { RuleEditor, type Start } from './RuleEditor'
@@ -87,7 +90,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
         {d?.more && <p className="pt-4 text-[13px] text-ink-3">{tr('Son las 200 más recientes: busca para ver otras.', 'These are the latest 200: search to see others.')}</p>}
       </section>
       {menu && <VisitMenu {...menu} find={find} onStream={onStream} onOpen={() => setOpen(menu.v.id)} onClose={() => setMenu(null)} />}
-      {open && <VisitSheet key={open} app={app} id={open} find={find} onClose={() => setOpen(null)} />}
+      {open && <VisitSheet key={open} app={app} host={p.hosts[0] ?? p.name} id={open} find={find} onClose={() => setOpen(null)} />}
       {setting && <HoneypotSheet app={app} proxied={p.proxied} mode={now.on ? 'block' : 'off'} routes={now.routes ?? []} who={now.who ?? []} onMode={(m) => void setMode(m)} onChange={() => void reload()} onClose={() => setSetting(false)} />}
     </>
   )
@@ -277,9 +280,30 @@ function told(v: Visit) {
   return `${what} ${time}`
 }
 
-function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find: (s: Partial<Search>) => void; onClose: () => void }) {
+/** La reconstrucción de una visita, sola en la pantalla. */
+function Replay({ v, host, onClose }: { v: Full; host: string; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null)
+  useEffect(() => box.current!.showModal(), [])
+  return (
+    <dialog
+      ref={box}
+      aria-label={tr('Reconstrucción', 'Replay')}
+      onClose={(e) => (e.stopPropagation(), e.target === e.currentTarget && onClose())}
+      onClick={(e) => (e.stopPropagation(), e.target === e.currentTarget && e.currentTarget.close())}
+      className="night m-auto w-[min(1240px,calc(100vw-32px))] max-w-none overflow-visible bg-transparent p-0 text-ink outline-none backdrop:bg-black/85 backdrop:backdrop-blur-xl max-sm:max-h-[calc(100dvh-24px)] max-sm:overflow-y-auto"
+    >
+      <div className="flex justify-end pb-2.5">
+        <button type="button" onClick={() => box.current?.close()} className="h-8 rounded-full bg-white/15 px-4 text-[13px] font-medium text-white transition-colors hover:bg-white/25">{tr('Cerrar', 'Close')}</button>
+      </div>
+      <HoneypotReplay tall visits={[v]} host={host} />
+    </dialog>
+  )
+}
+
+function VisitSheet({ app, host, id, find, onClose }: { app: string; host: string; id: string; find: (s: Partial<Search>) => void; onClose: () => void }) {
   const { value: v, error } = useLoad<Visit & { requests: Asked[] }>('honeypot-visit', { app, id }, false)
   const [making, setMaking] = useState<Start | null>(null)
+  const [replaying, setReplaying] = useState(false)
   const title = useRef<HTMLHeadingElement>(null)
   const list = (label: string, items: string[]) =>
     items.length > 0 && (
@@ -313,6 +337,18 @@ function VisitSheet({ app, id, find, onClose }: { app: string; id: string; find:
               ))}
             </div>
           )}
+          {v.requests.length > 0 && (
+            <button type="button" onClick={() => setReplaying(true)} className="group mb-4 flex h-[72px] w-full items-center gap-3.5 rounded-[18px] bg-cover bg-center px-4 text-left text-white" style={{ backgroundImage: `url(${night})` }}>
+              <span ref={lensed} className="glass relative grid h-10 w-10 shrink-0 place-items-center rounded-full transition-transform group-hover:scale-105">
+                <svg viewBox="0 0 24 24" aria-hidden className="ml-0.5 h-[18px] w-[18px] fill-current"><path d="M7 4.500v15l12.500-7.500z" /></svg>
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-semibold leading-5">{tr('Reproducir reconstrucción', 'Play the replay')}</span>
+                <span className="block truncate text-[13px] leading-5 text-white/75">{tr('Lo que hizo, paso a paso, como lo vio', 'What it did, step by step, as it saw it')}</span>
+              </span>
+            </button>
+          )}
+          {replaying && <Replay v={v} host={host} onClose={() => setReplaying(false)} />}
           <dl className="border-t border-fill/[.09]">
             {v.ip && <Prop label="IP"><Beside action={<Decide ip={v.ip} note="Honeypot" />}><Ip ip={v.ip} nets={v.nets} /></Beside></Prop>}
             <FromProps o={v} internet={<DecideProvider ip={v.ip} o={v} />} />

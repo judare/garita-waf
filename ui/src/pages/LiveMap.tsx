@@ -6,7 +6,7 @@ import { CountrySheet } from './CountrySheet'
 import type { GlobeApi } from './Globe'
 import { RequestSheet } from './Stream'
 import { Decide } from '../decide'
-import { glass, unglass } from '../landing/glass'
+import { lensed as lens } from '../landing/glass'
 import { tr } from '../lang'
 import { IpScore } from '../reputation'
 
@@ -226,13 +226,6 @@ function grouped(list: Live[]) {
     else out.push({ r, times: 1 })
   }
   return out
-}
-
-/** La lente del vidrio, mientras el elemento esté */
-const lens = (e: HTMLElement | null) => {
-  if (!e) return
-  glass(e)
-  return () => unglass(e)
 }
 
 const Round = (p: { label: string; onClick: () => void; children: ReactNode }) => (

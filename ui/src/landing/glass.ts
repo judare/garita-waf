@@ -68,3 +68,9 @@ export function glass(e: HTMLElement) {
   return e
 }
 export const unglass = (e: Element) => sizes?.unobserve(e)
+/** Lo mismo como `ref` de React: la lente, mientras el elemento esté. */
+export const lensed = (e: HTMLElement | null) => {
+  if (!e) return
+  glass(e)
+  return () => unglass(e)
+}
