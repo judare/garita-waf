@@ -34,6 +34,7 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
   const metrics: Metric[] = [
     {
       id: 'requests',
+      pick: true,
       label: tr('Solicitudes', 'Requests'),
       value: number(d.total.requests),
       change: changed(d.total.requests, d.before.requests),
@@ -44,6 +45,7 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
     },
     {
       id: 'stopped',
+      pick: true,
       label: tr('Detenidas', 'Stopped'),
       value: number(d.total.stopped),
       change: changed(d.total.stopped, d.before.stopped),
@@ -56,6 +58,7 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
   if (!project.proxied)
     metrics.push({
       id: 'attacks',
+      pick: true,
       label: tr('Ataques', 'Attacks'),
       value: number(d.total.attacks),
       change: changed(d.total.attacks, d.before.attacks),
@@ -93,7 +96,7 @@ export function Overview({ project, reload, find, onTab }: { project: Project; r
       <Alerts project={project} rules={rules} traffic={t} onTab={onTab} />
 
       <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Metrics label={tr('Tráfico', 'Traffic')} list={metrics} />
+        <Metrics label={tr('Tráfico', 'Traffic')} list={metrics} onPick={d.spans ? (i) => find({ at: `${d.from + i * d.step}-${d.from + (i + 1) * d.step}` }) : undefined} />
 
         <section aria-label={tr('Protección', 'Protection')} className={`${CARD} flex min-w-0 flex-col`}>
           {rules && (

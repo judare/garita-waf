@@ -31,21 +31,23 @@ export function useIp(ip: string, { note = tr('Desde el panel', 'From the panel'
   const app = useContext(App)
   const { ready, blocked, trusted } = useIpState(app, ip)
   const [busy, setBusy] = useState(false)
-  const set = async (action: string, data: object, done: string) => {
+  const set = async (action: string, data: object, done: string, undo?: () => void) => {
     setBusy(true)
     // lo de confianza no se puede bloquear: primero deja de serlo
     const free = action !== 'block' || !trusted || (await act('distrust', { app, ip }, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)))
-    if (free) await act(action, { app, ip, ...data }, done)
+    if (free) await act(action, { app, ip, ...data }, done, undo)
     setBusy(false)
   }
+  // solo si antes no era ni lo uno ni lo otro: deshacer no sabría devolver lo que había
+  const undo = (action: string, done: string) => (blocked || trusted ? undefined : () => void act(action, { app, ip }, done))
   const long = minutes === WEEK ? tr('7 días', '7 days') : tr('24 h', '24 h')
   return {
     blocked,
     trusted,
     long,
     wait: busy || !ready,
-    block: () => (blocked ? set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) : set('block', { note, minutes }, tr(`${ip} bloqueada ${long}`, `${ip} blocked for ${long}`))),
-    trust: () => (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`))),
+    block: () => (blocked ? set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) : set('block', { note, minutes }, tr(`${ip} bloqueada ${long}`, `${ip} blocked for ${long}`), undo('unblock', tr(`${ip} ya puede entrar`, `${ip} can get in now`)))),
+    trust: () => (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`), undo('distrust', tr(`${ip} se revisa de nuevo`, `${ip} is checked again`)))),
   }
 }
 

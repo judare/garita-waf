@@ -2,9 +2,9 @@ import { useState, type MouseEvent } from 'react'
 import { WHOLE, written } from '../access'
 import { canEdit, type AccountRow, type AccountTrust, type By, type Find, type Group, type Route, type Search, type Trusted } from '../api'
 import { download } from '../csv'
-import { fullDate, plural } from '../format'
+import { fullDate, plural, remaining, since } from '../format'
 import { AccountSheet, type AccountId } from './AccountSheet'
-import { act, Beside, Box, copy, Download, Field, Locked, MainButton, type MenuItem, menuPoint, Mono, NameInput, PageTitle, Part, PointMenu, Prop, Segmented, Sheet, Status, Summary, TextButton, useLoad, useSolo } from '../kit'
+import { act, Beside, Box, copy, Download, Field, Locked, MainButton, type MenuItem, menuPoint, Mono, NameInput, PageTitle, Part, PointMenu, Prop, Segmented, Sheet, Status, Summary, TextButton, TextMenu, useLoad, useSolo } from '../kit'
 import { askBlock, Decide, DecideAccount } from '../decide'
 import { useDecided } from '../held'
 import { isGroup, pathOf } from '../routeTree'
@@ -13,6 +13,22 @@ import { IpScore } from '../reputation'
 import { Where } from './Routes'
 
 type Loose = Trusted['trusted'][number]
+
+const LONG = [
+  ['always', tr('Hasta que la quites', 'Until you remove it')],
+  ['1440', tr('1 día', '1 day')],
+  ['10080', tr('7 días', '7 days')],
+  ['43200', tr('30 días', '30 days')],
+  ['129600', tr('90 días', '90 days')],
+] as const
+const IDLE = 30 * 86_400_000
+/** Solo lo que pide atención: que se vence, o que hace mucho no entra. */
+const stateOf = (t: Loose): { text: string; old?: boolean } | undefined =>
+  t.used && Date.now() - t.used > IDLE
+    ? { text: tr(`Sin entrar hace ${since(t.used)}`, `Not seen for ${since(t.used)}`), old: true }
+    : t.until
+      ? { text: remaining(t.until) }
+      : undefined
 
 /** Quién entra sin que lo revisen, o a qué rutas: una sola lista, sean grupos o IP sueltas. */
 export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: string; find: (s: Partial<Search>) => void; onStream: (f: Find) => void; /** La app dice de quién es cada sesión */ accounts: boolean; /** Abre los ajustes de una ruta */ onRoute: (route: string) => void }) {
@@ -36,6 +52,10 @@ export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: st
     if (!(await act('distrust', { app, ip }, tr(`${ip} se revisa de nuevo`, `${ip} is checked again`)))) return
     setOpen(null)
     return true
+  }
+  const setLong = async (t: Loose, minutes: number | null) => {
+    if (!(await act('trust', { app, ip: t.ip, note: t.note, all: t.all, minutes }, tr('Guardado', 'Saved')))) return
+    setOpen({ ...t, until: minutes && Date.now() + minutes * 60_000 })
   }
   /** Lo de confianza no se puede bloquear: primero deja de serlo. */
   const turnOver = async (ip: string) => {
@@ -141,7 +161,7 @@ export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: st
             />
           ))}
           {value.trusted.map((t) => (
-            <Who key={t.ip} lone={t.ip} name={t.note || t.ip} ips={[t.ip]} full solo={solo} routes={0} all={t.all} onOpen={() => setOpen(t)} onMenu={point(t.note || t.ip, ofIp(t))} />
+            <Who key={t.ip} lone={t.ip} name={t.note || t.ip} ips={[t.ip]} full state={stateOf(t)} solo={solo} routes={0} all={t.all} onOpen={() => setOpen(t)} onMenu={point(t.note || t.ip, ofIp(t))} />
           ))}
           {value.accounts.map((a) => (
             <TrustedAccount key={`${a.by} ${a.id}`} account={a} solo={solo} onOpen={() => setSeeing({ by: a.by, id: a.id, name: a.name })} onMenu={point(a.name ?? a.id, ofAccount(a))} />
@@ -173,6 +193,16 @@ export function TrustedIps({ app, accounts, onRoute, find, onStream }: { app: st
             <Prop label={tr('Entra a', 'Access to')}>{tr('Todo, sin revisión', 'Everything, unchecked')}</Prop>
             {!solo && <Prop label={tr('Sirve en', 'Valid on')}>{open.all ? tr('Todos los proyectos', 'All projects') : tr('Este proyecto', 'This project')}</Prop>}
             <Prop label={tr('Desde', 'Since')}>{fullDate(open.at)}</Prop>
+            {value?.expires && (
+              <Prop label={tr('Hasta', 'Until')}>
+                {canEdit() ? (
+                  <span className="-my-1.5 -ml-2 inline-flex align-middle">
+                    <TextMenu label={tr('Hasta', 'Until')} options={open.until ? [['', remaining(open.until)], ...LONG] : LONG} value={open.until ? '' : 'always'} onChange={(v) => v && void setLong(open, v === 'always' ? null : Number(v))} />
+                  </span>
+                ) : open.until ? remaining(open.until) : LONG[0][1]}
+              </Prop>
+            )}
+            {stateOf(open)?.old && <Prop label={tr('Uso', 'Use')}>{stateOf(open)!.text}</Prop>}
           </dl>
           <div className="-ml-2.5 mt-4">
             <TextButton edits tone="bad" onClick={() => void remove(open.ip)}>
@@ -272,7 +302,7 @@ function AddAccount({ app, trusted, onDone, onClose }: { app: string; trusted: A
 }
 
 type OnMenu = (e: MouseEvent<HTMLElement>) => void
-const Who = (p: { /** Una IP suelta */ lone?: string; onMenu: OnMenu; name: string; ips: string[]; full: boolean; routes: number; /** A cuáles, por su nombre */ where?: string[]; all: boolean; solo: boolean; onOpen: () => void }) => (
+const Who = (p: { /** Una IP suelta */ lone?: string; onMenu: OnMenu; name: string; ips: string[]; full: boolean; /** Lo que pide atención */ state?: { text: string; old?: boolean }; routes: number; /** A cuáles, por su nombre */ where?: string[]; all: boolean; solo: boolean; onOpen: () => void }) => (
   <div onContextMenu={p.onMenu} className="flex items-center gap-3 border-b border-fill/[.07] transition-colors hover:bg-fill/[.025] day:-mx-3 day:rounded-[14px] day:border-0 day:px-3 day:hover:bg-card">
   <button type="button" onClick={p.onOpen} className="flex min-w-0 flex-1 items-center gap-4 py-3.5 text-left">
     <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill/[.09] text-[15px] text-ink-2 font-semibold uppercase">
@@ -301,6 +331,7 @@ const Who = (p: { /** Una IP suelta */ lone?: string; onMenu: OnMenu; name: stri
       <span className={`block ${p.full ? 'text-good' : p.routes ? 'text-ink' : 'text-ink-3'}`}>
         {p.full ? tr('Entra a todo', 'Full access') : p.routes ? plural(p.routes, tr('ruta', 'route'), tr('rutas', 'routes')) : tr('Sin rutas', 'No routes')}
       </span>
+      {p.state && <span className={`block ${p.state.old ? 'text-warn' : 'text-ink-3'}`}>{p.state.text}</span>}
       {!p.solo && <span className="block text-ink-3">{p.all ? tr('Todos los proyectos', 'All projects') : tr('Este proyecto', 'This project')}</span>}
     </span>
   </button>

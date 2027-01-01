@@ -345,7 +345,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "trust_ip",
             "Trusts an IP or range: it is never inspected nor blocked.",
             true,
-            json!({ "ip": ip(), "note": text("Whose it is"), "everywhere": flag("In every project of the server") }),
+            json!({ "ip": ip(), "note": text("Whose it is"), "minutes": number("How long; without it, until someone removes it"), "everywhere": flag("In every project of the server") }),
             &["ip"],
         ),
         set(
@@ -840,7 +840,13 @@ impl Call<'_> {
                 self.ask("block", body).await
             }
             "trust_ip" => {
-                let body = json!({ "ip": args.get("ip"), "note": args.text("note"), "all": args.yes("everywhere") });
+                let body = json!({ "ip": args.get("ip"), "note": args.text("note"), "all": args.yes("everywhere"), "minutes": args.get("minutes") });
+                // uno viejo la dejaría para siempre sin decirlo
+                if !args.get("minutes").is_null()
+                    && self.ask("trusted", json!({})).await?["expires"] != true
+                {
+                    return Err("This server runs an older Garita that can only trust until removed: update it, or leave out `minutes`".into());
+                }
                 self.ask("trust", body).await
             }
             "set_case" => {

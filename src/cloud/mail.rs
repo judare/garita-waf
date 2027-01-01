@@ -77,27 +77,117 @@ fn unlinked(text: &str) -> String {
     safe(text).replace('.', "<span>.</span>")
 }
 
-/// Todos los correos se ven igual: el nombre arriba, y lo demás.
-fn sheet(inside: &str) -> String {
+const FONT: &str = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+/// Una línea fina entre una fila y otra.
+const RULE: &str = "border-top:1px solid #e5e5ea";
+/// La luz de la ventana cuando no se trata de un ataque.
+const LIT: &str = "#ffd60a";
+
+/// Lo que cambia de un correo a otro.
+struct Sheet<'a> {
+    /// Lo que se lee junto al asunto, sin abrirlo
+    peek: &'a str,
+    /// El color de la ventana: dice cómo está todo
+    lit: &'a str,
+    tag: &'a str,
+    /// Ya en HTML, como `inside`
+    title: &'a str,
+    inside: &'a str,
+    foot: &'a str,
+}
+
+/// Todos los correos se ven igual: arriba la garita de noche, con la luz de su ventana, y abajo lo demás.
+/// La garita son celdas y no una imagen: se ve aunque el correo las bloquee. En el celular se encoge.
+fn sheet(s: &Sheet) -> String {
+    let Sheet {
+        peek,
+        lit,
+        tag,
+        title,
+        inside,
+        foot,
+    } = s;
+    let peek = safe(peek);
+    let open = "role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"";
+    let wall = "background:#2c2c2e;font-size:0;line-height:0";
     format!(
-        "<div style=\"font:15px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#1d1d1f;max-width:560px;margin:0 auto;padding:24px 4px\"><p style=\"margin:0 0 22px;font-size:14px;font-weight:600\">Garita</p>{inside}</div>"
+        "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light only\"><meta name=\"supported-color-schemes\" content=\"light only\"><style>\
+@media(max-width:600px){{.out{{padding:0!important}}.card,.top{{border-radius:0!important}}.in{{padding-left:24px!important;padding-right:24px!important}}.say{{padding-left:24px!important}}.h{{font-size:25px!important;line-height:30px!important}}\
+.art{{width:95px!important;padding:44px 24px 0 12px!important}}.tall{{width:41px!important;height:97px!important;border-radius:41px 0 0 0!important}}.gap{{width:13px!important}}.lit{{width:41px!important;height:47px!important;border-radius:0 41px 0 0!important}}.air{{height:13px!important}}.low{{width:41px!important;height:37px!important}}}}</style></head>\
+<body style=\"margin:0;padding:0;background:#ececef\"><div style=\"display:none;max-height:0;overflow:hidden\">{peek}</div>\
+<table {open} width=\"100%\" style=\"background:#ececef\"><tr><td class=\"out\" align=\"center\" style=\"padding:36px 16px\">\
+<table class=\"card\" {open} width=\"100%\" style=\"max-width:580px;border-collapse:separate;background:#fff;border-radius:20px\">\
+<tr><td class=\"top\" bgcolor=\"#0b0b0c\" style=\"background:#0b0b0c;border-radius:20px 20px 0 0\"><table {open} width=\"100%\"><tr>\
+<td class=\"say\" align=\"left\" valign=\"top\" style=\"padding:30px 0 34px 40px;font-family:{FONT}\"><div style=\"font-size:16px;line-height:20px;font-weight:600;letter-spacing:-.02em;color:#fff\">Garita</div>\
+<div style=\"padding:74px 0 10px;font-size:14px;line-height:18px;font-weight:600;color:{lit}\">{tag}</div>\
+<h1 class=\"h\" style=\"margin:0;font-size:31px;line-height:36px;font-weight:600;letter-spacing:-.03em;color:#fff;overflow-wrap:anywhere\">{title}</h1></td>\
+<td class=\"art\" width=\"186\" align=\"right\" valign=\"bottom\" style=\"width:186px;padding:44px 40px 0 20px\"><table {open}><tr>\
+<td valign=\"top\"><div class=\"tall\" style=\"width:71px;height:168px;border-radius:71px 0 0 0;{wall}\">&nbsp;</div></td><td class=\"gap\" width=\"22\" style=\"width:22px;font-size:0\">&nbsp;</td>\
+<td valign=\"top\"><div class=\"lit\" style=\"width:71px;height:82px;border-radius:0 71px 0 0;background:{lit};font-size:0;line-height:0\">&nbsp;</div><div class=\"air\" style=\"height:22px;font-size:0;line-height:0\">&nbsp;</div><div class=\"low\" style=\"width:71px;height:64px;{wall}\">&nbsp;</div></td>\
+</tr></table></td></tr></table></td></tr>\
+<tr><td class=\"in\" align=\"left\" style=\"padding:32px 40px 38px;font-family:{FONT};font-size:15px;line-height:23px;color:#515154\">{inside}</td></tr>\
+<tr><td class=\"in\" align=\"left\" style=\"padding:18px 40px 22px;{RULE};font-family:{FONT};font-size:13px;line-height:19px;color:#6e6e73\">{foot}</td></tr>\
+</table></td></tr></table></body></html>"
     )
 }
 
 fn button(link: &str, says: &str) -> String {
     format!(
-        "<p style=\"margin:26px 0 0\"><a href=\"{}\" style=\"display:inline-block;background:#1d1d1f;color:#fff;text-decoration:none;font-weight:600;padding:11px 20px;border-radius:12px\">{says}</a></p>",
+        "<p style=\"margin:26px 0 0\"><a href=\"{}\" style=\"display:inline-block;background:#1d1d1f;color:#fff;text-decoration:none;font-size:15px;line-height:20px;font-weight:600;padding:13px 22px;border-radius:12px\">{says}</a></p>",
         safe(link)
     )
 }
 
+/// Un nombre en el titular: si es corto, no se parte en dos líneas.
+fn whole(name: &str) -> String {
+    let short = name.chars().count() <= 18;
+    unlinked(&if short {
+        name.replace(' ', "\u{a0}")
+    } else {
+        name.into()
+    })
+}
+
+fn strong(text: &str) -> String {
+    format!("<b style=\"color:#1d1d1f\">{text}</b>")
+}
+
+/// Lo que escribió quien ataca, en letra de código.
+fn code_of(text: &str) -> String {
+    format!(
+        "<span style=\"font:13px/20px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#1d1d1f;word-break:break-all\">{}</span>",
+        unlinked(text)
+    )
+}
+
+/// Dato → valor, una fila por cada uno. El valor ya va en HTML.
+fn facts(rows: &[(&str, String)]) -> String {
+    let rows = rows.iter().enumerate().map(|(i, (name, value))| {
+        let line = if i > 0 { RULE } else { "" };
+        format!("<tr><td width=\"96\" valign=\"top\" style=\"width:96px;padding:11px 0;{line};font-size:14px;line-height:20px;color:#6e6e73\">{name}</td><td valign=\"top\" style=\"padding:11px 0;{line};font-size:14px;line-height:20px;color:#1d1d1f\">{value}</td></tr>")
+    });
+    format!(
+        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate;margin:18px 0 0\">{}</table>",
+        rows.collect::<String>()
+    )
+}
+
 impl Level {
-    /// Cómo se llama y de qué color va.
+    /// Cómo se llama, y su color en un texto sobre blanco.
     fn look(self) -> (&'static str, &'static str) {
         match self {
             Self::Grave => ("Grave", "#d70015"),
             Self::Review => ("Para revisar", "#b25000"),
             Self::Stopped => ("Detenido", "#248a3d"),
+        }
+    }
+
+    /// El mismo color, encendido: el de la ventana.
+    fn lit(self) -> &'static str {
+        match self {
+            Self::Grave => "#ff6961",
+            Self::Review => "#ffb340",
+            Self::Stopped => "#30d158",
         }
     }
 }
@@ -178,12 +268,13 @@ fn banned(ban: &Ban) -> String {
     format!("IP bloqueada {time}{place}")
 }
 
-/// `190.0.2.7 · Bogotá, CO · IP bloqueada 30 días`
-fn whence(l: &Line, h: &Hit) -> String {
-    let mut said = vec![h.ip.clone()];
+/// De dónde vino y cómo quedó: `190.0.2.7 · Bogotá, CO` y `3 veces en 24 h · IP bloqueada 30 días`
+fn whence(l: &Line, h: &Hit) -> (String, String) {
+    let mut from = h.ip.clone();
     if !h.place.is_empty() {
-        said.push(h.place.clone());
+        from += &format!(" · {}", h.place);
     }
+    let mut said = vec![];
     if h.signed {
         said.push("con sesión iniciada".into());
     }
@@ -195,11 +286,46 @@ fn whence(l: &Line, h: &Hit) -> String {
         None if l.action == Some(Action::Monitored) => said.push("sin bloquear".into()),
         None => said.push("puede volver a intentar".into()),
     }
-    said.join(" · ")
+    (from, said.join(" · "))
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// El titular del aviso, ya en HTML.
+fn headline(lines: &[&Line], level: Option<Level>, subject: &str) -> String {
+    let Some(level) = level else {
+        return unlinked(subject);
+    };
+    let worst: Vec<_> = lines.iter().filter(|l| l.level() == Some(level)).collect();
+    let count: usize = worst.iter().map(|l| l.count).sum();
+    let first = worst[0];
+    let place = if worst.iter().all(|l| l.app == first.app) {
+        whole(&first.name)
+    } else {
+        "varios proyectos".into()
+    };
+    match (level, count) {
+        (Level::Grave, 1) => format!("Un ataque llegó a {place}"),
+        (Level::Grave, n) => format!("{n} ataques llegaron a {place}"),
+        (Level::Review, 1) => format!("Mira esto en {place}"),
+        (Level::Review, n) => format!("{n} avisos para revisar en {place}"),
+        (Level::Stopped, 1) => format!("Garita detuvo un ataque en {place}"),
+        (Level::Stopped, n) => format!("Garita detuvo {n} ataques en {place}"),
+    }
 }
 
 /// El aviso de un agente: lo más grave primero. `panel` lleva al suyo.
 pub fn attacks(from: &str, to: &str, name: &str, alert: &Alert, panel: &str) -> Value {
+    report(from, to, name, alert, panel, "")
+}
+
+/// `note` va antes de todo, si hay algo que decir del correo mismo.
+fn report(from: &str, to: &str, name: &str, alert: &Alert, panel: &str, note: &str) -> Value {
     let mut lines: Vec<&Line> = alert.lines.iter().take(50).collect();
     // lo de un agente de antes no dice qué tan grave es: va al final
     lines.sort_by_key(|l| l.level().map_or(9, |level| level as u8));
@@ -225,7 +351,7 @@ pub fn attacks(from: &str, to: &str, name: &str, alert: &Alert, panel: &str) -> 
     // lo primero que se lee: ¿hay que correr?
     let worst = |level| lines.iter().filter(move |l| l.level() == Some(level));
     let count = |level| worst(level).map(|l| l.count).sum::<usize>();
-    let says = match level {
+    let says: String = match level {
         Some(Level::Grave) => match count(Level::Grave) {
             1 => "Un ataque serio llegó a tu app. Míralo ya.".into(),
             n => format!("{n} ataques serios llegaron a tu app. Míralos ya."),
@@ -234,12 +360,20 @@ pub fn attacks(from: &str, to: &str, name: &str, alert: &Alert, panel: &str) -> 
         Some(Level::Stopped) => "Garita lo detuvo. No tienes que hacer nada.".into(),
         None => String::new(),
     };
-    if let Some(level) = level {
-        let (called, color) = level.look();
-        html += &format!(
-            "<p style=\"margin:0;font-size:26px;line-height:1.2;font-weight:700;letter-spacing:-.02em;color:{color}\">{called}</p><p style=\"margin:6px 0 10px;font-size:17px\">{says}</p>"
-        );
+    if !note.is_empty() {
+        html += &format!("<p style=\"margin:0 0 18px;color:#6e6e73\">{note}</p>");
+        text += &format!("{note}\n\n");
+    }
+    if !says.is_empty() {
         text += &format!("{says}\n\n");
+    }
+    // uno solo se cuenta dato por dato; varios, en una lista
+    let single = match &lines[..] {
+        [l] if total == 1 => l.hits.first(),
+        _ => None,
+    };
+    if single.is_none() && !says.is_empty() {
+        html += &format!("<p style=\"margin:0 0 18px\">{says}</p>");
     }
     for l in &lines {
         let times = if l.count > 1 {
@@ -254,42 +388,79 @@ pub fn attacks(from: &str, to: &str, name: &str, alert: &Alert, panel: &str) -> 
         } else {
             parts.join(" ")
         };
+        let todo = l.level().map_or("", |level| todo(l, level));
         // el nivel de cada uno solo se dice si no son todos iguales
         let tag = l.level().filter(|x| Some(*x) != level).map(Level::look);
-        let tagged = tag.map_or(String::new(), |(called, color)| {
-            format!(" <span style=\"color:{color};font-size:13px;font-weight:600\">{called}</span>")
-        });
-        html += &format!(
-            "<div style=\"padding:18px 0;border-top:1px solid #e5e5ea\"><b>{}{times}</b> · {}{tagged}<br><span style=\"color:#6e6e73\">{}</span>",
-            safe(&l.what),
-            safe(&l.name),
-            safe(&about)
-        );
-        let tag = tag.map_or(String::new(), |t| format!(" ({})", t.0.to_lowercase()));
-        text += &format!("{}{times} · {}{tag}\n{about}\n", l.what, l.name);
+        let told = tag.map_or(String::new(), |t| format!(" ({})", t.0.to_lowercase()));
+        text += &format!("{}{times} · {}{told}\n{about}\n", l.what, l.name);
+        let mut hits = String::new();
         for h in &l.hits {
-            let (route, whence) = (format!("{} {}", h.method, plain(&h.path)), whence(l, h));
-            html += &format!(
-                "<div style=\"margin-top:10px;padding:10px 14px;background:#f5f5f7;border-radius:12px\"><span style=\"font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;word-break:break-all\">{}</span><br><span style=\"font-size:13px;color:#6e6e73\">{}</span></div>",
-                unlinked(&route),
-                unlinked(&whence)
+            let route = format!("{} {}", h.method, plain(&h.path));
+            let (source, state) = whence(l, h);
+            text += &format!("• {route}\n  {source} · {state}\n");
+            hits += &format!(
+                "<div style=\"padding-top:8px\">{}<div style=\"font-size:13px;line-height:19px;color:#6e6e73\">{}</div></div>",
+                code_of(&route),
+                unlinked(&format!("{source} · {state}"))
             );
-            text += &format!("• {route}\n  {whence}\n");
         }
         if !l.hits.is_empty() && l.count > l.hits.len() {
             let more = l.count - l.hits.len();
-            html += &format!(
-                "<p style=\"margin:8px 0 0;font-size:13px;color:#6e6e73\">Y {more} más así.</p>"
+            hits += &format!(
+                "<div style=\"padding-top:8px;font-size:13px;line-height:19px;color:#6e6e73\">Y {more} más así.</div>"
             );
             text += &format!("Y {more} más así.\n");
         }
-        let todo = l.level().map_or("", |level| todo(l, level));
         if !todo.is_empty() {
-            html += &format!("<p style=\"margin:12px 0 0\"><b>Qué hacer:</b> {todo}</p>");
             text += &format!("Qué hacer: {todo}\n");
         }
-        html += "</div>";
         text += "\n";
+        if let Some(h) = single {
+            let (source, state) = whence(l, h);
+            let calm = if level == Some(Level::Stopped) {
+                " No tienes que hacer nada."
+            } else {
+                ""
+            };
+            html += &format!(
+                "<p style=\"margin:0\">{} {}{calm}</p>",
+                strong(&format!("{}.", unlinked(&l.what))),
+                unlinked(&about)
+            );
+            let mut rows = vec![
+                ("Ruta", code_of(&format!("{} {}", h.method, plain(&h.path)))),
+                ("Desde", unlinked(&source)),
+                ("Estado", unlinked(&capital(&state))),
+            ];
+            if !todo.is_empty() {
+                rows.push(("Qué hacer", todo.into()));
+            }
+            html += &facts(&rows);
+            continue;
+        }
+        // el proyecto ya lo dice el titular, si es uno solo
+        let project = if lines.iter().all(|x| x.app == l.app) && level.is_some() {
+            String::new()
+        } else {
+            format!(" · {}", unlinked(&l.name))
+        };
+        let tagged = tag.map_or(String::new(), |(called, color)| {
+            format!(" <span style=\"color:{color};font-size:13px;font-weight:600\">{called}</span>")
+        });
+        let todo = if todo.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<div style=\"padding-top:10px\">{} {todo}</div>",
+                strong("Qué hacer:")
+            )
+        };
+        html += &format!(
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate\"><tr><td valign=\"top\" style=\"padding:16px 0;{RULE};font-size:15px;line-height:23px;color:#515154\">{}{project}{tagged}<div style=\"font-size:14px;line-height:20px\">{}</div>{hits}{todo}</td><td width=\"48\" align=\"right\" valign=\"top\" style=\"width:48px;padding:16px 0;{RULE};font-size:20px;line-height:23px;font-weight:600;color:#1d1d1f\">{}</td></tr></table>",
+            strong(&unlinked(&l.what)),
+            unlinked(&about),
+            l.count
+        );
     }
     if alert.more > 0 {
         html += &format!("<p>Y {} más, en el panel.</p>", alert.more);
@@ -306,9 +477,16 @@ pub fn attacks(from: &str, to: &str, name: &str, alert: &Alert, panel: &str) -> 
         _ => panel.into(),
     };
     html += &button(&link, "Ver en el panel");
-    html += "<p style=\"margin:22px 0 0;font-size:13px;color:#6e6e73\">Lo mismo desde la misma IP no se repite en un día. De qué te avisamos se cambia en Cuenta › Avisos.</p>";
     text += &format!("Ver en el panel: {link}\n");
-    json!({ "from": from, "to": [to], "subject": subject, "html": sheet(&html), "text": text })
+    let html = sheet(&Sheet {
+        peek: if says.is_empty() { &subject } else { &says },
+        lit: level.map_or(LIT, Level::lit),
+        tag: level.map_or("Ataques nuevos", |level| level.look().0),
+        title: &headline(&lines, level, &subject),
+        inside: &html,
+        foot: "Lo mismo desde la misma IP no se repite en un día. De qué te avisamos se cambia en Cuenta › Avisos.",
+    });
+    json!({ "from": from, "to": [to], "subject": subject, "html": html, "text": text })
 }
 
 /// El código para confirmar el correo (`reset` = para cambiar la contraseña). Se lee desde la notificación.
@@ -324,33 +502,67 @@ pub fn code(from: &str, to: &str, code: &str, reset: bool) -> Value {
             "Si no creaste una cuenta en Garita, no hagas nada.",
         )
     };
+    let html = sheet(&Sheet {
+        peek: "Vence en 15 minutos.",
+        lit: LIT,
+        tag: "Tu código",
+        title: &format!(
+            "<span style=\"font-size:40px;line-height:48px;letter-spacing:3px;white-space:nowrap\">{code}</span>"
+        ),
+        inside: &format!("Escríbelo para {what}. Vence en 15 minutos."),
+        foot: why,
+    });
     json!({
         "from": from,
         "to": [to],
         "subject": format!("{code} es tu código de Garita"),
-        "html": format!("<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d1d1f;max-width:560px\"><p>Tu código para {what}:</p><p style=\"font-size:32px;font-weight:700;letter-spacing:4px;margin:12px 0\">{code}</p><p style=\"color:#6e6e73\">Vence en 15 minutos. {why}</p></div>"),
+        "html": html,
         "text": format!("Tu código para {what}: {code}\n\nVence en 15 minutos. {why}"),
     })
 }
 
 /// Alguien quiso registrarse con un correo que ya tiene cuenta.
 pub fn already(from: &str, to: &str, panel: &str) -> Value {
+    let html = sheet(&Sheet {
+        peek: "Alguien quiso crear otra con este correo.",
+        lit: LIT,
+        tag: "Tu cuenta",
+        title: "Ya tienes una cuenta en Garita",
+        inside: &format!(
+            "Alguien quiso crear una cuenta con este correo, pero ya tienes una. Si olvidaste la contraseña, la cambias al entrar.{}",
+            button(&format!("{panel}/"), "Entrar")
+        ),
+        foot: "Si no fuiste tú, no hagas nada: tu cuenta sigue igual.",
+    });
     json!({
         "from": from,
         "to": [to],
         "subject": "Ya tienes una cuenta en Garita",
-        "html": format!("<p>Alguien quiso crear una cuenta con este correo, pero ya tienes una.</p><p><a href=\"{0}/\">Entrar</a>. Si olvidaste la contraseña, ahí mismo la cambias.</p>", safe(panel)),
+        "html": html,
         "text": format!("Alguien quiso crear una cuenta con este correo, pero ya tienes una. Entra en {panel}/. Si olvidaste la contraseña, ahí mismo la cambias."),
     })
 }
 
 /// La invitación a un proyecto. `link` sirve una vez, y solo para `to`.
 pub fn invite(from: &str, to: &str, by: &str, project: &str, may: &str, link: &str) -> Value {
+    let html = sheet(&Sheet {
+        peek: &format!("{by} te invitó. Vence en 7 días."),
+        lit: LIT,
+        tag: "Invitación",
+        title: &format!("Te invitaron a {}", whole(project)),
+        inside: &format!(
+            "{} te invitó a {} en Garita, el firewall que cuida sus aplicaciones. Vas a poder {may}.{}",
+            strong(&unlinked(by)),
+            strong(&unlinked(project)),
+            button(link, "Ver la invitación")
+        ),
+        foot: "Vence en 7 días y solo sirve con este correo. Si no conoces a quien te invita, no hagas nada.",
+    });
     json!({
         "from": from,
         "to": [to],
         "subject": format!("{by} te invitó a {project} en Garita"),
-        "html": format!("<div style=\"font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d1d1f;max-width:560px\"><p><b>{}</b> te invitó a <b>{}</b> en Garita, el firewall que cuida sus aplicaciones.</p><p>Vas a poder {may}.</p><p style=\"margin:24px 0\"><a href=\"{}\" style=\"background:#1d1d1f;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:12px\">Ver la invitación</a></p><p style=\"font-size:13px;color:#6e6e73\">Vence en 7 días y solo sirve con este correo. Si no conoces a quien te invita, no hagas nada.</p></div>", safe(by), safe(project), safe(link)),
+        "html": html,
         "text": format!("{by} te invitó a {project} en Garita, el firewall que cuida sus aplicaciones.\nVas a poder {may}.\n\nVer la invitación: {link}\n\nVence en 7 días y solo sirve con este correo. Si no conoces a quien te invita, no hagas nada."),
     })
 }
@@ -383,19 +595,16 @@ pub fn trial(from: &str, to: &str, panel: &str) -> Value {
         }],
         more: 0,
     };
-    let mut mail = attacks(from, to, "", &example, panel);
+    let note = "Es una prueba: los avisos funcionan. Uno de verdad se ve así:";
+    let mut mail = report(from, to, "", &example, panel, note);
     // el ejemplo no está en el panel: el enlace lleva al comienzo
     let (from, to) = (
         format!("{panel}//ataques?q=203.0.113.7"),
         format!("{panel}/"),
     );
-    let note = "Es una prueba: los avisos funcionan. Uno de verdad se ve así:";
-    for (part, note) in [
-        ("html", format!("<p style=\"color:#6e6e73\">{note}</p>")),
-        ("text", format!("{note}\n\n")),
-    ] {
+    for part in ["html", "text"] {
         let said = mail[part].as_str().unwrap_or_default().replace(&from, &to);
-        mail[part] = json!(note + &said);
+        mail[part] = json!(said);
     }
     mail["subject"] = json!("Avisos de Garita: prueba");
     mail
@@ -403,22 +612,46 @@ pub fn trial(from: &str, to: &str, panel: &str) -> Value {
 
 /// Un agente dejó de reportar, o volvió.
 pub fn turned(from: &str, to: &str, name: &str, back: bool, panel: &str) -> Value {
-    let (subject, text) = if back {
+    let (subject, text, lit, tag, title) = if back {
         (
             format!("{name}: se conectó otra vez"),
             "Lo que pasó mientras tanto ya se ve en el panel.",
+            Level::Stopped.lit(),
+            "Conectado",
+            "se conectó otra vez",
         )
     } else {
         (
             format!("{name}: sin conexión con el panel"),
             "Lleva 5 minutos sin conectarse. Puede ser solo la conexión: tus proyectos siguen protegidos si el WAF está prendido. Míralo en el servidor con: systemctl status waf waf-cloud",
+            Level::Review.lit(),
+            "Sin conexión",
+            "no se conecta con el panel",
         )
     };
+    let inside = match text.split_once(" Míralo en el servidor con: ") {
+        Some((says, command)) => {
+            safe(says)
+                + &format!(
+                    "<div style=\"padding-top:14px\">En el servidor:<br>{}</div>",
+                    code_of(command)
+                )
+        }
+        None => safe(text),
+    };
+    let html = sheet(&Sheet {
+        peek: text,
+        lit,
+        tag,
+        title: &format!("{} {title}", whole(name)),
+        inside: &(inside + &button(&format!("{panel}/"), "Abrir Garita")),
+        foot: "Este aviso se apaga en el panel, en ese servidor.",
+    });
     json!({
         "from": from,
         "to": [to],
         "subject": subject,
-        "html": sheet(&format!("<p style=\"margin:0 0 8px;font-size:20px;font-weight:700\">{}</p><p style=\"margin:0\">{}</p>{}", safe(&subject), safe(text), button(&format!("{panel}/"), "Abrir Garita"))),
+        "html": html,
         "text": format!("{text}\n\n{panel}/"),
     })
 }
@@ -473,7 +706,7 @@ mod tests {
         let made = one(vec![line(3)], 2);
         assert_eq!(made["subject"], "5 ataques nuevos en Uno");
         let html = made["html"].as_str().unwrap();
-        assert!(html.contains("&lt;b&gt;A") && html.contains("×3"));
+        assert!(html.contains("&lt;b&gt;A") && html.contains(">3</td>"));
         assert!(html.contains("https://x.co/g/#s/a/ataques"));
     }
 

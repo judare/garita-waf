@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { api, canEdit, flip, many, type AccountRow, type Count, type Find, type Live, type Search, type TrafficDetail } from '../api'
 import { download, isoDate } from '../csv'
-import { deviceName, country, fullDate, millis, number, ruleName, statusTone, tagLook, TAGS, tagName } from '../format'
+import { deviceName, country, fullDate, millis, number, ruleName, statusTone, tagLook, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
 import { BrandIcon } from '../BrandIcon'
 import { KindIcon } from '../KindIcon'
@@ -368,11 +368,13 @@ const COLUMNS: Column[] = [
     cell: (r) => {
       // Tor o VPN ya lo dice su columna: aquí, qué pasó
       const marked = r.tag === 'origin' && !!r.ip && r.nets.length > 0
-      const { tone, dot } = tagLook(marked && !r.stopped ? { ...r, tag: 'clean' } : r)
+      // lo normal no se dice: así resalta lo demás
+      if (!r.stopped && (marked || r.tag === 'clean')) return null
+      const { tone, dot } = tagLook(r)
       return (
         <span className={`flex items-center gap-1.5 ${tone} ${isBad(r) ? 'font-semibold day:font-medium' : ''} day:text-ink`}>
           <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
-          <span className="truncate">{!marked ? tagName(r) : r.stopped ? tr('Rechazada', 'Rejected') : TAGS.clean}</span>
+          <span className="truncate">{marked ? tr('Rechazada', 'Rejected') : tagName(r)}</span>
         </span>
       )
     },

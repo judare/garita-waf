@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { Children, createContext, Fragment, isValidElement, useContext, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { canEdit, api, stops, type Custom, type Find, type FloodBy, type Mode, type Project, type Route, type Rule, type Rules as Data, type Search } from '../api'
 import { Behavior, GENTLE } from './Behavior'
 import { BlockTimes } from './BlockTimes'
@@ -207,6 +207,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
         detail={also(ABOUT[kind], own[0] && lasts(own[0]))}
         more={extra.some((r) => r.mode !== 'off') ? tr('Exigente', 'Strict') : plural(own.filter((r) => r.id !== 'trap').length, tr('regla', 'rule'), tr('reglas', 'rules'))}
         count={[...own, ...extra].reduce((sum, r) => sum + r.count, 0)}
+        passed={[...own, ...extra].reduce((sum, r) => sum + (r.mode === 'monitor' ? r.count : 0), 0)}
         onCount={() => find({ kind })}
         onOpen={() => setOpen(kind)}
         mode={shared(own)}
@@ -233,7 +234,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
       </PageTitle>
 
       <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="flex min-w-[120px] flex-1 items-center gap-2">
+        <label className="flex min-w-[120px] flex-1 items-center gap-2 transition-colors day:rounded-full day:bg-card day:px-3.5 day:focus-within:bg-fill/[.1]">
           <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]">
             <circle cx="7" cy="7" r="4.5" />
             <path d="m10.5 10.5 3 3" strokeLinecap="round" />
@@ -247,7 +248,9 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
 
       <Shown.Provider value={{ word: plain(q.trim()), lax }}>
       <div className="group/rules">
+      <Sorted start={start && 'line' in start ? start.line : null}>
       <Table
+        always
         title={tr('Tuyas', 'Yours')}
         hint={tr('Con condiciones, o en JavaScript con todo lo de la solicitud: ruta, encabezados, cuerpo, país, VPN.', 'With conditions, or in JavaScript with everything in the request: path, headers, body, country, VPN.')}
       >
@@ -277,7 +280,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           />
         )}
         {!value.custom.length && !onCode && !q.trim() && !lax && (
-          <p data-none className="border-b border-fill/[.07] py-3.5 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>
+          <p data-none className="border-b border-fill/[.07] py-3.5 day:border-0 day:pt-1 text-[14px] text-ink-4">{tr('Ninguna', 'None')}</p>
         )}
       </Table>
 
@@ -354,6 +357,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             )}
             warning={r.detail === undefined && r.limit === undefined && !r.size ? tr('Falta descargar la lista', 'The list has not been downloaded') : undefined}
             count={r.count} onCount={() => find({ rule: r.id })}
+            quiet={r.id === 'fields'}
             mode={r.mode}
             onOpen={r.limit !== undefined && counts ? () => setCounting(true) : undefined}
             more={r.limit !== undefined && counts ? tr(`Por ${inText(p.flood_by)}`, `By ${inText(p.flood_by)}`) : r.routes === undefined || r.mode === 'off' ? undefined : r.routes ? tr(`Conoce ${plural(r.routes, 'ruta', 'rutas')}`, `Knows ${plural(r.routes, 'route', 'routes')}`) : tr('Aprendiendo: toma 3 días', 'Learning: takes 3 days')}
@@ -443,6 +447,7 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
             icon="bot"
             title={r.about}
             detail={r.sure ? also(r.detail, lasts(r)) : r.detail}
+            quiet={!r.sure}
             count={r.count} onCount={() => find({ rule: r.id })}
             mode={r.mode}
             end={
@@ -486,7 +491,8 @@ export function Rules({ project: p, agent, suggested, onSuggested, onHoneypot, o
           {tools.map(group)}
         </Table>
       )}
-      <p className="mt-9 text-[14px] text-ink-4 group-has-[[data-line]]/rules:hidden">{q.trim() ? tr('Ninguna regla coincide', 'No rule matches') : tr('Todas detienen', 'All of them stop')}</p>
+      </Sorted>
+      {(q.trim() || lax) && <p className="mt-9 text-[14px] text-ink-4 group-has-[[data-line]]/rules:hidden">{q.trim() ? tr('Ninguna regla coincide', 'No rule matches') : tr('Todas detienen', 'All of them stop')}</p>}
       </div>
       </Shown.Provider>
       <p className="mt-4 text-[13px] text-ink-3">{tr('Bloquear deja por fuera la IP y los usuarios que la han usado en 30 días; Rechazar solo detiene esa solicitud. Para una sola carpeta o ruta, cámbialo en Rutas.', 'Block keeps out the IP and the users seen on it in 30 days; Reject only stops that request. For a single folder or route, change it in Routes.')}</p>
@@ -704,34 +710,88 @@ const ModeMenu = (p: { label: string; value: Mode | null; onChange: (mode: Mode)
   </span>
 )
 
-const Table = ({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) => (
-  // sin renglones que mostrar, sobra también el título; «Tuyas» vacía sí se dice
-  <section className="mt-9 [&:not(:has([data-line],[data-none]))]:hidden">
-    <div className="flex items-center gap-0.5">
-      <Heading>{title}</Heading>
-      {hint && <Hint label={title}>{hint}</Hint>}
-    </div>
-    <div className="mt-2 border-t border-fill/[.09]">{children}</div>
-  </section>
-)
+type LineProps = ComponentProps<typeof Line>
+const isLine = (c: ReactNode): c is ReactElement<LineProps> => isValidElement(c) && c.type === Line
+const linesIn = (children: ReactNode) => Children.toArray(children).filter(isLine)
+
+/** Las que salen arriba, y la que se vino a buscar. */
+const Apart = createContext<{ top: ReadonlySet<string>; start: string | null }>({ top: new Set(), start: null })
+/** Los grupos que se abrieron siguen abiertos al volver. */
+const unfolded = new Set<string>()
+
+/** Arriba, las que registran y han saltado: falta decidir si detienen. Lo demás queda plegado en su grupo. */
+function Sorted({ start, children }: { start: string | null; children: ReactNode }) {
+  const tables = Children.toArray(children).filter((c): c is ReactElement<{ children: ReactNode }> => isValidElement(c) && c.type === Table)
+  const lines = tables.flatMap((t) => linesIn(t.props.children))
+  const passed = (l: LineProps) => (l.quiet ? 0 : (l.passed ?? (l.mode === 'monitor' ? l.count : 0)) ?? 0)
+  // se escogen al llegar: la que se cambia no salta a otra parte
+  const [top] = useState(() => new Set(lines.filter((l) => passed(l.props) > 0).map((l) => l.props.title)))
+  const waiting = lines.filter((l) => top.has(l.props.title)).sort((a, b) => passed(b.props) - passed(a.props))
+  return (
+    <>
+      <Table always title={tr('Solo registran', 'Logging only')} hint={tr('Han encontrado algo y lo dejaron pasar. Mira cuáles fueron antes de ponerlas a detener.', 'They found something and let it through. See what it was before making them stop it.')}>
+        {waiting.map((l) => <Fragment key={l.props.title}>{l}</Fragment>)}
+      </Table>
+      <Apart.Provider value={{ top, start }}>{children}</Apart.Provider>
+    </>
+  )
+}
+
+function Table({ title, hint, always, children }: { title: string; hint?: string; /** No se pliega */ always?: boolean; children: ReactNode }) {
+  const shown = useContext(Shown)
+  const { top, start } = useContext(Apart)
+  const rest = Children.toArray(children).filter((c) => !isLine(c) || !top.has(c.props.title))
+  const lines = rest.filter(isLine).map((l) => l.props)
+  // lo que falla no se esconde
+  const [opened, setOpened] = useState(() => unfolded.has(title) || lines.some((l) => l.title === start || l.warning))
+  const filtering = !!shown?.word || !!shown?.lax
+  const folds = !always && !filtering
+  const open = !folds || opened
+  const loose = lines.filter((l) => l.mode !== undefined && !(l.mode && stops(l.mode))).length
+  const flip = () => {
+    if (opened) unfolded.delete(title)
+    else unfolded.add(title)
+    setOpened(!opened)
+  }
+  if (folds && !lines.length) return null
+  return (
+    // sin renglones que mostrar, sobra también el título; «Tuyas» vacía sí se dice
+    <section data-fold={folds || undefined} className={folds ? '[:not([data-fold])+&]:mt-9 day:mt-2.5 day:rounded-[18px] day:bg-card day:px-5' : 'mt-9 [&:not(:has([data-line],[data-none]))]:hidden'}>
+      <div className={`relative flex items-center gap-0.5 ${folds ? `min-h-[49px] border-b border-fill/[.09] day:min-h-[54px] day:border-0 ${open ? 'pt-4 day:pt-0' : ''}` : ''}`}>
+        {folds && <button type="button" aria-expanded={open} aria-label={title} onClick={flip} className="peer absolute inset-0 rounded-md" />}
+        <span className="pointer-events-none relative transition-opacity peer-hover:opacity-70 day:[&>h2]:text-[16px] day:[&>h2]:font-semibold day:[&>h2]:tracking-[-0.015em] day:[&>h2]:text-ink">
+          <Heading>{title}</Heading>
+        </span>
+        {hint && <span className="relative"><Hint label={title}>{hint}</Hint></span>}
+        {folds && (
+          <span className="pointer-events-none relative ml-auto flex items-center gap-3 text-[13px] text-ink-3">
+            {!open && (loose ? tr(loose === 1 ? '1 no detiene' : `${loose} no detienen`, `${loose} not stopping`) : tr(plural(lines.length, 'regla', 'reglas'), plural(lines.length, 'rule', 'rules')))}
+            <svg viewBox="0 0 12 12" aria-hidden className={`h-3 w-3 fill-none stroke-current stroke-[1.6] transition-transform ${open ? 'rotate-180' : ''}`} strokeLinecap="round" strokeLinejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5" /></svg>
+          </span>
+        )}
+      </div>
+      {open && <div className={folds ? 'pb-6 day:pb-3' : 'mt-2 border-t border-fill/[.09] day:border-0'}>{rest}</div>}
+    </section>
+  )
+}
 
 /** Lo que se busca en la lista. Dentro de una hoja no hay filtro. */
 const Shown = createContext<{ word: string; lax: boolean } | null>(null)
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 /** Nombre a la izquierda, con su explicación en la "i"; a la derecha, cuántas veces saltó y qué se hace, siempre en la misma columna. */
-function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: string; more?: string; count?: number; onCount?: () => void; /** `null` si adentro hay de varios */ mode?: Mode | null; /** Lo de adentro, para buscarlo */ words?: string; /** El número que se cambia, en su propia columna */ number?: ReactNode; end: ReactNode; onOpen?: () => void }) {
+function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: string; more?: string; count?: number; onCount?: () => void; /** De esas, las que dejó pasar, si adentro hay de varios modos */ passed?: number; /** Nunca detiene: no hay qué decidir */ quiet?: boolean; /** `null` si adentro hay de varios */ mode?: Mode | null; /** Lo de adentro, para buscarlo */ words?: string; /** El número que se cambia, en su propia columna */ number?: ReactNode; end: ReactNode; onOpen?: () => void }) {
   const shown = useContext(Shown)
   if (shown?.word && !plain(`${p.title} ${p.words ?? ''}`).includes(shown.word)) return null
   if (shown?.lax && (p.mode === undefined || (p.mode && stops(p.mode)))) return null
   const last = p.title.lastIndexOf(' ') + 1
   return (
-    <div data-line={p.title} className="flex items-center gap-x-3 border-b border-fill/[.07] max-sm:gap-x-2">
+    <div data-line={p.title} className="flex items-center gap-x-3 border-b border-fill/[.07] transition-colors max-sm:gap-x-2 day:-mx-3 day:rounded-[14px] day:border-0 day:px-3 day:hover:bg-fill/[.06]">
       {p.icon && <KindIcon kind={p.icon} className="h-[19px] w-[19px] text-ink-3" />}
       <div className="relative min-w-0 flex-1 py-3">
         {/* cubre toda la fila; la "i" queda encima */}
         {p.onOpen && <button type="button" aria-label={tr(`Ver las reglas de ${p.title}`, `See the rules of ${p.title}`)} onClick={p.onOpen} className="peer absolute inset-0 rounded-md" />}
-        <div className="pointer-events-none relative text-[15px] leading-6 tracking-[-0.01em] transition-opacity peer-hover:opacity-70">
+        <div className="pointer-events-none relative text-[15px] leading-6 tracking-[-0.01em] transition-opacity peer-hover:opacity-70 day:peer-hover:opacity-100">
           {p.title.slice(0, last)}
           {/* pegada a la última palabra: nunca queda sola en otra línea */}
           <span className="whitespace-nowrap">
@@ -742,7 +802,7 @@ function Line(p: { icon?: string; title: string; detail?: ReactNode; warning?: s
               </span>
             )}
           </span>
-          {p.more && <span className="whitespace-nowrap pl-1.5 text-[13px] text-accent">{p.more} ›</span>}
+          {p.more && <span className="whitespace-nowrap pl-1.5 text-[13px] text-accent day:text-ink-3">{p.more} ›</span>}
         </div>
         {p.warning && <span className="pointer-events-none relative block truncate text-[13px] leading-5 text-warn">{p.warning}</span>}
       </div>

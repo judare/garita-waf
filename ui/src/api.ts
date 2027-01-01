@@ -17,6 +17,8 @@ export type Count = { name: string; count: number }
 export type Overview = {
   from: number
   step: number
+  /** El agente busca los ataques de un tramo */
+  spans?: boolean
   series: Traffic[]
   total: Traffic
   blocks: number
@@ -127,7 +129,9 @@ export type Alerts = { on: boolean; all: boolean; off: string[]; last: { at: num
 export type Trusted = {
   accounts: AccountTrust[]
   groups: Group[]
-  trusted: { ip: string; note: string; at: number; all: boolean }[]
+  trusted: { ip: string; note: string; at: number; all: boolean; /** `null` = hasta que se quite */ until?: number | null; /** La última vez que entró, o desde cuándo se cuenta */ used?: number | null }[]
+  /** El agente sabe confiar por un tiempo */
+  expires?: boolean
   fixed: string[]
   you: string
 }
@@ -302,9 +306,9 @@ export type PanelFind = {
   reply?: string
 }
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
-export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Con lo que solo se registró */ logged: string }
+export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Un tramo: `desde-hasta`, en milisegundos */ at: string; /** Con lo que solo se registró */ logged: string }
 /** Lo que quedó sin filtrar. Ataques abre con `FIRST`. */
-export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '', logged: '' }
+export const ANYTHING: Search = { q: '', rule: '', kind: '', action: '', cc: '', isp: '', net: '', hours: '', at: '', logged: '' }
 /** Solo lo que causó un bloqueo: los rechazos son muchos. Se quita como cualquier filtro. */
 export const FIRST: Search = { ...ANYTHING, action: 'blocked' }
 /** Un cambio hecho en Garita (`src/audit.rs`). */

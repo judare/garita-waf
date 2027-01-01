@@ -4,7 +4,7 @@ import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, moment, ruleName, number, plural, remaining, WHERE } from '../format'
 import { act, AgentIcons, Beside, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
 import { customerOf, Decide, DecideAccount, DecideProvider, oneOf, OnHover, userOf, withActions } from '../decide'
-import { useDecided, useIpState } from '../held'
+import { decided, useDecided, useIpState } from '../held'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
 import { KindIcon } from '../KindIcon'
@@ -29,13 +29,24 @@ const NOW = 'now'
 const RESULTS: Record<string, string> = { [NOW]: tr('Bloqueadas ahora', 'Blocked now'), blocked: tr('Causó un bloqueo', 'Caused a block'), denied: tr('Rechazado', 'Rejected'), monitored: tr('Registrado', 'Logged') }
 const NET_NAMES: Record<string, string> = { vpn: 'VPN', tor: 'Tor' }
 
-type Picked = Facet | 'rule' | 'hours'
+type Picked = Facet | 'rule' | 'hours' | 'at'
+/** `desde-hasta` → los dos. */
+const ends = (at: string) => at.split('-').map(Number) as [number, number]
+/** «jue 31, 10:00 – 11:00», o los días si es de días. */
+const spanName = (at: string) => {
+  const [from, to] = ends(at)
+  const day = (t: number) => new Date(t).toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric' })
+  const time = (t: number) => new Date(t).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false })
+  // el final no entra: se dice el último día u hora que sí
+  return day(from) === day(to - 1) ? `${day(from)}, ${time(from)} – ${time(to)}` : `${day(from)}, ${time(from)} – ${day(to)}, ${time(to)}`
+}
 /** Cómo se dice cada filtro puesto. */
 const CHIPS: [Picked, (v: string) => string][] = [
   ['kind', kindName],
   ['rule', (v) => tr(`Regla: ${ruleName(v)}`, `Rule: ${ruleName(v)}`)],
   ['action', (v) => (v === 'blocked' ? tr('Solo lo que causó un bloqueo', 'Only what caused a block') : (RESULTS[v] ?? v))],
   ['hours', (v) => TIMES.find(([id]) => id === v)?.[1] ?? v],
+  ['at', spanName],
   ['cc', country],
   ['isp', (v) => v],
   ['net', (v) => NET_NAMES[v] ?? v],
@@ -66,6 +77,7 @@ function fits(b: Block, s: Search) {
     among(s.isp, b.isp) &&
     (!s.net || b.nets.some((n) => among(s.net, n))) &&
     (!s.hours || b.at > Date.now() - Number(s.hours) * HOUR) &&
+    (!s.at || (b.at >= ends(s.at)[0] && b.at < ends(s.at)[1])) &&
     [b.ip, b.detail, b.rule].some((t) => t.toLowerCase().includes(word))
   )
 }
@@ -88,9 +100,11 @@ export function Attacks(p: {
   const [menu, setMenu] = useState<{ i: Item; x: number; y: number } | null>(null)
   const [noting, setNoting] = useState<Attack | null>(null)
   const view = search.action === NOW ? 'blocked' : 'all'
-  const query = { ...search, app, action: view === 'blocked' ? null : search.action || null, hours: Number(search.hours) || null, stopped: !search.logged }
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const [from, to] = search.at ? ends(search.at) : []
+  const query = { ...search, from, to, app, action: view === 'blocked' ? null : search.action || null, hours: Number(search.hours) || null, stopped: !search.logged }
   // con más páginas o un detalle abierto no se refresca: la lista se movería bajo el dedo
-  const { value, stale, error, reload: reloadEvents } = useLoad<Page>('events', query, !older && open === null && !menu && !noting)
+  const { value, stale, error, reload: reloadEvents } = useLoad<Page>('events', query, !older && open === null && !menu && !noting && !picked.size)
   const { value: held, reload } = useLoad<{ blocks: Block[] }>('blocks', { app }, open === null)
   useDecided(reload)
   const key = JSON.stringify(query)
@@ -99,6 +113,7 @@ export function Attacks(p: {
   useEffect(() => {
     setOlder(null)
     setOpen(null)
+    setPicked(new Set())
   }, [key])
   // busca al dejar de escribir
   useEffect(() => {
@@ -150,8 +165,59 @@ export function Attacks(p: {
     await reloadEvents()
     return true
   }
+  const toggle = (i: Item) =>
+    setPicked((old) => {
+      const now = new Set(old)
+      if (!now.delete(i.key)) now.add(i.key)
+      return now
+    })
+  const chosen = items.filter((i) => picked.has(i.key))
+  const openOnes = value?.cases ? chosen.flatMap(({ e }) => (e && !e.case?.closed ? [e] : [])) : []
+  const chosenIps = [...new Set(chosen.map((i) => one(i).ip))].filter(Boolean)
+  const freeIps = chosenIps.filter((ip) => !blocks.some((b) => b.ip === ip))
+  const heldIps = chosenIps.length - freeIps.length
+  const [busy, setBusy] = useState(false)
+  /** Lo mismo con varios, uno por uno. Dice con cuáles se pudo. */
+  const each = async <T,>(list: T[], run: (x: T) => Promise<unknown>) => {
+    const done: T[] = []
+    let failed = ''
+    for (const x of list)
+      try {
+        await run(x)
+        done.push(x)
+      } catch (e) {
+        failed = (e as Error).message
+      }
+    return { done, failed }
+  }
+  const closeMany = async (list: Attack[], closed: boolean) => {
+    setBusy(true)
+    const { done, failed } = await each(list, (e) => api('set-case', { app, id: e.id, closed }))
+    const ids = new Set(done.map((e) => e.id))
+    setOlder((old) => old && { ...old, events: old.events.map((x) => (ids.has(x.id) ? { ...x, case: { by: '', note: '', ...x.case, at: Date.now(), closed } } : x)) })
+    setPicked(new Set())
+    setBusy(false)
+    await reloadEvents()
+    const said = closed ? tr(`${plural(done.length, 'caso cerrado', 'casos cerrados')}`, `${plural(done.length, 'case closed', 'cases closed')}`) : tr(`${plural(done.length, 'caso abierto', 'casos abiertos')} otra vez`, `${plural(done.length, 'case', 'cases')} reopened`)
+    toast(failed ? `${said}. ${failed}` : said, !!failed, closed && done.length ? () => void closeMany(done, false) : undefined)
+  }
+  const blockMany = async (ips: string[]) => {
+    setBusy(true)
+    const { done, failed } = await each(ips, (ip) => api('block', { app, ip, note: tr('Elegida en Ataques', 'Picked in Attacks'), minutes: 10_080 }))
+    const undo = async () => {
+      const { done: freed, failed } = await each(done, (ip) => api('unblock', { app, ip }))
+      decided('unblock')
+      toast(failed || tr(`${plural(freed.length, 'IP ya puede', 'IP ya pueden')} entrar`, `${plural(freed.length, 'IP', 'IPs')} can get in now`), !!failed)
+    }
+    decided('block')
+    setPicked(new Set())
+    setBusy(false)
+    const said = tr(`${plural(done.length, 'IP bloqueada', 'IP bloqueadas')} 7 días`, `${plural(done.length, 'IP', 'IPs')} blocked for 7 days`)
+    toast(failed ? `${said}. ${failed}` : said, !!failed, done.length ? () => void undo() : undefined)
+  }
   const caseActions = value?.cases && canEdit() ? { set: setCase, note: setNoting } : null
-  const menuOf = ({ e, b }: Item): MenuItem[] => {
+  const menuOf = (i: Item): MenuItem[] => {
+    const { e, b } = i
     const o = (e ?? b)!
     const change = async (action: string, data: object, said: string) => (await act(action, { app, ip: o.ip, ...data }, said)) && void reload()
     const held = b ?? blocks.find((x) => x.ip === o.ip)
@@ -162,11 +228,14 @@ export function Attacks(p: {
       : held
         ? [{ label: tr('Desbloquear IP', 'Unblock IP'), onPick: () => void change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`)) }]
         : [{ label: tr('Bloquear IP 7 días', 'Block IP for 7 days'), tone: 'bad', onPick: () => void change('block', { note: tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`), minutes: 10_080 }, tr(`${o.ip} bloqueada 7 días`, `${o.ip} blocked for 7 days`)) }]
-    if (!e || !caseActions) return about
+    const select: MenuItem = { label: picked.has(i.key) ? tr('Quitar de lo elegido', 'Unselect') : tr('Elegir', 'Select'), onPick: () => toggle(i) }
+    if (!e || !caseActions) return [select, ...(about.length ? (['line'] as const) : []), ...about]
     const [said, one, all] = closed
       ? [tr('Caso abierto otra vez', 'Case reopened'), tr('Abrir otra vez', 'Reopen'), tr('Abrir todos los de esta IP', 'Reopen all from this IP')]
       : [tr('Caso resuelto', 'Case resolved'), tr('Cerrar caso', 'Close case'), tr('Cerrar todos los de esta IP', 'Close all from this IP')]
     return [
+      select,
+      'line',
       ...about,
       { label: e.case?.note ? tr('Editar nota', 'Edit note') : tr('Dejar nota', 'Leave a note'), onPick: () => setNoting(e) },
       ...(about.length ? (['line'] as const) : []),
@@ -214,7 +283,7 @@ export function Attacks(p: {
   const logged = results.find((r) => r.name === 'monitored')?.count ?? 0
   const [choosing, setChoosing] = useState(false)
   const chips = CHIPS.filter(([key]) => search[key])
-  const pick = (key: Picked, value: string) => setSearch({ ...search, q, [key]: value })
+  const pick = (key: Picked, value: string) => setSearch({ ...search, q, ...(key === 'hours' ? { at: '' } : {}), [key]: value })
   const [countries, isps, nets] = [counted('cc'), counted('isp'), counted('net')]
 
   return (
@@ -229,7 +298,7 @@ export function Attacks(p: {
         {tr('Ataques', 'Attacks')}
       </PageTitle>
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <label className="flex min-w-[220px] flex-1 items-center gap-2">
+        <label className="flex min-w-[220px] flex-1 items-center gap-2 transition-colors day:rounded-full day:bg-card day:px-3.5 day:focus-within:bg-fill/[.1]">
           <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]">
             <circle cx="7" cy="7" r="4.5" />
             <path d="m10.5 10.5 3 3" strokeLinecap="round" />
@@ -238,7 +307,7 @@ export function Attacks(p: {
         </label>
         {!search.action && (
           <Switch className="flex h-9 items-center gap-2 whitespace-nowrap pr-2 text-[13px] text-ink-2" on={!!search.logged} onChange={(on) => setSearch({ ...search, q, logged: on ? '1' : '' })}>
-            {tr('Solo registrados', 'Logged only')}
+            {tr('Incluir registrados', 'Include logged')}
             {logged > 0 && <span className="text-ink-4"> {number(logged)}</span>}
           </Switch>
         )}
@@ -257,7 +326,7 @@ export function Attacks(p: {
         </div>
       )}
       <div className={`transition-opacity ${stale && value && view === 'all' ? 'opacity-50' : ''}`}>
-        {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} onMenu={canEdit() ? (i, x, y) => setMenu({ i, x, y }) : undefined} />}
+        {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} onMenu={canEdit() ? (i, x, y) => setMenu({ i, x, y }) : undefined} picked={picked} onPick={canEdit() ? toggle : undefined} />}
         {more && view === 'all' && (
           <div className="mt-4 text-center">
             <TextButton tone="accent" onClick={() => void loadMore()}>
@@ -266,6 +335,23 @@ export function Attacks(p: {
           </div>
         )}
       </div>
+      {chosen.length > 0 && (
+        // solo mientras hay algo elegido
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(20px,env(safe-area-inset-bottom))] z-30 flex justify-center px-4">
+          <div role="toolbar" aria-label={tr('Con lo elegido', 'With the selection')} className="night pointer-events-auto flex max-w-full animate-menu items-center gap-1.5 rounded-full bg-panel p-1.5 text-[13.5px] font-semibold text-ink shadow-[0_0_0_.5px_var(--edge),0_8px_24px_rgb(0_0_0/.2)]">
+            <button type="button" disabled={busy} aria-label={tr('Cancelar', 'Cancel')} title={tr('Cancelar', 'Cancel')} onClick={() => setPicked(new Set())} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-fill/[.12] hover:text-ink disabled:opacity-40">
+              <svg viewBox="0 0 12 12" aria-hidden className="h-3 w-3 fill-none stroke-current stroke-[1.6]" strokeLinecap="round"><path d="m2 2 8 8M10 2l-8 8" /></svg>
+            </button>
+            <span aria-live="polite" className="whitespace-nowrap pr-3 tabular-nums">
+              {number(chosen.length)} <span className="max-sm:sr-only">{tr(chosen.length === 1 ? 'elegido' : 'elegidos', 'selected')}</span>
+              {/* si no, «Bloquear 1 IP» con dos elegidas parece un error */}
+              {heldIps > 0 && <span className="font-normal text-ink-2 max-sm:sr-only"> · {tr(plural(heldIps, 'IP ya bloqueada', 'IP ya bloqueadas'), `${plural(heldIps, 'IP', 'IPs')} already blocked`)}</span>}
+            </span>
+            {openOnes.length > 0 && <button type="button" disabled={busy} onClick={() => void closeMany(openOnes, true)} className="h-9 whitespace-nowrap rounded-full bg-fill/[.12] px-4 transition-colors hover:bg-fill/[.2] disabled:opacity-40">{tr('Cerrar casos', 'Close cases')}</button>}
+            {freeIps.length > 0 && <button type="button" disabled={busy} onClick={() => void blockMany(freeIps)} className="h-9 whitespace-nowrap rounded-full bg-bad/20 px-4 text-bad transition-colors hover:bg-bad/30 disabled:opacity-40">{tr(`Bloquear ${number(freeIps.length)} IP`, `Block ${plural(freeIps.length, 'IP', 'IPs')}`)}</button>}
+          </div>
+        </div>
+      )}
       {!items.length && (
         <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : search.action === 'blocked' && JSON.stringify(search) === JSON.stringify({ ...ANYTHING, action: 'blocked' }) ? tr('Ningún bloqueo. Quita el filtro para ver los rechazos', 'No blocks. Remove the filter to see what was rejected') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
       )}
@@ -378,12 +464,15 @@ function Note({ e, onSave, onClose }: { e: Attack; onSave: (note: string) => Pro
   )
 }
 
+/** De día, un punto del color y el texto en negro, sin etiqueta. */
+const POINT = "day:!bg-transparent day:px-0 day:text-[13px] day:font-medium day:text-ink day:before:mr-2 day:before:inline-block day:before:h-1.5 day:before:w-1.5 day:before:rounded-full day:before:align-middle day:before:content-['']"
+
 /** Resuelto va en azul, en vez de lo que pasó; si la IP sigue bloqueada, se dicen los dos. */
 function Result({ i }: { i: Item }) {
   const c = i.e?.case
   return (
     <span className="inline-flex items-center gap-1.5">
-      {c?.closed && <span title={tr('Caso cerrado', 'Case closed')} className="inline-block rounded-[5px] soft bg-accent/15 px-1.5 text-[11px] font-semibold leading-[18px] text-accent">{tr('Resuelto', 'Resolved')}</span>}
+      {c?.closed && <span title={tr('Caso cerrado', 'Case closed')} className={`inline-block rounded-[5px] soft bg-accent/15 px-1.5 text-[11px] font-semibold leading-[18px] text-accent ${POINT} day:!text-ink-3 day:before:bg-fill/40`}>{tr('Resuelto', 'Resolved')}</span>}
       {(!c?.closed || i.b) && <Happened i={i} />}
       {c?.note && (
         <span title={c.note} aria-label={tr(`Nota: ${c.note}`, `Note: ${c.note}`)} role="img" className="text-ink-3">
@@ -398,12 +487,12 @@ function Result({ i }: { i: Item }) {
 
 /** Lo detenido va en rojo; lo que solo se registró pasó: en amarillo. */
 function Happened({ i: { e, b } }: { i: Item }) {
-  const chip = 'inline-block rounded-[5px] px-1.5 align-middle text-[11px] font-semibold leading-[18px]'
-  const plain = 'text-[12.5px]'
-  if (b) return <span className={`${chip} soft bg-bad/15 text-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
-  if (e?.action === 'blocked') return <span className={`${plain} text-bad`}>{tr('Estuvo bloqueada', 'Was blocked')}</span>
-  if (e?.action === 'denied') return <span className={`${chip} soft bg-bad/15 text-bad`}>{tr('Rechazado', 'Rejected')}</span>
-  return <span className={`${plain} text-warn`}>{tr('Registrado', 'Logged')}</span>
+  const chip = `inline-block rounded-[5px] px-1.5 align-middle text-[11px] font-semibold leading-[18px] ${POINT}`
+  const plain = `text-[12.5px] ${POINT}`
+  if (b) return <span className={`${chip} soft bg-bad/15 text-bad day:before:bg-bad`}>{b.until ? tr(`Bloq. por ${remaining(b.until)}`, `Blocked · ${remaining(b.until)}`) : tr('Bloq. para siempre', 'Blocked forever')}</span>
+  if (e?.action === 'blocked') return <span className={`${plain} text-bad day:before:bg-bad`}>{tr('Estuvo bloqueada', 'Was blocked')}</span>
+  if (e?.action === 'denied') return <span className={`${chip} soft bg-bad/15 text-bad day:before:bg-bad`}>{tr('Rechazado', 'Rejected')}</span>
+  return <span className={`${plain} text-warn day:before:bg-warn`}>{tr('Registrado', 'Logged')}</span>
 }
 
 /** Vienen de lo último a lo primero: cada día queda junto. */
@@ -429,12 +518,15 @@ type Column = { id: string; label: string; /** Hasta dónde crece; lo demás se 
 const one = ({ e, b }: Item) => (e ?? b)!
 const NONE = <span className="text-ink-4">—</span>
 
+/** De día, una fila elegida queda en gris: lo azul es su casilla. */
+const CHOSEN = 'day:!bg-card'
+
 /** Un dato por columna y una línea por ataque. Se desplaza de lado; quién y qué fue quedan fijos. */
-function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** Faltan por cargar */ more: boolean; elsewhere: (b?: Block) => string | null; onOpen: (i: Item) => void; /** Clic derecho, o la tecla de menú */ onMenu?: (i: Item, x: number, y: number) => void }) {
+function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { picked: ReadonlySet<string>; /** Sin ella no se puede elegir */ onPick?: (i: Item) => void; items: Item[]; /** Faltan por cargar */ more: boolean; elsewhere: (b?: Block) => string | null; onOpen: (i: Item) => void; /** Clic derecho, o la tecla de menú */ onMenu?: (i: Item, x: number, y: number) => void }) {
   const known = items.some((i) => i.e?.who)
   const nets = items.some((i) => one(i).nets.length > 0)
   const all: (Column | false)[] = [
-    { id: 'kind', label: tr('Ataque', 'Attack'), max: 'max-w-[190px]', cell: (i) => <span className="font-medium">{attackName(one(i))}</span>, title: (i) => attackName(one(i)) },
+    { id: 'kind', label: tr('Ataque', 'Attack'), max: 'max-w-[190px]', cell: (i) => <span className="font-medium day:text-ink">{attackName(one(i))}</span>, title: (i) => attackName(one(i)) },
     { id: 'result', label: tr('Resultado', 'Result'), max: '', cell: (i) => <Result i={i} /> },
     {
       id: 'when',
@@ -487,7 +579,8 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
         const { place } = one(i)
         return place ? (
           <>
-            <Flag cc={place.cc} className="mr-2 h-[12px] w-[16px] rounded-[2.5px]" />
+            {/* en celular no cabe junto a la IP */}
+            <Flag cc={place.cc} className="mr-2 h-[12px] w-[16px] rounded-[2.5px] sm:!hidden" />
             {country(place.cc)}
           </>
         ) : (
@@ -497,7 +590,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
     },
     { id: 'city', label: tr('Ciudad', 'City'), max: 'max-w-[170px]', cell: (i) => one(i).place?.city || NONE, title: (i) => one(i).place?.city },
     { id: 'isp', label: tr('Proveedor', 'Provider'), max: 'max-w-[230px]', cell: (i) => withActions(one(i).isp, <DecideProvider ip={one(i).ip} o={one(i)} />), title: (i) => one(i).isp ?? undefined },
-    nets && { id: 'net', label: tr('Red', 'Network'), max: 'max-w-[150px]', cell: (i) => (one(i).nets.length ? <span className="text-warn">{one(i).vpn ?? one(i).nets.map((n) => NET_NAMES[n]).join(', ')}</span> : NONE) },
+    nets && { id: 'net', label: tr('Red', 'Network'), max: 'max-w-[150px]', cell: (i) => (one(i).nets.length ? <span className="text-warn day:text-ink-2">{one(i).vpn ?? one(i).nets.map((n) => NET_NAMES[n]).join(', ')}</span> : NONE) },
     {
       id: 'device',
       label: tr('Equipo', 'Device'),
@@ -515,9 +608,9 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
     { id: 'rule', label: tr('Regla', 'Rule'), max: 'max-w-[200px]', cell: (i) => <span className="text-ink-3">{ruleName(one(i).rule)}</span>, title: (i) => ruleName(one(i).rule) },
   ]
   const columns = all.filter((c) => c !== false)
-  const fixed = `${FIXED} pr-4`
+  const fixed = `${FIXED} pr-4 day:pl-3`
   return (
-    <SideScroll className="mt-1">
+    <SideScroll className="mt-1 day:-ml-3 day:mt-3">
       <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
         <thead className="text-[12.5px] text-ink-3">
           <tr>
@@ -530,8 +623,8 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
         {byDay(items).map(([day, list]) => (
           <tbody key={day}>
             <tr>
-              <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold">
-                <span className="sticky left-0">
+              <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold day:border-0 day:text-[14px]">
+                <span className="sticky left-0 day:left-3">
                   {day}
                   <span className="pl-2 font-normal text-ink-3">{number(list.length)}{more && list.at(-1) === items.at(-1) && '+'}</span>
                 </span>
@@ -547,18 +640,38 @@ function Table({ items, more, elsewhere, onOpen, onMenu }: { items: Item[]; /** 
                   onMenu(i, x, y)
                 }}
                 className="group cursor-pointer">
-                <td className={`${fixed} border-b border-fill/[.07] group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>
+                <td className={`${fixed} border-b border-fill/[.07] group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))] day:rounded-l-[12px] day:border-transparent ${picked.has(i.key) ? CHOSEN : 'day:group-hover:bg-card'}`}>
+                  {onPick && (
+                    // ocupa el lugar del dibujo al pasar el mouse, o en todas si ya hay una elegida
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={picked.has(i.key)}
+                      aria-label={tr(`Elegir ${attackName(one(i))}, ${one(i).ip}`, `Select ${attackName(one(i))}, ${one(i).ip}`)}
+                      onClick={(e) => (e.stopPropagation(), onPick(i))}
+                      className={`absolute inset-y-0 -left-1.5 z-10 grid w-[30px] day:left-1.5 place-items-center !outline-none focus-visible:[&>span]:outline-2 focus-visible:[&>span]:-outline-offset-2 focus-visible:[&>span]:outline-accent ${picked.size ? '' : 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-sm:hidden'}`}
+                    >
+                      <span className={`grid h-4 w-4 place-items-center rounded-[5px] ${picked.has(i.key) ? 'bg-accent text-white' : 'shadow-[inset_0_0_0_1.5px_var(--color-ink-4)]'}`}>
+                        {picked.has(i.key) && <svg viewBox="0 0 12 12" aria-hidden className="h-2.5 w-2.5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round"><path d="m2.5 6.3 2.3 2.3 4.7-5" /></svg>}
+                      </span>
+                    </button>
+                  )}
                   {/* con el teclado se entra por aquí */}
                   <OnHover actions={<Decide ip={one(i).ip} note={tr(`Por ${kindName(one(i).kind)}`, `For ${kindName(one(i).kind)}`)} />}>
                   <button type="button" onClick={(e) => (e.stopPropagation(), onOpen(i))} title={one(i).ip} aria-label={`${attackName(one(i))}, ${one(i).ip}`} className="flex h-10 w-[142px] items-center gap-2.5 sm:w-[236px]">
-                    <KindIcon kind={one(i).kind} className="h-[17px] w-[17px] text-ink-3" />
+                    <KindIcon kind={one(i).kind} className={`h-[17px] w-[17px] text-ink-3 ${!onPick ? '' : picked.size ? 'opacity-0' : 'sm:group-hover:opacity-0'}`} />
+                    {one(i).place && (
+                      <span title={country(one(i).place!.cc)} className="flex shrink-0 max-sm:hidden">
+                        <Flag cc={one(i).place!.cc} className="h-[12px] w-[16px] rounded-[2.5px]" />
+                      </span>
+                    )}
                     <span className="truncate">{one(i).ip ? <Mono>{one(i).ip}</Mono> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}</span>
-                    <IpScore ip={one(i).ip} className="max-sm:hidden" />
+                    <IpScore ip={one(i).ip} className="max-sm:hidden day:text-ink-3" />
                   </button>
                   </OnHover>
                 </td>
                 {columns.map((c) => (
-                  <td key={c.id} title={c.title?.(i)} className={`border-b border-fill/[.07] px-4 text-ink-2 group-hover:bg-fill/[.04] ${c.max} ${['device', 'user', 'customer', 'isp'].includes(c.id) ? '' : 'truncate'}`}>
+                  <td key={c.id} title={c.title?.(i)} className={`border-b border-fill/[.07] px-4 text-ink-2 group-hover:bg-fill/[.04] day:border-transparent day:last:rounded-r-[12px] ${picked.has(i.key) ? CHOSEN : 'day:group-hover:bg-card'} ${c.max} ${['device', 'user', 'customer', 'isp'].includes(c.id) ? '' : 'truncate'}`}>
                     {c.cell(i)}
                   </td>
                 ))}

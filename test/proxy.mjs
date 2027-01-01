@@ -460,6 +460,8 @@ try {
     const [every, stopped] = [await events({}), await events({ stopped: true })];
     ok("sin lo que solo se registró", stopped.length === every.length - 1 && stopped.every((e) => e.action !== "monitored"));
     ok("conteo de cada filtro", kind.find((x) => x.name === "probe")?.count === 2 && action.map((x) => `${x.name}${x.count}`).join() === "monitored1", JSON.stringify({ kind, action }));
+    const newest = every[0].at;
+    ok("ataques de un tramo", (await events({ from: newest, to: newest + 1 })).every((e) => e.at === newest) && (await events({ from: newest + 1 })).length === 0 && (await events({ to: newest })).every((e) => e.at < newest));
     await new Promise((r) => setTimeout(r, 5500));
     const [hit] = await events({ q: "6.6.6.6" });
     const past = (await api("activity", { ip: "6.6.6.6", at: hit.at }, token)).json().activity;
@@ -468,6 +470,10 @@ try {
     ok("sin bloqueo también", free?.total === 1, JSON.stringify(free));
     await api("trust", { ip: "6.6.6.6", note: "prueba" }, token);
     ok("confiar desbloquea", (await call("/", { ip: "6.6.6.6" })).status === 200);
+    await api("trust", { ip: "6.6.6.6", note: "prueba", minutes: 60 }, token);
+    r = (await api("trusted", {}, token)).json();
+    const brief = r.trusted.filter((t) => t.ip === "6.6.6.6");
+    ok("confianza por un tiempo", r.expires === true && brief.length === 1 && brief[0].until > Date.now() && brief[0].until <= Date.now() + 3_600_000 && brief[0].used > 0, JSON.stringify(brief));
     ok("no bloquea la propia IP", (await api("block", { ip: "8.8.8.8" }, token)).status === 409);
     r = (await api("traffic", { hours: 1 }, token)).json();
     ok("cuenta respuestas", r.status[0] > 5 && r.requests > r.stopped && r.routes.some((x) => x.route === "POST /up"), JSON.stringify(r).slice(0, 300));

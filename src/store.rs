@@ -154,6 +154,18 @@ pub struct Trusted {
     pub scope: Option<String>,
     pub note: String,
     pub at: u64,
+    /// Hasta cuándo; `None` = hasta que se quite
+    #[serde(default)]
+    pub until: Option<u64>,
+    /// La última vez que entró, con una hora de margen, o desde cuándo se cuenta si no ha entrado
+    #[serde(default)]
+    pub used: Option<u64>,
+}
+
+impl Trusted {
+    pub fn serves(&self, app: &str) -> bool {
+        self.scope.as_deref().is_none_or(|s| s == app) && self.until.is_none_or(|u| u > now())
+    }
 }
 
 /// IP y redes con nombre: "Oficina". Sirve para dejar entrar solo a su gente a una ruta.
@@ -514,6 +526,10 @@ impl Store {
         let (now, s) = (now(), &mut self.state);
         s.blocks.retain(|b| b.until.is_none_or(|u| u > now));
         s.accounts.retain(|b| b.until.is_none_or(|u| u > now));
+        s.trusted.retain(|t| t.until.is_none_or(|u| u > now));
+        for t in &mut s.trusted {
+            t.used.get_or_insert(now);
+        }
         self.news.sweep(now);
         // con todo como el proyecto no es un ajuste: el panel la marcaría sin tener nada
         for own in s.apps.values_mut() {
@@ -693,12 +709,26 @@ impl Store {
         self.state
             .trusted
             .iter()
-            .any(|t| t.net.contains(client) && t.scope.as_deref().is_none_or(|s| s == app))
+            .any(|t| t.net.contains(client) && t.serves(app))
             || self
                 .state
                 .groups
                 .iter()
                 .any(|g| g.full && g.serves(app) && g.has(client))
+    }
+
+    /// Anota que entró una de confianza. Una vez por hora: no hace falta guardar por cada solicitud.
+    pub fn saw(&mut self, client: &IpNet, app: &str) {
+        let now = now();
+        for t in &mut self.state.trusted {
+            if t.used.is_none_or(|u| now.saturating_sub(u) >= HOUR)
+                && t.net.contains(client)
+                && t.serves(app)
+            {
+                t.used = Some(now);
+                self.dirty = true;
+            }
+        }
     }
 
     /// ¿Está en alguno de estos grupos?
@@ -744,20 +774,25 @@ impl Store {
         before != self.state.blocks.len()
     }
 
-    /// Confiar también levanta lo que la tenga bloqueada en el mismo alcance.
-    pub fn trust(&mut self, net: IpNet, scope: Option<String>, note: String) {
-        self.state
-            .trusted
-            .retain(|t| t.net != net || t.scope != scope);
+    /// Confiar también levanta lo que la tenga bloqueada en el mismo alcance. De una que ya estaba solo cambia la nota y
+    /// hasta cuándo.
+    pub fn trust(&mut self, net: IpNet, scope: Option<String>, note: String, until: Option<u64>) {
         self.state
             .blocks
             .retain(|b| !net.contains(&b.net) || (scope.is_some() && b.scope != scope));
-        self.state.trusted.push(Trusted {
-            net,
-            scope,
-            note,
-            at: now(),
-        });
+        let mut old = self.state.trusted.iter_mut();
+        if let Some(old) = old.find(|t| t.net == net && t.scope == scope) {
+            (old.note, old.until) = (note, until);
+        } else {
+            self.state.trusted.push(Trusted {
+                net,
+                scope,
+                note,
+                at: now(),
+                until,
+                used: Some(now()),
+            });
+        }
         self.release();
         self.reindex();
     }

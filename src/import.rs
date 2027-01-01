@@ -139,6 +139,8 @@ pub fn run(
                 scope: Some(app.clone()),
                 note: clean(&a.note),
                 at: old(a.at),
+                until: None,
+                used: Some(today),
             });
             added[1] += 1;
         }

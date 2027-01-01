@@ -155,6 +155,9 @@ struct Search {
     rule: String,
     /// Solo las últimas horas
     hours: Option<u64>,
+    /// Un tramo, en milisegundos: desde `from`, sin llegar a `to`
+    from: Option<u64>,
+    to: Option<u64>,
     before: Option<u64>,
     /// Para descargar: hasta `EXPORT`, no una página
     #[serde(default)]
@@ -639,13 +642,16 @@ impl Admin {
                 let trusted = store.state.trusted.iter().rev();
                 let trust = trusted
                     .filter(|t| Some(t.net) == net)
-                    .find(|t| t.scope.as_deref().is_none_or(|s| s == app));
+                    .find(|t| t.serves(app));
                 all = block.is_some_and(|b| b.scope.is_none())
                     || trust.is_some_and(|t| t.scope.is_none());
                 let mut fields = json!({ "blocked": block.is_some(), "trusted": trust.is_some() });
                 if let Some(b) = block {
                     fields["until"] = ends(b.until);
                     fields["rule"] = json!(b.rule);
+                }
+                if let Some(t) = trust {
+                    fields["until"] = ends(t.until);
                 }
                 if let Some(note) = trust.map(|t| &t.note).or(block.map(|b| &b.detail)) {
                     fields["note"] = json!(note);
@@ -866,7 +872,9 @@ impl Admin {
             "trust" => {
                 let (input, net) = self.net(body)?;
                 let scope = (!input.all).then_some(input.app);
-                self.engine.store().trust(net, scope, note(&input.note));
+                let until = input.minutes.map(|m| now() + m.min(365 * 24 * 60) * MINUTE);
+                let mut store = self.engine.store();
+                store.trust(net, scope, note(&input.note), until);
                 Ok(json!({}))
             }
             "distrust" => {
@@ -1275,6 +1283,8 @@ impl Admin {
         json!({
             "from": from * HOUR,
             "step": step * HOUR,
+            // esta versión busca los ataques de un tramo
+            "spans": true,
             "series": series,
             "total": total,
             "before": before,
@@ -1552,6 +1562,7 @@ impl Admin {
     fn events(&self, s: Search) -> Value {
         let q = s.q.trim().to_lowercase();
         let since = s.hours.map_or(0, |h| now().saturating_sub(h * HOUR));
+        let since = since.max(s.from.unwrap_or(0));
         // las IP se buscan sin el candado: el tráfico no espera por el panel
         let seen: HashSet<String> = {
             let store = self.engine.store();
@@ -1574,6 +1585,9 @@ impl Admin {
             for e in store.events.iter().rev().filter(|e| e.app == s.app) {
                 if e.at < since {
                     break;
+                }
+                if s.to.is_some_and(|to| e.at >= to) {
+                    continue;
                 }
                 let text = q.is_empty()
                     || e.ip.contains(&q)
@@ -2612,8 +2626,8 @@ impl Admin {
             .trusted
             .iter()
             .rev()
-            .filter(|t| t.scope.as_deref().is_none_or(|s| s == app))
-            .map(|t| json!({ "ip": ip::show(&t.net), "note": t.note, "at": t.at, "all": t.scope.is_none() }))
+            .filter(|t| t.serves(app))
+            .map(|t| json!({ "ip": ip::show(&t.net), "note": t.note, "at": t.at, "all": t.scope.is_none(), "until": t.until, "used": t.used }))
             .collect();
         let routes = store.state.apps.get(app).map(|o| &o.routes);
         let uses = |id: &String| {
@@ -2634,7 +2648,8 @@ impl Admin {
             .rev()
             .filter(|t| t.app == app)
             .collect();
-        json!({ "accounts": accounts, "trusted": own, "groups": groups, "fixed": fixed, "you": ip::show(&ip::client_net(client)) })
+        // `expires`: esta versión sabe confiar por un tiempo
+        json!({ "expires": true, "accounts": accounts, "trusted": own, "groups": groups, "fixed": fixed, "you": ip::show(&ip::client_net(client)) })
     }
 
     fn apps(&self) -> Value {

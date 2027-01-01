@@ -1136,6 +1136,9 @@ impl Engine {
             (verdict, Seen::plain(tag, stop))
         };
         let trusted = self.is_trusted(&client, app);
+        if trusted {
+            self.store().saw(&client, app);
+        }
         match policy.route.access {
             Access::Trusted
                 if !trusted && !self.store().in_groups(&client, app, &policy.route.groups) =>
@@ -2929,11 +2932,34 @@ pub mod tests {
     }
 
     #[test]
+    fn la_confianza_se_vence_y_anota_cuando_entro() {
+        let e = engine("");
+        let net = ip::parse_net("1.1.1.1").unwrap();
+        let later = now() + store::HOUR;
+        e.store().trust(net, None, String::new(), Some(later));
+        e.store().state.trusted[0].used = Some(1);
+        assert_eq!(go(&e, "1.1.1.1", "/.env"), Verdict::Pass);
+        assert!(e.store().state.trusted[0].used > Some(1));
+        // cambiar hasta cuándo no la repite ni le cambia desde cuándo
+        e.store().state.trusted[0].at = 7;
+        e.store().trust(net, None, String::new(), Some(1));
+        assert_eq!(e.store().state.trusted.len(), 1);
+        assert_eq!(e.store().state.trusted[0].at, 7);
+        assert_ne!(go(&e, "1.1.1.1", "/.env"), Verdict::Pass);
+        e.store().sweep();
+        assert!(e.store().state.trusted.is_empty());
+    }
+
+    #[test]
     fn confiar_levanta_el_bloqueo() {
         let e = engine("");
         go(&e, "1.1.1.1", "/.env");
-        e.store()
-            .trust(ip::parse_net("1.1.1.0/24").unwrap(), None, "oficina".into());
+        e.store().trust(
+            ip::parse_net("1.1.1.0/24").unwrap(),
+            None,
+            "oficina".into(),
+            None,
+        );
         assert_eq!(go(&e, "1.1.1.1", "/.env"), Verdict::Pass);
     }
 
@@ -3967,7 +3993,8 @@ pub mod tests {
         assert!(e.store().unblock(&net, "a"));
         assert_eq!(go(&e, "4.4.4.4", "/"), Verdict::Pass);
         assert_eq!(e.store().state.blocks.len(), 1);
-        e.store().trust(net, Some("otro".into()), String::new());
+        e.store()
+            .trust(net, Some("otro".into()), String::new(), None);
         assert_eq!(go(&e, "4.4.4.4", "/.env"), Verdict::Deny);
     }
 

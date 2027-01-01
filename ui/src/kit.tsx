@@ -223,27 +223,28 @@ export function Icon({ project, className }: { project: Project; className: stri
 }
 
 // ─── Avisos: una isla negra arriba ────────────────────────────────────────
-type Toast = { id: number; text: string; bad: boolean }
+type Toast = { id: number; text: string; bad: boolean; undo?: () => void }
 let show: (t: Toast) => void = () => {}
 let ids = 0
-export const toast = (text: string, bad = false) => show({ id: ++ids, text, bad })
+export const toast = (text: string, bad = false, undo?: () => void) => show({ id: ++ids, text, bad, undo })
 
 /** Guarda y avisa cómo salió. */
-export async function saving(save: () => Promise<unknown>, done: string) {
+export async function saving(save: () => Promise<unknown>, done: string, undo?: () => void) {
   try {
     await save()
-    toast(done)
+    toast(done, false, undo)
     return true
   } catch (e) {
     toast((e as Error).message, true)
     return false
   }
 }
-export const act = (action: string, data: object, done: string) =>
+/** Con `undo`, el aviso trae «Deshacer»: para lo que se hace con un solo toque. */
+export const act = (action: string, data: object, done: string, undo?: () => void) =>
   saving(async () => {
     await api(action, data)
     decided(action)
-  }, done)
+  }, done, undo)
 
 export function Toaster() {
   const [current, setCurrent] = useState<Toast | null>(null)
@@ -256,7 +257,7 @@ export function Toaster() {
     // de nuevo encima de todo: un `Sheet` abierto lo taparía
     box.current?.hidePopover()
     box.current?.showPopover()
-    const id = setTimeout(() => setCurrent(null), 3200)
+    const id = setTimeout(() => setCurrent(null), current.undo ? 7000 : 3200)
     return () => clearTimeout(id)
   }, [current])
   return (
@@ -283,6 +284,11 @@ export function Toaster() {
             </svg>
           </span>
           {current.text}
+          {current.undo && (
+            <button type="button" onClick={() => (setCurrent(null), current.undo!())} className="pointer-events-auto -my-1 -mr-2 rounded-full px-2.5 py-1 text-accent transition-colors hover:bg-accent/[.15]">
+              {tr('Deshacer', 'Undo')}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -715,6 +721,8 @@ export function Bars(p: {
   axis?: boolean
   /** Sin nombre ni cifra: ya se leen encima */
   bare?: boolean
+  /** Tocar una barra lleva a lo de ese rato */
+  onPick?: (i: number) => void
 }) {
   const max = Math.max(1, ...p.bars.map((b) => b.value))
   const now = p.at === null ? null : p.bars[p.at]
@@ -731,7 +739,13 @@ export function Bars(p: {
         onPointerLeave={() => p.onAt(null)}
       >
         {p.bars.map((b, i) => (
-          <div key={i} onPointerEnter={() => p.onAt(i)} className="relative h-full min-w-0 flex-1">
+          <div
+            key={i}
+            onPointerEnter={() => p.onAt(i)}
+            // con el dedo, tocar es leer la cifra
+            onClick={p.onPick && b.value ? ({ nativeEvent: e }) => !('pointerType' in e && e.pointerType === 'touch') && p.onPick!(i) : undefined}
+            className={`relative h-full min-w-0 flex-1 ${p.onPick && b.value ? 'cursor-pointer' : ''}`}
+          >
             <span
               className={`absolute inset-x-0 bottom-0 mx-auto max-w-6 origin-bottom animate-grow-y rounded-t-[4px] transition-opacity ${p.color} ${p.at !== null && p.at !== i ? 'opacity-40' : ''}`}
               style={{ height: b.value ? Math.max(2, (b.value / max) * p.height) : 0 }}
@@ -783,9 +797,9 @@ export const CARD = 'overflow-hidden rounded-[20px] shadow-[inset_0_0_0_1px_var(
 /** El título de una parte de la página. */
 export const Title = ({ children }: { children: ReactNode }) => <h2 className="text-[20px] font-bold tracking-[-0.02em]">{children}</h2>
 
-export type Metric = { id: string; label: string; value: string; /** Frente al período anterior */ change?: string; detail: string; bars: Bar[]; when: (i: number) => string; color: string }
+export type Metric = { id: string; label: string; value: string; /** Frente al período anterior */ change?: string; detail: string; bars: Bar[]; when: (i: number) => string; color: string; /** Sus barras se pueden tocar */ pick?: boolean }
 /** Unas cifras y la gráfica de la que se escoja. */
-export function Metrics({ label, list }: { label: string; list: Metric[] }) {
+export function Metrics({ label, list, onPick }: { label: string; list: Metric[]; /** Tocar la barra `i` de una que tenga `pick` */ onPick?: (i: number) => void }) {
   const [id, setId] = useState('')
   const [over, setAt] = useState<number | null>(null)
   const now = list.find((m) => m.id === id) ?? list[0]!
@@ -819,7 +833,7 @@ export function Metrics({ label, list }: { label: string; list: Metric[] }) {
         })}
       </div>
       <div className="mt-auto px-5 pb-4 pt-6">
-        <Bars bare axis key={now.id} label={now.label} value={now.value} bars={now.bars} at={at} onAt={setAt} when={now.when} color={now.color} height={210} />
+        <Bars bare axis key={now.id} label={now.label} value={now.value} bars={now.bars} at={at} onAt={setAt} when={now.when} color={now.color} height={210} onPick={now.pick ? onPick : undefined} />
       </div>
     </section>
   )
@@ -1360,12 +1374,31 @@ export const flagOf = (cc: string) => <Flag cc={cc} />
 /** La celda que no se mueve en una tabla de `SideScroll`: necesita su propio fondo. */
 export const FIXED = 'sticky left-0 z-10 bg-page transition-shadow group-data-[moved]/table:shadow-[1px_0_0_var(--edge)]'
 /** Una tabla más ancha que la página. En celular llega al borde de la pantalla: así se nota que sigue. */
-export const SideScroll = ({ className = '', children }: { className?: string; children: ReactNode }) => (
-  // `isolate`: la columna fija queda por debajo de las pestañas de la página
-  <div className={`group/table isolate overflow-x-auto max-sm:-mr-5 ${className}`} onScroll={(e) => e.currentTarget.toggleAttribute('data-moved', e.currentTarget.scrollLeft > 0)}>
-    {children}
-  </div>
-)
+export function SideScroll({ className = '', children }: { className?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const measure = () => {
+    const el = box.current!
+    el.toggleAttribute('data-moved', el.scrollLeft > 0)
+    el.parentElement!.toggleAttribute('data-more', el.scrollWidth - el.clientWidth - el.scrollLeft > 4)
+  }
+  useEffect(() => {
+    const seen = new ResizeObserver(measure)
+    seen.observe(box.current!)
+    // las filas cambian de ancho con lo que traen
+    for (const el of box.current!.children) seen.observe(el)
+    return () => seen.disconnect()
+  }, [])
+  return (
+    // `isolate`: la columna fija queda por debajo de las pestañas de la página
+    <div className={`group/side relative isolate max-sm:-mr-5 ${className}`}>
+      <div ref={box} className="group/table overflow-x-auto" onScroll={measure}>
+        {children}
+      </div>
+      {/* se desvanece mientras quede algo por ver a la derecha */}
+      <i aria-hidden className="pointer-events-none absolute inset-y-0 right-0 z-20 w-14 bg-linear-to-l from-page to-transparent opacity-0 transition-opacity group-data-[more]/side:opacity-100" />
+    </div>
+  )
+}
 
 /** Abre el panel de filtros; dice cuántos hay puestos. */
 export const FilterButton = ({ count, onClick }: { count: number; onClick: () => void }) => (
