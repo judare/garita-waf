@@ -340,14 +340,26 @@ function draw(
 
   // de dónde llega el tráfico del día
   const most = Math.max(1, ...spots.map((s) => s.n))
+  // de día cada círculo es de un solo color: los ataques van al lado de lo normal del mismo lugar, no encima
+  const taken = new Map<string, number>()
   // los grandes abajo: los chicos no se pierden
-  for (const s of spots.toSorted((a, b) => b.n - a.n)) {
-    if (!visible(m, s.lon, s.lat)) continue
-    const at = m.project([s.lon, s.lat])
-    const color = s.bad * 2 > s.n ? colors.bad : colors.good
-    const r = 2 + 7 * Math.sqrt(s.n / most)
-    dot(at.x, at.y, r + 3, `rgba(${color},${colors.glow})`)
-    dot(at.x, at.y, r, `rgba(${color},.95)`)
+  const dots = spots
+    .toSorted((a, b) => b.n - a.n)
+    .filter((s) => visible(m, s.lon, s.lat))
+    .map((s) => {
+      const at = m.project([s.lon, s.lat])
+      const r = 2 + 7 * Math.sqrt(s.n / most)
+      const place = `${s.lat},${s.lon}`
+      const beside = light ? taken.get(place) : undefined
+      taken.set(place, r)
+      return { x: at.x + (beside === undefined ? 0 : beside + r + 1), y: at.y, r, color: s.bad * 2 > s.n ? colors.bad : colors.good }
+    })
+  const glow = (d: (typeof dots)[number]) => dot(d.x, d.y, d.r + 3, `rgba(${d.color},${colors.glow})`)
+  // y ningún resplandor tiñe a un vecino
+  if (light) dots.forEach(glow)
+  for (const d of dots) {
+    if (!light) glow(d)
+    dot(d.x, d.y, d.r, `rgba(${d.color},${light ? 1 : 0.95})`)
   }
 
   // levantar una curva es alejarla del centro del globo; de cerca el mapa es plano y ya no se levanta
@@ -406,7 +418,6 @@ function draw(
   if (visible(m, server.lon, server.lat)) {
     const at = m.project([server.lon, server.lat])
     dot(at.x, at.y, 9, colors.halo)
-    if (colors.ring) dot(at.x, at.y, 6.6, colors.ring)
     dot(at.x, at.y, 5, colors.spark)
   }
 }
