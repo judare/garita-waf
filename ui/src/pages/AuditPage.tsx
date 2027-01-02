@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, flip, many, type Audited, type Mode, type Rules } from '../api'
+import { arrange, HeadCell, useDrawn, useView, ViewChips, type Head, type Pick, type View } from '../columns'
 import { download, isoDate } from '../csv'
 import { country, floodBy, fullDate, kindName, lapse, moment, number, ruleName, SEVERITIES } from '../format'
 import { Beside, Chip, Download, Field, FilterButton, FIXED, MODES, Mono, PageTitle, Part, Prop, Sheet, SideScroll, Status, Summary, TextButton, toast, useLoad } from '../kit'
@@ -285,6 +286,22 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
   const { value: rules } = useLoad<Rules>('rules', { app }, false)
   const key = JSON.stringify(query)
   useEffect(() => setOlder(null), [key])
+  const view = useView('audit', 'when')
+  // para ordenar o filtrar desde un encabezado hacen falta todos, no solo la primera página
+  useEffect(() => {
+    if (!view.on) return setOlder(null)
+    if (!value || stale || !value.more) return
+    let alive = true
+    void api<Page>('audit', { ...query, all: true }).then(
+      (page) => {
+        const have = new Set(value.entries.map((e) => e.id))
+        if (alive) setOlder({ ...page, entries: page.entries.filter((e) => !have.has(e.id)) })
+      },
+      (e: Error) => alive && toast(e.message, true),
+    )
+    return () => void (alive = false)
+  }, [view.on, key, !value || stale])
+  const [drawn, drawMore] = useDrawn(key + JSON.stringify([view.sort, view.only]))
   // busca al dejar de escribir
   useEffect(() => {
     if (q === find.q) return
@@ -292,8 +309,7 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
     return () => clearTimeout(id)
   }, [q, find, setFind])
 
-  const entries = value ? [...value.entries, ...(older?.entries ?? [])] : []
-  const more = (older ?? value)?.more ?? false
+  const raw = value ? [...value.entries, ...(older?.entries ?? [])] : []
   /** Una regla de fábrica se guarda por su id. */
   const target = (e: Audited) => {
     if (e.action === 'set-country') return country(e.target)
@@ -304,16 +320,20 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
     const rule = rules?.rules.find((r) => r.id === e.target)
     return rule && rule.kind !== e.target ? (kindName(rule.kind) === rule.kind ? rule.about : `${kindName(rule.kind)}: ${rule.about}`) : ruleName(e.target)
   }
+  const heads = auditHeads(target)
+  const found = arrange(view, heads, raw)
+  const entries = view.on ? found.slice(0, drawn) : found
+  const more = view.on ? found.length > drawn : ((older ?? value)?.more ?? false)
   const loadMore = async () => {
     try {
-      const next = await api<Page>('audit', { ...query, before: entries.at(-1)?.id })
+      const next = await api<Page>('audit', { ...query, before: raw.at(-1)?.id })
       setOlder({ ...next, entries: [...(older?.entries ?? []), ...next.entries] })
     } catch (e) {
       toast((e as Error).message, true)
     }
   }
   const save = async () => {
-    const { entries } = await api<Page>('audit', { ...query, all: true })
+    const entries = arrange(view, heads, (await api<Page>('audit', { ...query, all: true })).entries)
     download(
       tr(`auditoria-${app}`, `audit-${app}`),
       [tr('Fecha', 'Date'), tr('Quién', 'Who'), tr('Desde', 'From'), 'IP', tr('Qué hizo', 'What'), tr('A qué', 'To what'), tr('Campo', 'Field'), tr('Antes', 'Before'), tr('Después', 'After')],
@@ -321,12 +341,25 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
     )
   }
   const days = new Map<string, Audited[]>()
-  for (const e of entries) days.set(dayOf(e.at), [...(days.get(dayOf(e.at)) ?? []), e])
+  const dayed = view.sort?.id === 'when'
+  for (const e of entries) {
+    const day = dayed ? dayOf(e.at) : ''
+    const list = days.get(day)
+    if (list) list.push(e)
+    else days.set(day, [e])
+  }
   const chips = [
     ...many(find.group).map((id) => ({ id, label: GROUPS.find(([g]) => g === id)?.[1] ?? id, off: () => setFind({ ...find, q, group: flip(find.group, id) }) })),
     ...many(find.by).map((id) => ({ id, label: id, off: () => setFind({ ...find, q, by: flip(find.by, id) }) })),
   ]
   const people = [...new Set([...(value?.people ?? []).filter(Boolean), ...many(find.by)])]
+  /** Los filtros de la página, puestos en la columna de cada uno. */
+  const pickOf = (id: string): Pick | undefined => {
+    const by = ({ what: 'group', who: 'by' } as const)[id]
+    if (!by) return
+    const options = (by === 'group' ? GROUPS.map(([id]) => id) : people).map((name) => ({ name }))
+    return { on: find[by], options, toggle: (v) => setFind({ ...find, q, [by]: flip(find[by], v) }), clear: () => setFind({ ...find, q, [by]: '' }) }
+  }
 
   return (
     <>
@@ -341,8 +374,9 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
         <FilterButton count={chips.length} onClick={() => setChoosing(true)} />
         <Download disabled={!entries.length} onClick={save} />
       </div>
-      {chips.length > 0 && (
+      {(chips.length > 0 || Object.keys(view.only).length > 0) && (
         <div className="mb-2 mt-3 flex flex-wrap items-center gap-1.5">
+          <ViewChips view={view} heads={heads} />
           {chips.map((c) => (
             <Chip key={c.id} on onClick={c.off}>
               {c.label} ×
@@ -351,16 +385,16 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
         </div>
       )}
       <div className={`transition-opacity ${stale && value ? 'opacity-50' : ''}`}>
-        {entries.length > 0 && <Table days={[...days]} target={target} onOpen={setOpen} />}
+        {raw.length > 0 && <Table days={[...days]} heads={heads} view={view} raw={raw} pickOf={pickOf} target={target} onOpen={setOpen} />}
         {more && (
           <div className="mt-4 text-center">
-            <TextButton tone="accent" onClick={() => void loadMore()}>
+            <TextButton tone="accent" onClick={() => (view.on ? drawMore() : void loadMore())}>
               {tr('Ver más', 'See more')}
             </TextButton>
           </div>
         )}
       </div>
-      {!entries.length && <Status loading={!value} error={error} empty={find.q || chips.length ? tr('Nada coincide', 'No matches') : tr('Aún no hay cambios', 'No changes yet')} />}
+      {!entries.length && <Status loading={!value} error={error} empty={find.q || chips.length || raw.length ? tr('Nada coincide', 'No matches') : tr('Aún no hay cambios', 'No changes yet')} />}
       {choosing && (
         <Sheet title={<h2 className="text-[20px] font-bold tracking-[-0.02em]">{tr('Filtros', 'Filters')}</h2>} onClose={() => setChoosing(false)}>
           <div className="space-y-6">
@@ -395,28 +429,40 @@ function Entries({ app, find, setFind }: { app: string; find: AuditFind; setFind
   )
 }
 
-const HEADS = [tr('A qué', 'To what'), tr('Cambio', 'Change'), tr('Quién', 'Who'), tr('Cuándo', 'When'), tr('Desde', 'From'), 'IP']
+const auditHeads = (target: (e: Audited) => string): Head<Audited>[] => [
+  { id: 'what', label: tr('Qué hizo', 'What'), by: done, name: (id) => GROUPS.find(([g]) => g === id)?.[1] ?? id },
+  { id: 'target', label: tr('A qué', 'To what'), by: target, of: (e) => [target(e)] },
+  { id: 'change', label: tr('Cambio', 'Change'), of: (e) => e.changes.map((c) => fieldName(e, c.field)) },
+  { id: 'who', label: tr('Quién', 'Who'), by: who },
+  { id: 'when', label: tr('Cuándo', 'When'), by: (e) => e.at, order: 'time' },
+  { id: 'via', label: tr('Desde', 'From'), by: via, of: (e) => [via(e)] },
+  { id: 'ip', label: 'IP', by: (e) => (e.via === 'cli' ? '' : e.ip), of: (e) => [e.via === 'cli' ? '' : e.ip] },
+]
 /** Una línea por cambio, como en Ataques; qué se hizo queda fijo. */
-function Table({ days, target, onOpen }: { days: [string, Audited[]][]; target: (e: Audited) => string; onOpen: (e: Audited) => void }) {
+function Table({ days, heads, view, raw, pickOf, target, onOpen }: { days: [string, Audited[]][]; heads: Head<Audited>[]; view: View; /** Sin los filtros de los encabezados */ raw: Audited[]; /** Los filtros de la página */ pickOf: (id: string) => Pick | undefined; target: (e: Audited) => string; onOpen: (e: Audited) => void }) {
+  const hidden = many(view.hidden)
+  const [first, ...rest] = heads
+  const columns = rest.filter((h) => !hidden.includes(h.id))
+  const head = { heads, view, rows: raw }
   const cell = 'border-b border-fill/[.07] px-3 text-ink-2 group-hover:bg-fill/[.04] truncate'
   return (
     <SideScroll className="mt-1">
       <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
         <thead className="text-[12.5px] text-ink-3">
           <tr>
-            <th scope="col" className={`${FIXED} border-b border-fill/[.09] py-2 pr-4 font-normal`}>{tr('Qué hizo', 'What')}</th>
-            {HEADS.map((label) => (
-              <th key={label} scope="col" className="border-b border-fill/[.09] px-3 py-2 font-normal">{label}</th>
+            <HeadCell {...head} h={first!} pick={pickOf('what')} stays className={`${FIXED} border-b border-fill/[.09] py-2 pr-4 font-normal`} />
+            {columns.map((h) => (
+              <HeadCell key={h.id} {...head} h={h} pick={pickOf(h.id)} className="border-b border-fill/[.09] px-3 py-2 font-normal" />
             ))}
           </tr>
         </thead>
         {days.map(([day, list]) => (
           <tbody key={day}>
-            <tr>
-              <th scope="rowgroup" colSpan={HEADS.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold">
+            {day && <tr>
+              <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold">
                 <span className="sticky left-0">{day}</span>
               </th>
-            </tr>
+            </tr>}
             {list.map((e) => (
               <tr key={e.id} onClick={() => onOpen(e)} className="group cursor-pointer">
                 <td className={`${FIXED} border-b border-fill/[.07] pr-4 group-hover:bg-[color-mix(in_srgb,var(--color-fill)_4%,var(--color-page))]`}>
@@ -426,14 +472,14 @@ function Table({ days, target, onOpen }: { days: [string, Audited[]][]; target: 
                     <span className="truncate">{done(e)}</span>
                   </button>
                 </td>
-                <td title={target(e)} className={`${cell} max-w-[220px] !text-ink font-medium`}>{target(e) || NONE}</td>
-                <td className={`${cell} max-w-[340px]`}><Changes e={e} /></td>
-                <td title={who(e)} className={`${cell} max-w-[180px]`}>{who(e)}</td>
-                <td title={fullDate(e.at)} className={cell}>
+                {!hidden.includes('target') && <td title={target(e)} className={`${cell} max-w-[220px] !text-ink font-medium`}>{target(e) || NONE}</td>}
+                {!hidden.includes('change') && <td className={`${cell} max-w-[340px]`}><Changes e={e} /></td>}
+                {!hidden.includes('who') && <td title={who(e)} className={`${cell} max-w-[180px]`}>{who(e)}</td>}
+                {!hidden.includes('when') && <td title={fullDate(e.at)} className={cell}>
                   {moment(e.at)}
-                </td>
-                <td title={via(e)} className={`${cell} max-w-[200px]`}>{via(e) || NONE}</td>
-                <td className={cell}>{e.ip && e.via !== 'cli' ? <OnHover className="min-w-[150px]" actions={<Decide ip={e.ip} />}><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></OnHover> : NONE}</td>
+                </td>}
+                {!hidden.includes('via') && <td title={via(e)} className={`${cell} max-w-[200px]`}>{via(e) || NONE}</td>}
+                {!hidden.includes('ip') && <td className={cell}>{e.ip && e.via !== 'cli' ? <OnHover className="min-w-[150px]" actions={<Decide ip={e.ip} />}><Mono>{e.ip}</Mono> <IpScore ip={e.ip} className="pl-1" /></OnHover> : NONE}</td>}
               </tr>
             ))}
           </tbody>

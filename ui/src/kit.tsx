@@ -157,6 +157,10 @@ const PANEL: Record<keyof PanelFind, (r: Live, wanted: string) => boolean> = {
     const route = routeOf(r.method, r.url)
     return v !== route && v !== pathOf(route)
   },
+  role: (r, v) => r.who?.role === v,
+  city: (r, v) => r.place?.city === v,
+  asn: (r, v) => String(r.asn ?? '') === v,
+  rule: (r, v) => r.rule === v,
 }
 const panelOnly = (find: Find) => (Object.keys(PANEL) as (keyof PanelFind)[]).filter((key) => find[key])
 

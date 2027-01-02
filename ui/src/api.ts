@@ -314,6 +314,10 @@ export type PanelFind = {
   session?: string
   /** Rutas que no se muestran */
   hide?: string
+  role?: string
+  city?: string
+  asn?: string
+  rule?: string
 }
 /** Lo que se busca en Ataques: otras pestañas también llevan ahí. */
 export type Search = { q: string; /** Id de una regla, o el nombre de una del panel */ rule: string; kind: string; action: string; cc: string; isp: string; net: string; hours: string; /** Un tramo: `desde-hasta`, en milisegundos */ at: string; /** Con lo que solo se registró */ logged: string }

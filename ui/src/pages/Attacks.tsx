@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ANYTHING, FIRST, api, canEdit, flip, many, type Attack, type Block, type Count, type Search } from '../api'
+import { systemName } from '../agent'
+import { arrange, HeadCell, useDrawn, useView, ViewChips, type Head, type Pick, type View } from '../columns'
 import { download, isoDate } from '../csv'
 import { attackName, ACTIONS, ago, country, fullDate, kindName, moment, ruleName, number, plural, remaining, WHERE } from '../format'
 import { act, AgentIcons, Beside, AgentProps, RobotMark, Chip, Download, Field, FilterButton, FIXED, Flag, flagOf, FromProps, Ip, type MenuItem, menuPoint, Mono, PageTitle, Part, PickMany, PointMenu, Prop, Sheet, SideScroll, Status, Switch, TextButton, toast, useLoad, useSolo, RiskChip, WhoProps } from '../kit'
@@ -125,6 +127,7 @@ export function Attacks(p: {
   const { value: held, reload } = useLoad<{ blocks: Block[] }>('blocks', { app }, open === null)
   useDecided(reload)
   const key = JSON.stringify(query)
+  const table = useView('attacks', 'when')
 
   useEffect(() => setQ(search.q), [search.q])
   useEffect(() => {
@@ -132,6 +135,22 @@ export function Attacks(p: {
     setOpen(null)
     setPicked(new Set())
   }, [key])
+  // para ordenar o filtrar desde un encabezado hacen falta todos, no solo la primera página
+  const all = table.on && view === 'all'
+  useEffect(() => {
+    if (!all) return setOlder(null)
+    if (!value || stale || !value.more) return
+    let alive = true
+    void api<Page>('events', { ...query, all: true }).then(
+      (page) => {
+        const have = new Set(value.events.map((e) => e.id))
+        if (alive) setOlder({ ...page, events: page.events.filter((e) => !have.has(e.id)) })
+      },
+      (e: Error) => alive && toast(e.message, true),
+    )
+    return () => void (alive = false)
+  }, [all, key, !value || stale])
+  const [drawn, drawMore] = useDrawn(key + JSON.stringify([table.sort, table.only]))
   // busca al dejar de escribir
   useEffect(() => {
     if (q === search.q) return
@@ -167,7 +186,10 @@ export function Attacks(p: {
       .filter((b) => fits(b, search))
       .sort((x, y) => y.at - x.at)
       .map((b) => ({ key: `b${b.ip}/${b.at}`, at: b.at, b, e: events.find((e) => caused(e, b)) }))
-  const items = view === 'blocked' ? onlyBlocks() : value ? merge(events, more) : []
+  const raw = view === 'blocked' ? onlyBlocks() : value ? merge(events, more) : []
+  const heads = attackColumns(raw, (b) => (b && b.app !== app ? nameOf(b.app) : null))
+  const found = arrange(table, heads, raw)
+  const items = table.on ? found.slice(0, drawn) : found
 
   /** Con más páginas cargadas no se vuelve a la primera: se cambia aquí lo mismo que en el servidor. */
   const setCase = async (e: Attack, change: { closed?: boolean; note?: string; same?: boolean }, said: string) => {
@@ -267,7 +289,7 @@ export function Attacks(p: {
   }
   const save = async () => {
     const page = view === 'all' ? await api<Page>('events', { ...query, all: true }) : null
-    const list = page ? merge(page.events, page.more) : items
+    const list = arrange(table, heads, page ? merge(page.events, page.more) : raw)
     download(
       tr(`${view === 'all' ? 'ataques' : 'bloqueadas'}-${app}`, `${view === 'all' ? 'attacks' : 'blocked'}-${app}`),
       [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Tipo', 'Type'), 'CVE / CWE', 'CVSS', tr('Resultado', 'Result'), tr('Bloqueada hasta', 'Blocked until'), tr('Intentos desde el bloqueo', 'Attempts since the block'), tr('Método', 'Method'), tr('Ruta o motivo', 'Path or reason'), tr('Regla', 'Rule'), tr('Dónde', 'Where'), tr('Coincidió', 'Matched'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User'), tr('Resuelto', 'Resolved'), tr('Nota', 'Note')],
@@ -302,6 +324,13 @@ export function Attacks(p: {
   const chips = CHIPS.filter(([key]) => search[key])
   const pick = (key: Picked, value: string) => setSearch({ ...search, q, ...(key === 'hours' ? { at: '' } : key === 'at' ? { hours: FIRST.hours } : {}), [key]: value })
   const [countries, isps, nets] = [counted('cc'), counted('isp'), counted('net')]
+  /** Los filtros de la página, puestos en la columna de cada uno. */
+  const pickOf = (id: string): Pick | undefined => {
+    const by = ({ kind: 'kind', result: 'action', when: 'hours', country: 'cc', isp: 'isp', net: 'net' } as const)[id]
+    if (!by) return
+    const options = { kind: () => counted('kind'), action: () => results, hours: () => TIMES.filter(([v]) => v).map(([name]) => ({ name })), cc: () => countries, isp: () => isps, net: () => nets }[by]()
+    return { on: search[by], options, toggle: (v) => pick(by, flip(search[by], v, by !== 'hours' && v !== NOW && search[by] !== NOW)), clear: () => pick(by, '') }
+  }
 
   return (
     <>
@@ -332,8 +361,9 @@ export function Attacks(p: {
         <FilterButton count={chips.length} onClick={() => setChoosing(true)} />
         <Download disabled={!items.length} onClick={save} />
       </div>
-      {chips.length > 0 && (
+      {(chips.length > 0 || Object.keys(table.only).length > 0) && (
         <div className="mb-2 mt-3 flex flex-wrap items-center gap-1.5">
+          <ViewChips view={table} heads={heads} />
           {chips.flatMap(([key, label]) =>
             many(search[key]).map((v) => (
               <Chip key={key + v} on onClick={() => pick(key, flip(search[key], v))}>
@@ -344,10 +374,10 @@ export function Attacks(p: {
         </div>
       )}
       <div className={`transition-opacity ${stale && value && view === 'all' ? 'opacity-50' : ''}`}>
-        {items.length > 0 && <Table items={items} more={more && view === 'all'} elsewhere={(b) => (b && b.app !== app ? nameOf(b.app) : null)} onOpen={setOpen} onMenu={canEdit() ? (i, x, y) => setMenu({ i, x, y }) : undefined} picked={picked} onPick={canEdit() ? toggle : undefined} />}
-        {more && view === 'all' && (
+        {raw.length > 0 && <Table items={items} heads={heads} view={table} raw={raw} pickOf={pickOf} more={table.on ? found.length > drawn : more && view === 'all'} onOpen={setOpen} onMenu={canEdit() ? (i, x, y) => setMenu({ i, x, y }) : undefined} picked={picked} onPick={canEdit() ? toggle : undefined} />}
+        {(table.on ? found.length > drawn : more && view === 'all') && (
           <div className="mt-4 text-center">
-            <TextButton tone="accent" onClick={() => void loadMore()}>
+            <TextButton tone="accent" onClick={() => (table.on ? drawMore() : void loadMore())}>
               {tr('Ver más', 'See more')}
             </TextButton>
           </div>
@@ -371,7 +401,7 @@ export function Attacks(p: {
         </div>
       )}
       {!items.length && (
-        <Status loading={view === 'all' ? !value : !held} error={error} empty={!search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : search.action === 'blocked' && JSON.stringify(search) === JSON.stringify(FIRST) ? tr('Ningún bloqueo. Quita el filtro para ver los rechazos', 'No blocks. Remove the filter to see what was rejected') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
+        <Status loading={view === 'all' ? !value : !held} error={error} empty={raw.length ? tr('Nada coincide', 'No matches') : !search.logged && !search.action && logged > 0 ? tr('Nada detenido: solo hay registrados', 'Nothing stopped: there are only logged ones') : search.action === 'blocked' && JSON.stringify(search) === JSON.stringify(FIRST) ? tr('Ningún bloqueo. Quita el filtro para ver los rechazos', 'No blocks. Remove the filter to see what was rejected') : filtered ? tr('Nada coincide', 'No matches') : tr('Ningún ataque', 'No attacks')} />
       )}
       {open && (
         <Detail
@@ -531,7 +561,7 @@ export function byDay<T>(items: T[], at: (i: T) => number): [string, T[]][] {
   ])
 }
 
-type Column = { id: string; label: string; /** Hasta dónde crece; lo demás se corta y sale completo al pasar el cursor */ max: string; cell: (i: Item) => ReactNode; title?: (i: Item) => string | undefined }
+type Column = Head<Item> & { /** Hasta dónde crece; lo demás se corta y sale completo al pasar el cursor */ max: string; cell: (i: Item) => ReactNode; title?: (i: Item) => string | undefined }
 
 const one = ({ e, b }: Item) => (e ?? b)!
 const NONE = <span className="text-ink-4">—</span>
@@ -539,18 +569,24 @@ const NONE = <span className="text-ink-4">—</span>
 /** De día, una fila elegida queda en gris: lo azul es su casilla. */
 const CHOSEN = 'day:!bg-card'
 
-/** Un dato por columna y una línea por ataque. Se desplaza de lado; quién y qué fue quedan fijos. */
-function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { picked: ReadonlySet<string>; /** Sin ella no se puede elegir */ onPick?: (i: Item) => void; items: Item[]; /** Faltan por cargar */ more: boolean; elsewhere: (b?: Block) => string | null; onOpen: (i: Item) => void; /** Clic derecho, o la tecla de menú */ onMenu?: (i: Item, x: number, y: number) => void }) {
+const IP_HEAD: Head<Item> = { id: 'ip', label: 'IP', by: (i) => one(i).ip }
+const flawName = (i: Item) => { const f = flawOf(i); return f && (f.name ? `${f.id} · ${f.name}` : f.id) }
+
+/** Las columnas de la tabla: la IP va primero. */
+function attackColumns(items: Item[], elsewhere: (b?: Block) => string | null): Head<Item>[] {
   const known = items.some((i) => i.e?.who)
   const nets = items.some((i) => one(i).nets.length > 0)
   const flaws = items.some(flawOf)
   const all: (Column | false)[] = [
-    { id: 'kind', label: tr('Ataque', 'Attack'), max: 'max-w-[190px]', cell: (i) => <span className="font-medium day:text-ink">{attackName(one(i))}</span>, title: (i) => attackName(one(i)) },
-    flaws && { id: 'cve', label: tr('Ficha', 'Reference'), max: '', cell: (i) => { const cve = flawOf(i); return cve && <CveMark cve={cve} /> }, title: (i) => flawOf(i)?.about ?? '' },
-    { id: 'result', label: tr('Resultado', 'Result'), max: '', cell: (i) => <Result i={i} /> },
+    { id: 'kind', label: tr('Ataque', 'Attack'), by: (i) => attackName(one(i)), name: kindName, icon: (kind) => <KindIcon kind={kind} className="h-[13px] w-[13px] shrink-0" />, max: 'max-w-[190px]', cell: (i) => <span className="font-medium day:text-ink">{attackName(one(i))}</span>, title: (i) => attackName(one(i)) },
+    flaws && { id: 'cve', label: tr('Ficha', 'Reference'), by: (i) => flawOf(i)?.score, order: 'number', of: (i) => [flawName(i)], max: '', cell: (i) => { const cve = flawOf(i); return cve && <CveMark cve={cve} /> }, title: (i) => flawOf(i)?.about ?? '' },
+    { id: 'result', label: tr('Resultado', 'Result'), by: (i) => (i.b ? RESULTS[NOW] : RESULTS[i.e!.action]), name: (id) => RESULTS[id] ?? id, max: '', cell: (i) => <Result i={i} /> },
     {
       id: 'when',
       label: tr('Cuándo', 'When'),
+      by: (i) => i.at,
+      order: 'time',
+      name: (id) => TIMES.find(([v]) => v === id)?.[1] ?? id,
       max: '',
       cell: (i) => moment(i.at),
       title: (i) => fullDate(i.at),
@@ -558,6 +594,8 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
     {
       id: 'path',
       label: tr('Ruta o motivo', 'Path or reason'),
+      by: ({ e, b }) => e?.path ?? b?.detail,
+      of: ({ e }) => [e?.method],
       max: 'max-w-[340px]',
       cell: ({ e, b }) => (
         <>
@@ -576,6 +614,8 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
     known && {
       id: 'user',
       label: tr('Usuario', 'User'),
+      by: ({ e }) => e?.who?.userName ?? e?.who?.userId,
+      of: ({ e }) => [e?.who?.userName ?? e?.who?.userId],
       max: 'max-w-[190px]',
       cell: ({ e }) =>
         e?.who?.userId ? (
@@ -590,10 +630,13 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
         ),
       title: ({ e }) => e?.who?.userName ?? e?.who?.userId ?? undefined,
     },
-    known && { id: 'customer', label: tr('Cliente', 'Customer'), max: 'max-w-[170px]', cell: ({ e }) => withActions(e?.who?.customerName ?? e?.who?.customerId, <DecideAccount account={customerOf(e?.who)} />), title: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? undefined },
+    known && { id: 'customer', label: tr('Cliente', 'Customer'), by: ({ e }) => e?.who?.customerName ?? e?.who?.customerId, of: ({ e }) => [e?.who?.customerName ?? e?.who?.customerId], max: 'max-w-[170px]', cell: ({ e }) => withActions(e?.who?.customerName ?? e?.who?.customerId, <DecideAccount account={customerOf(e?.who)} />), title: ({ e }) => e?.who?.customerName ?? e?.who?.customerId ?? undefined },
     {
       id: 'country',
       label: tr('País', 'Country'),
+      by: (i) => one(i).place && country(one(i).place!.cc),
+      name: country,
+      icon: flagOf,
       max: 'max-w-[170px]',
       cell: (i) => {
         const { place } = one(i)
@@ -608,12 +651,13 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
         )
       },
     },
-    { id: 'city', label: tr('Ciudad', 'City'), max: 'max-w-[170px]', cell: (i) => one(i).place?.city || NONE, title: (i) => one(i).place?.city },
-    { id: 'isp', label: tr('Proveedor', 'Provider'), max: 'max-w-[230px]', cell: (i) => withActions(one(i).isp, <DecideProvider ip={one(i).ip} o={one(i)} />), title: (i) => one(i).isp ?? undefined },
-    nets && { id: 'net', label: tr('Red', 'Network'), max: 'max-w-[150px]', cell: (i) => (one(i).nets.length ? <span className="text-warn day:text-ink-2">{one(i).vpn ?? one(i).nets.map((n) => NET_NAMES[n]).join(', ')}</span> : NONE) },
+    { id: 'city', label: tr('Ciudad', 'City'), by: (i) => one(i).place?.city, of: (i) => [one(i).place?.city], max: 'max-w-[170px]', cell: (i) => one(i).place?.city || NONE, title: (i) => one(i).place?.city },
+    { id: 'isp', label: tr('Proveedor', 'Provider'), by: (i) => one(i).isp, max: 'max-w-[230px]', cell: (i) => withActions(one(i).isp, <DecideProvider ip={one(i).ip} o={one(i)} />), title: (i) => one(i).isp ?? undefined },
+    nets && { id: 'net', label: tr('Red', 'Network'), name: (id) => NET_NAMES[id] ?? id, max: 'max-w-[150px]', cell: (i) => (one(i).nets.length ? <span className="text-warn day:text-ink-2">{one(i).vpn ?? one(i).nets.map((n) => NET_NAMES[n]).join(', ')}</span> : NONE) },
     {
       id: 'device',
       label: tr('Equipo', 'Device'),
+      of: ({ e }) => [e?.agent && (systemName(e.agent) || tr('Otros', 'Others'))],
       max: '',
       cell: ({ e }) =>
         e?.agent ? (
@@ -625,31 +669,37 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
           NONE
         ),
     },
-    { id: 'rule', label: tr('Regla', 'Rule'), max: 'max-w-[200px]', cell: (i) => <span className="text-ink-3">{ruleName(one(i).rule)}</span>, title: (i) => ruleName(one(i).rule) },
+    { id: 'rule', label: tr('Regla', 'Rule'), by: (i) => ruleName(one(i).rule), of: (i) => [one(i).rule], name: ruleName, max: 'max-w-[200px]', cell: (i) => <span className="text-ink-3">{ruleName(one(i).rule)}</span>, title: (i) => ruleName(one(i).rule) },
   ]
-  const columns = all.filter((c) => c !== false)
+  return [IP_HEAD, ...all.filter((c) => c !== false)]
+}
+
+/** Un dato por columna y una línea por ataque. Se desplaza de lado; quién y qué fue quedan fijos. */
+function Table({ items, heads, view, raw, pickOf, more, onOpen, onMenu, picked, onPick }: { heads: Head<Item>[]; view: View; /** Sin los filtros de los encabezados */ raw: Item[]; /** Los filtros de la página */ pickOf: (id: string) => Pick | undefined; picked: ReadonlySet<string>; /** Sin ella no se puede elegir */ onPick?: (i: Item) => void; items: Item[]; /** Faltan por cargar */ more: boolean; onOpen: (i: Item) => void; /** Clic derecho, o la tecla de menú */ onMenu?: (i: Item, x: number, y: number) => void }) {
+  const columns = heads.slice(1).filter((c) => !many(view.hidden).includes(c.id)) as Column[]
+  const cell = { heads, view, rows: raw }
   const fixed = `${FIXED} pr-4 day:pl-3`
   return (
     <SideScroll className="mt-1 day:-ml-3 day:mt-3">
       <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
         <thead className="text-[12.5px] text-ink-3">
           <tr>
-            <th scope="col" className={`${fixed} border-b border-fill/[.09] py-2 font-normal`}>IP</th>
+            <HeadCell {...cell} h={IP_HEAD} stays className={`${fixed} border-b border-fill/[.09] py-2 font-normal`} />
             {columns.map((c) => (
-              <th key={c.id} scope="col" className="border-b border-fill/[.09] px-4 py-2 font-normal">{c.label}</th>
+              <HeadCell key={c.id} {...cell} h={c} pick={pickOf(c.id)} className="border-b border-fill/[.09] px-4 py-2 font-normal" />
             ))}
           </tr>
         </thead>
-        {byDay(items, (i) => i.at).map(([day, list]) => (
+        {(view.sort?.id === 'when' ? byDay(items, (i) => i.at) : [['', items] as const]).map(([day, list]) => (
           <tbody key={day}>
-            <tr>
+            {day && <tr>
               <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold day:border-0 day:text-[14px]">
                 <span className="sticky left-0 day:left-3">
                   {day}
                   <span className="pl-2 font-normal text-ink-3">{number(list.length)}{more && list.at(-1) === items.at(-1) && '+'}</span>
                 </span>
               </th>
-            </tr>
+            </tr>}
             {list.map((i) => (
               <tr
                 key={i.key}

@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { api, canEdit, flip, many, type AccountRow, type Count, type Find, type Live, type Search, type Tag, type TrafficDetail } from '../api'
+import { arrange, HeadCell, useView, type Head, type Pick } from '../columns'
 import { download, isoDate } from '../csv'
 import { deviceName, country, fullDate, kindName, millis, number, ruleName, TAGS, statusTone, tagLook, tagName } from '../format'
 import { BROWSER_NAMES, SYSTEMS } from '../agent'
@@ -51,6 +52,10 @@ const FILTERS = [
   ['slow', (v: string) => tr(`Más de ${SLOW.find(([id]) => id === v)?.[1]}`, `Over ${SLOW.find(([id]) => id === v)?.[1]}`)],
   ['session', (v: string) => SESSION.find(([id]) => id === v)?.[1] ?? v],
   ['hide', (v: string) => tr(`Sin ${v}`, `Without ${v}`)],
+  ['role', (v: string) => tr(`Rol: ${v}`, `Role: ${v}`)],
+  ['city', (v: string) => v],
+  ['asn', (v: string) => `AS${v}`],
+  ['rule', (v: string) => tr(`Regla: ${ruleName(v)}`, `Rule: ${ruleName(v)}`)],
 ] as const
 
 /** Los de `device_of`, con su dibujo. */
@@ -103,7 +108,19 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
     const since = Date.now() - 60_000
     setTimes((old) => [...(first ? [] : old), ...news.map((r) => r.at)].filter((t) => t > since))
   }, wanted)
-  const shown = list ?? []
+  const view = useView('stream', 'at')
+  const shown = useMemo(() => arrange(view, HEADS, list ?? []), [list, view.sort?.id, view.sort?.up])
+  // lo que ha pasado por aquí: con un filtro puesto, lo demás ya no está para escogerlo
+  const seen = useRef<{ app: string; by: Record<string, Map<string, string>> }>({ app, by: {} })
+  if (seen.current.app !== app) seen.current = { app, by: {} }
+  for (const r of list ?? []) {
+    if (SEEN.has(r)) break
+    SEEN.add(r)
+    for (const [id, of] of Object.entries(OPTIONS)) {
+      const [value, name] = of(r)
+      if (value) (seen.current.by[id] ??= new Map()).set(String(value), name ?? String(value))
+    }
+  }
   const [drawn, setDrawn] = useState(DRAWN)
   useEffect(() => setDrawn(DRAWN), [wanted])
   // para escoger: lo más común del día
@@ -125,7 +142,16 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
   const chips = FILTERS.filter(([key]) => wanted[key])
   const filtered = chips.length > 0
   const [choosing, setChoosing] = useState(false)
-  const columns = accounts ? COLUMNS : NO_ACCOUNTS
+  const columns = useMemo(() => (accounts ? COLUMNS : NO_ACCOUNTS).filter((c) => !many(view.hidden).includes(c.id)), [accounts, view.hidden])
+  /** Los filtros de la página, puestos en la columna de cada uno. */
+  const pickOf = (id: string): Pick | undefined => {
+    const by = COLUMN_FILTERS[id]
+    if (!by) return
+    const options = FIXED_OPTIONS[id] ?? [...(seen.current.by[id]?.keys() ?? [])]
+    return { on: wanted[by] ?? '', options: options.map((name) => ({ name })), toggle: (v) => onWanted({ ...wanted, [by]: flip(wanted[by], v, by !== 'slow') }), clear: () => onWanted({ ...wanted, [by]: '' }) }
+  }
+  const head = { heads: HEADS, view, rows: shown }
+  const named = (h: Head<Live>): Head<Live> => (['user', 'customer'].includes(h.id) ? { ...h, name: (v) => seen.current.by[h.id]?.get(v) ?? v } : h)
   const width = columns.reduce((sum, c) => sum + c.width, IP_WIDTH)
 
   return (
@@ -173,9 +199,9 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
           <table className="w-full table-fixed border-separate border-spacing-0 whitespace-nowrap text-left text-[13px]">
             <thead className="text-[12.5px] text-ink-3">
               <tr style={{ height: ROW }}>
-                <th scope="col" style={{ width: IP_WIDTH }} className={`${FIXED} border-b border-fill/[.09] px-2 py-2 font-normal`}>IP</th>
+                <HeadCell {...head} h={IP_HEAD} pick={pickOf('ip')} stays style={{ width: IP_WIDTH }} className={`${FIXED} border-b border-fill/[.09] px-2 py-2 font-normal`} />
                 {columns.map((c) => (
-                  <th key={c.id} scope="col" style={{ width: c.width }} className={`border-b border-fill/[.09] px-3 py-2 font-normal ${c.right ? 'text-right' : ''}`}>{c.label}</th>
+                  <HeadCell key={c.id} {...head} h={named(c)} pick={pickOf(c.id)} style={{ width: c.width }} className={`border-b border-fill/[.09] px-3 py-2 font-normal ${c.right ? 'text-right' : ''}`} />
                 ))}
               </tr>
             </thead>
@@ -186,7 +212,7 @@ export function Stream({ app, accounts, find, wanted, onWanted, onRoute }: {
             </tbody>
           </table>
           {/* un solo velo, y solo su opacidad: animar el fondo de cada fila ocupaba el navegador entero */}
-          {fresh.count > 0 && <i key={fresh.id} aria-hidden className="pointer-events-none absolute inset-x-0 z-10 animate-fresh bg-fill/[.13] opacity-0" style={{ top: ROW, height: ROW * Math.min(fresh.count, drawn, shown.length) }} />}
+          {fresh.count > 0 && !view.sorted && <i key={fresh.id} aria-hidden className="pointer-events-none absolute inset-x-0 z-10 animate-fresh bg-fill/[.13] opacity-0" style={{ top: ROW, height: ROW * Math.min(fresh.count, drawn, shown.length) }} />}
           </div>
         </SideScroll>
       )}
@@ -367,7 +393,7 @@ function PickUser({ app, value, onPick }: { app: string; value: string; onPick: 
   )
 }
 
-type Column = { id: string; label: string; width: number; right?: boolean; cell: (r: Live) => ReactNode; title?: (r: Live) => string | null | undefined }
+type Column = Head<Live> & { width: number; cell: (r: Live) => ReactNode; title?: (r: Live) => string | null | undefined }
 const IP_WIDTH = 240
 /** El alto de una fila, con su línea */
 const ROW = 37
@@ -380,19 +406,25 @@ const ACTIVE = ['user', 'customer', 'isp']
 
 /** Un dato por columna. Lo primero cabe sin desplazarse: qué pidió y cómo le fue. */
 const COLUMNS: Column[] = [
-  { id: 'at', label: tr('Hora', 'Time'), width: 84, cell: (r) => <span className="text-ink-3">{CLOCK.format(r.at)}</span>, title: (r) => fullDate(r.at) },
-  { id: 'route', label: tr('Solicitud', 'Request'), width: 310, cell: (r) => <span className="day:text-ink"><RouteName route={`${r.method} ${r.url}`} /></span>, title: (r) => `${r.method} ${r.url}` },
+  { id: 'at', label: tr('Hora', 'Time'), by: (r) => r.at, order: 'time', width: 84, cell: (r) => <span className="text-ink-3">{CLOCK.format(r.at)}</span>, title: (r) => fullDate(r.at) },
+  { id: 'route', label: tr('Solicitud', 'Request'), by: (r) => r.url, width: 310, cell: (r) => <span className="day:text-ink"><RouteName route={`${r.method} ${r.url}`} /></span>, title: (r) => `${r.method} ${r.url}` },
   {
     id: 'status',
     label: tr('Resp.', 'Status'),
+    by: (r) => r.status,
+    order: 'number',
+    name: (v) => (v.length > 1 ? `${v} ${CODES.find(([id]) => id === v)?.[1] ?? ''}` : `${v}xx`),
     width: 66,
     right: true,
     cell: ({ status }) => <span className={statusTone(status)}>{status ?? '—'}</span>,
   },
-  { id: 'ms', label: tr('Tardó', 'Took'), width: 80, right: true, cell: (r) => <span className="text-ink-3">{millis(r.ms)}</span> },
+  { id: 'ms', label: tr('Tardó', 'Took'), by: (r) => r.ms, order: 'number', name: (v) => tr(`Más de ${SLOW.find(([id]) => id === v)?.[1]}`, `Over ${SLOW.find(([id]) => id === v)?.[1]}`), width: 80, right: true, cell: (r) => <span className="text-ink-3">{millis(r.ms)}</span> },
   {
     id: 'tag',
     label: tr('Resultado', 'Result'),
+    by: (r) => tagName(r),
+    name: (v) => TAGS[v as Tag] ?? v,
+    icon: (v) => <i aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${RESULTS.find(([id]) => id === v)?.[1]}`} />,
     width: 150,
     cell: (r) => {
       // Tor o VPN ya lo dice su columna: aquí, qué pasó
@@ -411,6 +443,7 @@ const COLUMNS: Column[] = [
   {
     id: 'user',
     label: tr('Usuario', 'User'),
+    by: ({ who }) => who?.userName ?? who?.userId,
     width: 190,
     cell: ({ who }) =>
       who?.userId ? (
@@ -425,16 +458,33 @@ const COLUMNS: Column[] = [
       ),
     title: ({ who }) => who?.userName ?? who?.userId,
   },
-  { id: 'customer', label: tr('Cliente', 'Customer'), width: 160, cell: ({ who }) => withActions(who?.customerName ?? who?.customerId, <DecideAccount account={customerOf(who)} />), title: ({ who }) => who?.customerName ?? who?.customerId },
-  { id: 'role', label: tr('Rol', 'Role'), width: 120, cell: ({ who }) => who?.role ?? NONE, title: ({ who }) => who?.role },
-  { id: 'device', label: tr('Equipo', 'Device'), width: 88, cell: (r) => <AgentIcons agent={r.agent} /> },
-  { id: 'city', label: tr('Ciudad', 'City'), width: 160, cell: (r) => r.place?.city || NONE, title: (r) => r.place?.city },
-  { id: 'isp', label: tr('Proveedor', 'Provider'), width: 210, cell: (r) => withActions(r.isp, <DecideProvider ip={r.ip} o={r} />), title: (r) => r.isp },
-  { id: 'asn', label: 'ASN', width: 96, cell: (r) => (r.asn ? <span className="text-ink-3">AS{r.asn}</span> : NONE) },
-  { id: 'net', label: tr('Red', 'Network'), width: 120, cell: (r) => (r.nets.length ? <span className="text-warn day:text-ink-2">{r.vpn ?? r.nets.map((n) => (n === 'tor' ? 'Tor' : 'VPN')).join(', ')}</span> : NONE), title: (r) => r.vpn },
-  { id: 'rule', label: tr('Regla', 'Rule'), width: 160, cell: (r) => (r.rule ? ruleName(r.rule) : NONE), title: (r) => r.rule && ruleName(r.rule) },
-  { id: 'sample', label: tr('Coincidió', 'Matched'), width: 200, cell: (r) => (r.sample ? <Mono>{r.sample}</Mono> : NONE), title: (r) => r.sample },
+  { id: 'customer', label: tr('Cliente', 'Customer'), by: ({ who }) => who?.customerName ?? who?.customerId, width: 160, cell: ({ who }) => withActions(who?.customerName ?? who?.customerId, <DecideAccount account={customerOf(who)} />), title: ({ who }) => who?.customerName ?? who?.customerId },
+  { id: 'role', label: tr('Rol', 'Role'), by: ({ who }) => who?.role, width: 120, cell: ({ who }) => who?.role ?? NONE, title: ({ who }) => who?.role },
+  { id: 'device', label: tr('Equipo', 'Device'), name: deviceName, icon: (v) => <KindIcon kind={DEVICES.find(([id]) => id === v)?.[1] ?? 'scan'} className="h-[13px] w-[13px] shrink-0" />, width: 88, cell: (r) => <AgentIcons agent={r.agent} /> },
+  { id: 'city', label: tr('Ciudad', 'City'), by: (r) => r.place?.city, width: 160, cell: (r) => r.place?.city || NONE, title: (r) => r.place?.city },
+  { id: 'isp', label: tr('Proveedor', 'Provider'), by: (r) => r.isp, width: 210, cell: (r) => withActions(r.isp, <DecideProvider ip={r.ip} o={r} />), title: (r) => r.isp },
+  { id: 'asn', label: 'ASN', by: (r) => r.asn, order: 'number', name: (v) => `AS${v}`, width: 96, cell: (r) => (r.asn ? <span className="text-ink-3">AS{r.asn}</span> : NONE) },
+  { id: 'net', label: tr('Red', 'Network'), name: (v) => NETS.find(([id]) => id === v)?.[1] ?? v, width: 120, cell: (r) => (r.nets.length ? <span className="text-warn day:text-ink-2">{r.vpn ?? r.nets.map((n) => (n === 'tor' ? 'Tor' : 'VPN')).join(', ')}</span> : NONE), title: (r) => r.vpn },
+  { id: 'rule', label: tr('Regla', 'Rule'), by: (r) => r.rule && ruleName(r.rule), name: ruleName, width: 160, cell: (r) => (r.rule ? ruleName(r.rule) : NONE), title: (r) => r.rule && ruleName(r.rule) },
+  { id: 'sample', label: tr('Coincidió', 'Matched'), by: (r) => r.sample, width: 200, cell: (r) => (r.sample ? <Mono>{r.sample}</Mono> : NONE), title: (r) => r.sample },
 ]
+const IP_HEAD: Head<Live> = { id: 'ip', label: 'IP', by: (r) => r.ip, name: country, icon: flagOf }
+const HEADS: Head<Live>[] = [IP_HEAD, ...COLUMNS]
+/** Con qué filtro de la página se filtra cada columna. */
+const COLUMN_FILTERS: Record<string, keyof Find> = { ip: 'cc', route: 'method', status: 'reply', ms: 'slow', tag: 'tag', user: 'user', customer: 'customer', role: 'role', device: 'device', city: 'city', isp: 'isp', asn: 'asn', net: 'net', rule: 'rule' }
+const FIXED_OPTIONS: Record<string, readonly string[]> = { route: METHODS, status: [...REPLIES, ...CODES].map(([id]) => id), ms: SLOW.map(([id]) => id), tag: RESULTS.map(([id]) => id), device: DEVICES.map(([id]) => id), net: NETS.map(([id]) => id) }
+/** Las demás opciones salen de lo que va pasando: el valor, y cómo se llama. */
+const OPTIONS: Record<string, (r: Live) => [string | number | null | undefined, string?]> = {
+  ip: (r) => [r.place?.cc],
+  user: ({ who }) => [who?.userId, who?.userName ?? undefined],
+  customer: ({ who }) => [who?.customerId, who?.customerName ?? undefined],
+  role: ({ who }) => [who?.role],
+  city: (r) => [r.place?.city],
+  isp: (r) => [r.isp],
+  asn: (r) => [r.asn],
+  rule: (r) => [r.rule],
+}
+const SEEN = new WeakSet<Live>()
 const NO_ACCOUNTS = COLUMNS.filter((c) => !['user', 'customer', 'role'].includes(c.id))
 
 const Item = memo(function Item({ r, columns, onOpen, onMenu }: { r: Live; columns: Column[]; onOpen: (r: Live) => void; onMenu: (r: Live, e: MouseEvent<HTMLElement>) => void }) {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { Failure, Find, Project, TrafficDetail } from '../api'
+import { many, type Failure, type Find, type Project, type TrafficDetail } from '../api'
+import { arrange, HeadCell, useView, ViewChips, type Head } from '../columns'
 import { download, isoDate } from '../csv'
 import { deviceName, ago, country, fullDate, millis, number, percent } from '../format'
 import { barDate, CARD, Download, Field, Flag, Metrics, type Metric, Mono, PageTitle, Segmented, Status, TextButton, Title, Tops, useLoad } from '../kit'
@@ -14,17 +15,20 @@ const PERIODS = [
   [168, tr('7 días', '7 days')],
   [720, tr('30 días', '30 days')],
 ] as const
-const SORTS = [
-  ['count', tr('Más usadas', 'Most used')],
-  ['errors', tr('Con errores', 'With errors')],
-  ['ms', tr('Más lentas', 'Slowest')],
-] as const
 /** Rutas antes de «Ver las…» */
 const FEW = 10
-type Sort = (typeof SORTS)[number][0]
+type Row = TrafficDetail['routes'][number]
+const some = (n: number) => [n ? 'yes' : 'no']
+const YES_NO = { list: ['yes', 'no'], name: (id: string) => (id === 'yes' ? tr('Con errores', 'With errors') : tr('Sin errores', 'No errors')) }
+const HEADS: Head<Row>[] = [
+  { id: 'route', label: tr('Ruta', 'Route'), by: (r) => r.route.slice(r.route.indexOf(' ') + 1), of: (r) => [r.route.slice(0, r.route.indexOf(' '))], name: (m) => (m === '*' ? tr('Todos', 'All') : m) },
+  { id: 'count', label: tr('Solicitudes', 'Requests'), right: true, by: (r) => r.count, order: 'number' },
+  { id: 'bad', label: '4xx', right: true, by: (r) => r.bad, order: 'number', of: (r) => some(r.bad), ...YES_NO },
+  { id: 'errors', label: '5xx', right: true, by: (r) => r.errors, order: 'number', of: (r) => some(r.errors), ...YES_NO },
+  { id: 'ms', label: tr('Promedio', 'Average'), right: true, by: (r) => r.ms, order: 'number' },
+  { id: 'max', label: tr('Máximo', 'Maximum'), right: true, by: (r) => r.max, order: 'number' },
+]
 
-/** 4xx y 5xx */
-const failed = (r: { bad: number; errors: number }) => r.bad + r.errors
 
 /** Qué contesta la app: volumen, errores, tiempos y rutas. */
 export function TrafficPage({ project, onFind }: { project: Project; onFind: (f: Find) => void }) {
@@ -142,12 +146,16 @@ function Answers({ status, total }: { status: number[]; total: number }) {
 }
 
 function RouteTable({ app, onFind, routes, proxied }: { app: string; onFind: (f: Find) => void; routes: TrafficDetail['routes']; proxied: boolean }) {
-  const [sort, setSort] = useState<Sort>('count')
+  const view = useView('traffic', 'count')
   const [q, setQ] = useState('')
   const [all, setAll] = useState(false)
-  const found = routes
-    .filter((r) => r.route.toLowerCase().includes(q.trim().toLowerCase()) && (sort !== 'errors' || failed(r) > 0))
-    .sort((a, b) => (sort === 'errors' ? failed(b) - failed(a) : (b[sort] ?? -1) - (a[sort] ?? -1)))
+  const mine = routes.filter((r) => r.route.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => b.count - a.count)
+  const heads = proxied ? HEADS : HEADS.slice(0, 2)
+  const found = arrange(view, heads, mine)
+  const hidden = many(view.hidden)
+  const columns = heads.filter((h) => !hidden.includes(h.id))
+  /** Se miran los errores: al tocar una ruta se abren esos */
+  const errors = ['bad', 'errors'].some((id) => view.sort?.id === id || view.only[id] === 'yes')
   const shown = all ? found : found.slice(0, FEW)
   const max = Math.max(1, ...found.map((r) => r.count))
   return (
@@ -155,7 +163,6 @@ function RouteTable({ app, onFind, routes, proxied }: { app: string; onFind: (f:
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Title>{tr('Rutas', 'Routes')}</Title>
         <Field type="search" className="flex-1 !text-[14px]" placeholder={tr('Buscar', 'Search')} value={q} onChange={(e) => setQ(e.target.value)} />
-        {proxied && <Segmented small label={tr('Orden', 'Order')} options={SORTS} value={sort} onChange={setSort} />}
         <Download
           disabled={!found.length}
           onClick={() =>
@@ -167,30 +174,20 @@ function RouteTable({ app, onFind, routes, proxied }: { app: string; onFind: (f:
           }
         />
       </div>
+      {Object.keys(view.only).length > 0 && <div className="mt-3 flex flex-wrap items-center gap-1.5"><ViewChips view={view} heads={heads} /></div>}
       <div className="mt-3 overflow-x-auto">
         <table className="w-full text-[13px]">
           <thead>
             <tr className="text-right text-[12.5px] text-ink-3 [&>th]:py-2 [&>th]:pl-6 [&>th]:font-normal">
-              <th className="!pl-3 text-left">
-                {/* en celular la tabla se desplaza: así el nombre se alcanza a leer */}
-                <span className="inline-block max-sm:w-[210px]">{tr('Ruta', 'Route')}</span>
-              </th>
-              <th>{tr('Solicitudes', 'Requests')}</th>
-              {proxied && (
-                <>
-                  <th>4xx</th>
-                  <th>5xx</th>
-                  <th>{tr('Promedio', 'Average')}</th>
-                  <th>{tr('Máximo', 'Maximum')}</th>
-                </>
-              )}
+              {/* en celular la tabla se desplaza: así el nombre se alcanza a leer */}
+              {columns.map((h) => <HeadCell key={h.id} h={h} heads={heads} view={view} rows={mine} stays={h.id === 'route'} className={h.id === 'route' ? '!pl-3 text-left' : ''} inner={h.id === 'route' ? 'max-sm:mr-[170px]' : ''} />)}
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
               <tr
                 key={r.route}
-                onClick={() => onFind({ route: r.route, show: sort === 'errors' ? 'errors' : 'all' })}
+                onClick={() => onFind({ route: r.route, show: errors ? 'errors' : 'all' })}
                 className="group cursor-pointer text-right [&>td]:whitespace-nowrap transition-colors hover:bg-fill/[.03] [&>td]:h-11 [&>td]:pl-6"
               >
                 <td className="relative w-full max-w-0 truncate !pl-3 text-left" title={r.route}>
@@ -199,21 +196,17 @@ function RouteTable({ app, onFind, routes, proxied }: { app: string; onFind: (f:
                     <RouteName route={r.route} />
                   </span>
                 </td>
-                <td>{number(r.count)}</td>
-                {proxied && (
-                  <>
-                    <td className={sort === 'errors' && r.bad ? 'text-ink' : 'text-ink-3'}>{r.bad ? number(r.bad) : '—'}</td>
-                    <td className={r.errors ? 'text-warn' : 'text-ink-3'}>{r.errors ? number(r.errors) : '—'}</td>
-                    <td>{millis(r.ms)}</td>
-                    <td className="text-ink-3">{millis(r.max)}</td>
-                  </>
-                )}
+                {columns.slice(1).map(({ id }) => (
+                  <td key={id} className={id === 'bad' ? (errors && r.bad ? 'text-ink' : 'text-ink-3') : id === 'errors' ? (r.errors ? 'text-warn' : 'text-ink-3') : id === 'max' ? 'text-ink-3' : ''}>
+                    {id === 'count' ? number(r.count) : id === 'bad' ? (r.bad ? number(r.bad) : '—') : id === 'errors' ? (r.errors ? number(r.errors) : '—') : millis(id === 'ms' ? r.ms : r.max)}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {!found.length && <p className="py-4 text-[14px] text-ink-4">{sort === 'errors' ? tr('Sin errores', 'No errors') : tr('Nada', 'Nothing')}</p>}
+      {!found.length && <p className="py-4 text-[14px] text-ink-4">{tr('Nada coincide', 'No matches')}</p>}
       {found.length > FEW && (
         <div className="mt-2 text-center">
           <TextButton tone="accent" onClick={() => setAll(!all)}>

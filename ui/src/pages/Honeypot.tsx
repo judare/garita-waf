@@ -1,5 +1,6 @@
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { api, canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
+import { arrange, useDrawn, useView, ViewChips } from '../columns'
 import { download, isoDate } from '../csv'
 import { attackName, country, fullDate, kindName, number, plural } from '../format'
 import { act, AgentProps, barDate, Beside, Download, Field, FromProps, Heading, copy, Hint, IpTitle, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
@@ -13,9 +14,10 @@ import { Explain } from './Explain'
 import { HoneypotComb } from './HoneypotComb'
 import { AddDecoy, DecoySheet } from './HoneypotDecoy'
 import { HoneypotReplay, type Full } from './HoneypotReplay'
-import { HoneypotTable } from './HoneypotTable'
+import { honeypotColumns, HoneypotTable } from './HoneypotTable'
 import { HoneypotSheet } from './HoneypotSheet'
 import { Commands, Step, StepSheet } from './HoneypotStep'
+import { ScoreBox, useImpacts } from './HoneypotScore'
 import { RuleEditor, type Start } from './RuleEditor'
 
 const DAY = 86_400_000
@@ -37,14 +39,21 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
     return () => clearTimeout(id)
   }, [q])
   const [hours, setHours] = useState(0)
-  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, quiet, fit: hours !== 720, hours: hours || undefined }, open === null)
+  const view = useView('honeypot', 'when')
+  // para ordenar o filtrar hacen falta todas, no solo las últimas 200
+  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, quiet, fit: hours !== 720, hours: hours || undefined, all: view.on || undefined }, open === null && !view.on)
+  const raw = useMemo(() => d?.visits ?? [], [d])
+  const [drawn, drawMore] = useDrawn(JSON.stringify([app, word, quiet, view.sort, view.only]))
+  const byScore = view.sort?.id === 'score' || !!view.only.score
+  const impacts = useImpacts(app, useMemo(() => (byScore ? raw : raw.slice(0, drawn)), [byScore, raw, drawn]))
+  const heads = honeypotColumns(raw, (v) => impacts.of(v)?.score)
   // al buscar o filtrar, lo de arriba se queda quieto mientras llega
   const last = useRef(d)
   if (d) last.current = d
   const now = last.current
   // el panal habla de todos, no de lo filtrado
   const all = useRef<Visit[]>([])
-  if (d && !word && !quiet) all.current = d.visits
+  if (d && !word && !quiet && !view.on) all.current = d.visits
   const setMode = async (mode: string) => {
     await act('set-rule', { app, id: 'honeypot', mode }, tr('Guardado', 'Saved'))
     await Promise.all([reload(), reloadProject()])
@@ -62,7 +71,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
     download(
       tr(`honeypot-${app}`, `honeypot-${app}`),
       [tr('Empezó', 'Started'), tr('Terminó', 'Ended'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Cayó por', 'Caught by'), tr('Atacó', 'Attacked'), tr('Buscaba', 'After'), tr('Solicitudes', 'Requests'), tr('Señuelos', 'Decoys'), tr('Claves que probó', 'Passwords tried'), tr('Comandos que intentó', 'Commands it tried'), tr('Archivos', 'Files'), tr('Llaves señuelo', 'Decoy keys'), tr('Llaves usadas', 'Keys used'), tr('Segundos perdidos', 'Seconds wasted'), 'User-Agent'],
-      got.visits.map((v) => [
+      arrange(view, heads, got.visits).map((v) => [
         isoDate(v.start), isoDate(v.last), v.ip, v.place && country(v.place.cc), v.place?.city, v.isp, v.vpn ?? v.nets.join(' '), kindName(v.why), v.hostile ? tr('Sí', 'Yes') : 'No',
         goalsOf(v).map(goalName).join(', '), v.count, Object.keys(v.decoys ?? {}).join(', '), v.logins.join('\n'), v.commands.join('\n'), v.files.join('\n'), v.keys, v.used.length, Math.round(v.wasted / 1000), v.agent,
       ]),
@@ -72,7 +81,8 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
   const { total } = now
   const shown = lately(now, hours)
   const seen = now.decoys?.find((x) => x.id === decoy)
-  const list = d?.visits ?? []
+  const found = arrange(view, heads, raw)
+  const list = found.slice(0, drawn)
   return (
     <>
       {title}
@@ -106,8 +116,11 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
           <Field type="search" className="flex-1" placeholder={tr('Buscar IP, navegador, usuario probado, comando o archivo', 'Search IP, browser, username tried, command or file')} value={q} onChange={(e) => setQ(e.target.value)} />
           <Download disabled={!list.length} onClick={save} />
         </label>
-        {list.length > 0 && <HoneypotTable list={list} more={!!d?.more} onOpen={(v) => setOpen(v.id)} onMenu={(v, e) => setMenu({ ...menuPoint(e as never), v })} />}
-        {!list.length && <Status loading={!d} error={error} empty={word ? tr('Nada coincide', 'No matches') : quiet ? tr('Ninguna', 'None') : tr('Nadie ha atacado todavía', 'No one has attacked yet')} />}
+        {Object.keys(view.only).length > 0 && <div className="mb-2 mt-3 flex flex-wrap items-center gap-1.5"><ViewChips view={view} heads={heads} /></div>}
+        {byScore && impacts.left > 0 && <p role="status" className="pt-3 text-[13px] tabular-nums text-ink-3">{tr(`Calculando el score: faltan ${number(impacts.left)}`, `Working out the score: ${number(impacts.left)} to go`)}</p>}
+        {raw.length > 0 && <HoneypotTable list={list} heads={heads} view={view} raw={raw} more={!!d?.more || found.length > drawn} onOpen={(v) => setOpen(v.id)} onMenu={(v, e) => setMenu({ ...menuPoint(e as never), v })} />}
+        {!list.length && <Status loading={!d} error={error} empty={word || raw.length ? tr('Nada coincide', 'No matches') : quiet ? tr('Ninguna', 'None') : tr('Nadie ha atacado todavía', 'No one has attacked yet')} />}
+        {found.length > drawn && <div className="mt-4 text-center"><TextButton tone="accent" onClick={drawMore}>{tr('Ver más', 'See more')}</TextButton></div>}
         {d?.more && <p className="pt-4 text-[13px] text-ink-3">{tr('Son las 200 más recientes: busca para ver otras.', 'These are the latest 200: search to see others.')}</p>}
       </section>
       {menu && <VisitMenu {...menu} find={find} onStream={onStream} onOpen={() => setOpen(menu.v.id)} onClose={() => setMenu(null)} />}
@@ -231,6 +244,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
               </span>
             </button>
           )}
+          {v.requests.length > 0 && <ScoreBox v={v} />}
           {main && <div className="mb-4"><Explain e={main.e} kind={main.r.kind} safe /></div>}
           {replaying && <Replay v={v} host={host} onDetail={setStep} onClose={() => setReplaying(false)} />}
           <dl className="border-t border-fill/[.09]">

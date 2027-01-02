@@ -17,7 +17,7 @@ export type Explained = {
   /** Lo que venía en hex o base64, ya legible. Es de quien ataca: texto y nada más, nunca se corre */
   hidden: string[]
 }
-type Sent = { method: string; url: string; headers?: [string, string][]; body?: string | null; command?: string | null; kind: string; rule: string; sample: string }
+export type Sent = { method: string; url: string; headers?: [string, string][]; body?: string | null; command?: string | null; kind: string; rule: string; sample: string }
 
 /** Las que todos conocen por su nombre dicen más que su tipo. */
 const FAMOUS = ['React2Shell', 'Log4Shell', 'Text4Shell', 'Shellshock', 'Spring4Shell', 'PHP2Shell']

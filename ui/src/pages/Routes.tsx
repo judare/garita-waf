@@ -1,5 +1,6 @@
+import { arrange, HeadCell, useView, ViewChips, type Head } from '../columns'
 import { useEffect, useMemo, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
-import { canEdit } from '../api'
+import { canEdit, many } from '../api'
 import type { Access, Find, Group, Mode, Project, Route, RouteSettings, Search, Trusted } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, floodLimit, KINDS, kindName, millis, number, plural } from '../format'
@@ -327,26 +328,39 @@ const pressable = (go: () => void) => ({
   onKeyDown: (e: { key: string }) => e.key === 'Enter' && go(),
 })
 
+const ROUTE_HEADS: Head<Route>[] = [
+  { id: 'method', label: tr('Método', 'Method'), by: (r) => methodOf(r.route), of: (r) => [methodOf(r.route)], name: (m) => (m === '*' ? tr('Todos', 'All') : m) },
+  { id: 'route', label: tr('Ruta', 'Route'), by: (r) => pathOf(r.route), of: (r) => [r.settings ? 'set' : 'plain'], list: ['set', 'plain'], name: (id) => (id === 'set' ? tr('Con ajustes', 'With settings') : tr('Sin ajustes', 'Without settings')) },
+  { id: 'count', label: tr('Solicitudes', 'Requests'), right: true, by: (r) => r.count, order: 'number' },
+  { id: 'errors', label: tr('Errores', 'Errors'), right: true, by: (r) => r.errors, order: 'number', of: (r) => [r.errors ? 'yes' : 'no'], list: ['yes', 'no'], name: (id) => (id === 'yes' ? tr('Con errores', 'With errors') : tr('Sin errores', 'No errors')) },
+  { id: 'ms', label: tr('Tiempo', 'Time'), right: true, by: (r) => r.ms, order: 'number' },
+  { id: 'last', label: tr('Última vez', 'Last seen'), right: true, by: (r) => r.last, order: 'time' },
+]
+const ROUTE_WIDTHS: Record<string, string> = { method: 'w-[76px] text-left', route: 'text-left', count: 'w-[96px] text-right', errors: 'w-[78px] text-right max-sm:hidden', ms: 'w-[78px] text-right max-sm:hidden', last: 'w-[100px] text-right max-sm:hidden' }
+const WHERE_HEADS: Head<Route>[] = [
+  { id: 'where', label: tr('Dónde', 'Where'), by: (r) => pathOf(r.route), of: (r) => [isGroup(r.route) ? 'folder' : 'route'], list: ['folder', 'route'], name: (id) => (id === 'folder' ? tr('Carpetas', 'Folders') : tr('Rutas', 'Routes')) },
+  { id: 'settings', label: tr('Ajustes', 'Settings') },
+]
+
 function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; routes: Route[]; inside: string; onPick: (route: string) => void; onMenu: OnMenu }) {
   const [limit, setLimit] = useState(SHOWN)
+  const view = useView('routes', 'count')
+  const hidden = many(view.hidden)
+  const found = arrange(view, ROUTE_HEADS, routes)
   if (!routes.length) return <p className="py-6 text-[14px] text-ink-4">{tr('Sin rutas todavía', 'No routes yet')}</p>
   return (
     <>
+      {Object.keys(view.only).length > 0 && <div className="mt-3 flex flex-wrap items-center gap-1.5"><ViewChips view={view} heads={ROUTE_HEADS} /></div>}
       <table className="mt-3 w-full table-fixed border-separate border-spacing-0 text-[13px]">
         <thead>
           <tr className={HEAD}>
-            <th className="w-[68px] text-left">{tr('Método', 'Method')}</th>
-            <th className="text-left">{tr('Ruta', 'Route')}</th>
-            <th className="w-[84px] text-right">{tr('Solicitudes', 'Requests')}</th>
-            <th className="w-[72px] text-right max-sm:hidden">{tr('Errores', 'Errors')}</th>
-            <th className="w-[72px] text-right max-sm:hidden">{tr('Tiempo', 'Time')}</th>
-            <th className="w-[96px] text-right max-sm:hidden">{tr('Última vez', 'Last seen')}</th>
+            {ROUTE_HEADS.filter((h) => !hidden.includes(h.id)).map((h) => <HeadCell key={h.id} h={h} heads={ROUTE_HEADS} view={view} rows={routes} stays={h.id === 'route'} className={ROUTE_WIDTHS[h.id]!} />)}
           </tr>
         </thead>
         <tbody>
-          {routes.slice(0, limit).map((r) => (
+          {found.slice(0, limit).map((r) => (
             <tr key={r.route} className={LINE} {...pressable(() => onPick(r.route))} onContextMenu={(e) => onMenu(r.route, e)}>
-              <td className="text-[12px] text-ink-3">{methodOf(r.route) === '*' ? tr('Todos', 'All') : methodOf(r.route)}</td>
+              {!hidden.includes('method') && <td className="text-[12px] text-ink-3">{methodOf(r.route) === '*' ? tr('Todos', 'All') : methodOf(r.route)}</td>}
               <td className="truncate" title={[pathOf(r.route), formatName(formatOf(r))].filter(Boolean).join(' · ')}>
                 {formatName(formatOf(r)) && <FormatIcon kind={formatOf(r)!} className="mr-2.5 inline-block stroke-ink-4 align-[-3px]" />}
                 <Mono>{pathOf(r.route).slice(inside.length)}</Mono>
@@ -360,15 +374,16 @@ function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; ro
                   />
                 )}
               </td>
-              <td className="text-right">{number(r.count)}</td>
-              <td className={`text-right max-sm:hidden ${r.errors ? 'text-warn' : 'text-ink-4'}`}>{r.errors ? number(r.errors) : '—'}</td>
-              <td className="text-right text-ink-2 max-sm:hidden">{millis(r.ms)}</td>
-              <td className="text-right text-ink-3 max-sm:hidden">{r.last ? ago(r.last) : '—'}</td>
+              {!hidden.includes('count') && <td className="text-right">{number(r.count)}</td>}
+              {!hidden.includes('errors') && <td className={`text-right max-sm:hidden ${r.errors ? 'text-warn' : 'text-ink-4'}`}>{r.errors ? number(r.errors) : '—'}</td>}
+              {!hidden.includes('ms') && <td className="text-right text-ink-2 max-sm:hidden">{millis(r.ms)}</td>}
+              {!hidden.includes('last') && <td className="text-right text-ink-3 max-sm:hidden">{r.last ? ago(r.last) : '—'}</td>}
             </tr>
           ))}
         </tbody>
       </table>
-      {routes.length > limit && (
+      {!found.length && <p className="py-6 text-[14px] text-ink-4">{tr('Nada coincide', 'No matches')}</p>}
+      {found.length > limit && (
         <div className="mt-3 text-center">
           <TextButton tone="accent" onClick={() => setLimit(limit + 200)}>
             {tr('Ver más', 'See more')}
@@ -381,18 +396,18 @@ function Table({ people, routes, inside, onPick, onMenu }: { people: Group[]; ro
 
 /** Solo lo que tiene ajustes: dónde y cuáles. */
 function SettingsTable({ people, routes, onPick, onMenu }: { people: Group[]; routes: Route[]; onPick: (route: string) => void; onMenu: OnMenu }) {
+  const view = useView('settings')
   if (!routes.length) return <p className="py-6 text-[14px] text-ink-4">{tr('Nada con ajustes propios', 'Nothing with its own settings')}</p>
   return (
     <table className="mt-4 w-full table-fixed border-separate border-spacing-0 text-[13px]">
       <thead>
         <tr className={HEAD}>
-          <th className="w-[34%] text-left">{tr('Dónde', 'Where')}</th>
-          <th className="text-left">{tr('Ajustes', 'Settings')}</th>
+          <HeadCell h={WHERE_HEADS[0]!} heads={WHERE_HEADS} view={view} rows={routes} stays className="w-[34%] text-left" />
+          <th className="text-left">{WHERE_HEADS[1]!.label}</th>
         </tr>
       </thead>
       <tbody>
-        {routes
-          .toSorted((a, b) => pathOf(a.route).localeCompare(pathOf(b.route)))
+        {arrange(view, WHERE_HEADS, routes.toSorted((a, b) => pathOf(a.route).localeCompare(pathOf(b.route))))
           .map((r) => (
             <tr key={r.route} className={`${LINE} align-top`} {...pressable(() => onPick(r.route))} onContextMenu={(e) => onMenu(r.route, e)}>
               <td className="break-words pr-6">
