@@ -195,11 +195,11 @@ function Visitor({ v, onOpen, onMenu }: { v: Visit; onOpen: () => void; onMenu: 
 }
 
 /** Lo que hizo, en una frase. */
-function told(v: Visit) {
+function told(v: Visit, /** La tarjeta no lo dice ya */ sought: boolean) {
   const goals = goalsOf(v).map(goalName).map((g) => g[0]!.toLowerCase() + g.slice(1))
   const what = goals.length ? tr(`Buscaba ${goals.join(', ')}.`, `It was after ${goals.join(', ')}.`) : tr('No pidió nada en particular.', 'It asked for nothing in particular.')
   const time = tr(`Hizo ${plural(v.count, 'solicitud', 'solicitudes')} en ${lasted(v.last - v.start)}, y esperó ${lasted(v.wasted)} por respuestas falsas.`, `It made ${plural(v.count, 'request', 'requests')} in ${lasted(v.last - v.start)}, and waited ${lasted(v.wasted)} for fake answers.`)
-  return `${what} ${time}`
+  return sought ? `${what} ${time}` : time
 }
 
 /** La reconstrucción de una visita, sola en la pantalla. */
@@ -242,7 +242,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
       title={
         <>
           <h2 ref={title} className="text-[20px] font-bold tracking-[-0.02em]">{v ? v.ip || tr('IP oculta', 'Hidden IP') : 'Honeypot'}</h2>
-          {v && <p className="pt-1 text-[13.5px] leading-5 text-ink-2">{told(v)}</p>}
+          {v && <p className="pt-1 text-[13.5px] leading-5 text-ink-2">{told(v, !main?.e.wanted.length)}</p>}
         </>
       }
     >
@@ -262,13 +262,12 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
             </div>
           )}
           {v.requests.length > 0 && (
-            <button type="button" onClick={() => setReplaying(true)} className="group mb-4 flex h-[72px] w-full items-center gap-3.5 rounded-[18px] bg-cover bg-center px-4 text-left text-white" style={{ backgroundImage: `url(${night})` }}>
-              <span ref={lensed} className="glass relative grid h-10 w-10 shrink-0 place-items-center rounded-full transition-transform group-hover:scale-105">
-                <svg viewBox="0 0 24 24" aria-hidden className="ml-0.5 h-[18px] w-[18px] fill-current"><path d="M7 4.500v15l12.500-7.500z" /></svg>
+            <button type="button" onClick={() => setReplaying(true)} className="group mb-3 flex h-14 w-full items-center gap-3.5 rounded-[18px] bg-cover bg-center px-4 text-left text-white" style={{ backgroundImage: `url(${night})` }}>
+              <span ref={lensed} className="glass relative grid h-9 w-9 shrink-0 place-items-center rounded-full transition-transform group-hover:scale-105">
+                <svg viewBox="0 0 24 24" aria-hidden className="ml-0.5 h-4 w-4 fill-current"><path d="M7 4.500v15l12.500-7.500z" /></svg>
               </span>
               <span className="min-w-0">
                 <span className="block text-[15px] font-semibold leading-5">{tr('Reproducir reconstrucción', 'Play the replay')}</span>
-                <span className="block truncate text-[13px] leading-5 text-white/75">{tr('Lo que hizo, paso a paso, como lo vio', 'What it did, step by step, as it saw it')}</span>
               </span>
             </button>
           )}

@@ -22,55 +22,70 @@ export function CveMark({ cve, link, className = '' }: { cve: Cve; link?: boolea
 }
 const decimal = (n: number) => n.toLocaleString(LOCALE, { minimumFractionDigits: 1 })
 
-/** Qué intentaba, antes de todo lo técnico. */
+const USED = tr('Se usa en ataques reales.', 'It is used in real attacks.')
+const MORE = <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5 fill-none stroke-current stroke-[1.6]"><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+const FEW = 3
+/** `GitHub` y `AWS` se quedan como están */
+const small = (s: string) => s.replace(/^[A-ZÁÉÍÓÚ][a-záéíóúñ]*(?![A-Za-z])/, (w) => w.toLowerCase())
+
+/** Lo que buscaba en una frase: lo primero, y cuántas cosas más. */
+function after(wanted: string[]) {
+  const some = wanted.length > FEW + 1 ? wanted.slice(0, FEW) : wanted
+  const rest = wanted.length - some.length
+  const list = [...some.map(small), ...(rest ? [tr(`${rest} cosas más`, `${rest} more things`)] : [])]
+  const said = list.length > 1 ? `${list.slice(0, -1).join(', ')} ${tr('y', 'and')} ${list.at(-1)}` : list[0]
+  return tr(`Buscaba ${said}.`, `It was after ${said}.`)
+}
+
+/** Qué intentaba: el nombre, qué tan grave es y una frase. Lo demás, al abrirlo. */
 export function Explain({ e, kind, safe, titled }: { e: Explained; kind: string; /** Lo contestó el honeypot: nada llegó a la app */ safe?: boolean; /** El nombre ya es el título de la hoja */ titled?: boolean }) {
+  const { cve, how, wanted, hidden } = e
+  const first = wanted.length ? after(wanted) : how
+  const score = cve && cve.score !== null && (
+    <span className={`shrink-0 text-[13px] font-semibold ${gravity(cve.score).tone}`} title={tr('Calificación CVSS, de 0 a 10', 'CVSS score, from 0 to 10')}>{gravity(cve.score).said} {decimal(cve.score)}</span>
+  )
+  const more = (wanted.length > 0 && !!how) || wanted.length > FEW + 1 || hidden.length > 0
+  const link = cve && (
+    <a href={cveUrl(cve.id)} {...LINK} title={tr('Ver la ficha oficial', 'See the official page')} className="inline-flex min-h-7 items-center gap-1.5 text-[12.5px] max-sm:order-last max-sm:basis-full text-ink-3 transition-colors hover:text-ink">{cve.id}{OUT}</a>
+  )
   return (
-    <section aria-label={tr('Qué intentaba', 'What it tried to do')} className="rounded-[14px] soft bg-bad/[.09] px-4 py-3.5 text-[13.5px] leading-5">
-      {!titled && (
-        <h4 className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <KindIcon kind={kind || 'rce'} className="h-[17px] w-[17px] shrink-0 text-bad" />
-          <span className="text-[15px] font-semibold">{e.name}</span>
-        </h4>
-      )}
-      {e.cve && (
-        <p className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-ink-3 ${titled ? '' : 'pt-1.5'}`}>
-          <span className="font-medium text-ink">{e.cve.id}</span>
-          {e.cve.name !== e.name && <span>{e.cve.name}</span>}
-          {e.cve.score !== null && (
-            <span className="inline-flex items-center gap-1" title={tr('Calificación CVSS, de 0 a 10', 'CVSS score, from 0 to 10')}>
-              <b className={`font-semibold ${gravity(e.cve.score).tone}`}>{gravity(e.cve.score).said} {decimal(e.cve.score)}</b>{tr('de 10', 'out of 10')}
-            </span>
-          )}
-          {e.cve.used && <span title={tr('La CISA de Estados Unidos la tiene en su lista de fallas explotadas', 'The US CISA lists it among its exploited flaws')}>{tr('Se usa en ataques reales', 'Used in real attacks')}</span>}
-        </p>
-      )}
-      {e.how && <p className={`text-ink-2 ${titled && !e.cve ? '' : 'pt-1.5'}`}>{e.how}</p>}
-      {e.cve && (
-        <a href={cveUrl(e.cve.id)} {...LINK} className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-full bg-fill/[.09] px-3.5 text-[13px] font-medium transition-colors hover:bg-fill/[.14]">
-          {tr('Ver la ficha oficial', 'See the official page')}{OUT}
-        </a>
-      )}
-      {e.wanted.length > 0 && (
-        <>
-          <p className="pt-3 text-[12.5px] text-ink-3">{tr('Qué buscaba', 'What it was after')}</p>
-          <ul className="grid gap-x-5 pt-1 sm:grid-cols-2">
-            {e.wanted.map((w) => (
-              <li key={w} className="flex gap-2 py-0.5"><i aria-hidden className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-bad" />{w}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      {e.hidden.length > 0 && (
-        <details className="group/code pt-3">
-          <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 font-medium text-accent [&::-webkit-details-marker]:hidden">
-            {tr('Ver el código que traía escondido', 'See the code it was hiding')}
-            <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5 fill-none stroke-current stroke-[1.6] transition-transform group-open/code:rotate-90"><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    <section aria-label={tr('Qué intentaba', 'What it tried to do')} className="rounded-[14px] bg-fill/[.05] px-4 pb-2.5 pt-3.5 text-[13.5px] leading-5">
+      <div className="flex flex-wrap items-center gap-x-2">
+        {!titled && <KindIcon kind={kind || 'rce'} className="h-[17px] w-[17px] shrink-0 text-bad" />}
+        <h4 className={`min-w-0 flex-1 truncate font-semibold ${titled ? 'text-[13.5px]' : 'text-[15px]'}`}>{titled ? (cve?.name !== e.name && cve?.name) || tr('Qué intentaba', 'What it tried to do') : e.name}</h4>
+        {link}
+        {score}
+      </div>
+      {first && <p className="pt-1 text-ink-2">{first}</p>}
+      {more ? (
+        <details className="group/more">
+          <summary className="flex min-h-7 w-fit cursor-pointer list-none items-center gap-1 pt-1 text-[13px] font-medium text-accent [&::-webkit-details-marker]:hidden">
+            {tr('Ver detalle', 'See details')}
+            <span className="transition-transform group-open/more:rotate-90">{MORE}</span>
           </summary>
-          <pre className="mt-1.5 max-h-[300px] overflow-auto whitespace-pre-wrap break-all rounded-[10px] bg-well px-3.5 py-3 font-mono text-[12px] leading-[18px] text-ink-2">{e.hidden.join('\n\n')}</pre>
-          <div className="-ml-2.5"><TextButton onClick={() => copy(e.hidden.join('\n\n'))}>{tr('Copiar', 'Copy')}</TextButton></div>
+          <div className="space-y-3 pb-1.5 pt-2">
+            {wanted.length > 0 && how && <p className="text-ink-2">{how}{cve?.used && ` ${USED}`}</p>}
+            {wanted.length > FEW + 1 && (
+              <ul className="grid gap-x-5 border-t border-fill/[.09] pt-2.5 sm:grid-cols-2">
+                {wanted.map((w) => <li key={w} className="py-0.5">{w}</li>)}
+              </ul>
+            )}
+            {hidden.length > 0 && (
+              <details className="group/code border-t border-fill/[.09] pt-2">
+                <summary className="flex min-h-7 w-fit cursor-pointer list-none items-center gap-1 text-[13px] font-medium text-accent [&::-webkit-details-marker]:hidden">
+                  {tr('El código que traía escondido', 'The code it was hiding')}
+                  <span className="transition-transform group-open/code:rotate-90">{MORE}</span>
+                </summary>
+                <pre className="mt-1.5 max-h-[300px] overflow-auto whitespace-pre-wrap break-all rounded-[10px] bg-well px-3.5 py-3 font-mono text-[12px] leading-[18px] text-ink-2">{hidden.join('\n\n')}</pre>
+                <div className="-ml-2.5"><TextButton onClick={() => copy(hidden.join('\n\n'))}>{tr('Copiar', 'Copy')}</TextButton></div>
+              </details>
+            )}
+            {safe && <p className="flex items-center gap-1.5 border-t border-fill/[.09] pt-2.5 text-[12.5px] text-ink-3"><i aria-hidden className="h-1.5 w-1.5 rounded-full bg-good" />{tr('No llegó a tu app: le contestó el honeypot', 'It did not reach your app: the honeypot answered')}</p>}
+          </div>
         </details>
+      ) : (
+        cve?.used && <p className="pt-1 text-ink-3">{USED}</p>
       )}
-      {safe && <p className="flex items-center gap-1.5 pt-3 text-[12.5px] text-ink-2"><i aria-hidden className="h-1.5 w-1.5 rounded-full bg-good" />{tr('No llegó a tu app: le contestó el honeypot', 'It did not reach your app: the honeypot answered')}</p>}
     </section>
   )
 }
