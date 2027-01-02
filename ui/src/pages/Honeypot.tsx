@@ -2,8 +2,8 @@ import { useMemo, useEffect, useRef, useState, type MouseEvent, type ReactNode }
 import { api, canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, attackName, country, fullDate, kindName, number, plural } from '../format'
-import { act, AgentProps, barDate, Beside, CARD, Download, Field, Flag, FromProps, Heading, copy, Hint, Ip, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
-import { aiName, conditionsFrom, goalName, GOALS, goalsOf, lasted, replyName, type Asked, type Visit, type Visits } from '../honeypot'
+import { act, AgentProps, barDate, Beside, Download, Field, Flag, FromProps, Heading, copy, Hint, Ip, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
+import { aiName, conditionsFrom, goalName, goalsOf, lasted, replyName, type Asked, type Visit, type Visits } from '../honeypot'
 import { askProvider, Decide, DecideProvider, useIp } from '../decide'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
@@ -25,7 +25,6 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
   const app = p.id
   const [q, setQ] = useState('')
   const [word, setWord] = useState('')
-  const [goal, setGoal] = useState('')
   const [quiet, setQuiet] = useState(false)
   const [open, setOpen] = useState<string | null>(first)
   const [decoy, setDecoy] = useState<string | null>(null)
@@ -37,19 +36,19 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
     const id = setTimeout(() => setWord(q.trim()), 300)
     return () => clearTimeout(id)
   }, [q])
-  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, goal, quiet, fit: true }, open === null)
+  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, quiet, fit: true }, open === null)
   // al buscar o filtrar, lo de arriba se queda quieto mientras llega
   const last = useRef(d)
   if (d) last.current = d
   const now = last.current
   // el panal habla de todos, no de lo filtrado
   const all = useRef<Visit[]>([])
-  if (d && !word && !goal && !quiet) all.current = d.visits
+  if (d && !word && !quiet) all.current = d.visits
   const setMode = async (mode: string) => {
     await act('set-rule', { app, id: 'honeypot', mode }, tr('Guardado', 'Saved'))
     await Promise.all([reload(), reloadProject()])
   }
-  const title = <PageTitle right={<TextButton tone="accent" onClick={() => setSetting(true)}>{tr('Rutas y ajustes', 'Routes and settings')}</TextButton>}>Honeypot</PageTitle>
+  const title = <PageTitle right={<span className="flex items-center gap-4">{now && !now.on && <span className="text-[14px] text-ink-3">{tr('Apagado', 'Off')}</span>}<TextButton tone="accent" onClick={() => setSetting(true)}>{tr('Rutas y ajustes', 'Routes and settings')}</TextButton></span>}>Honeypot</PageTitle>
   if (!now)
     return (
       <>
@@ -58,7 +57,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
       </>
     )
   const save = async () => {
-    const got = await api<Visits>('honeypot', { app, q: word, goal, quiet, all: true })
+    const got = await api<Visits>('honeypot', { app, q: word, quiet, all: true })
     download(
       tr(`honeypot-${app}`, `honeypot-${app}`),
       [tr('Empezó', 'Started'), tr('Terminó', 'Ended'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Cayó por', 'Caught by'), tr('Atacó', 'Attacked'), tr('Buscaba', 'After'), tr('Solicitudes', 'Requests'), tr('Señuelos', 'Decoys'), tr('Claves que probó', 'Passwords tried'), tr('Comandos que intentó', 'Commands it tried'), tr('Archivos', 'Files'), tr('Llaves señuelo', 'Decoy keys'), tr('Llaves usadas', 'Keys used'), tr('Segundos perdidos', 'Seconds wasted'), 'User-Agent'],
@@ -71,19 +70,16 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
   }
   const { total } = now
   const seen = now.decoys?.find((x) => x.id === decoy)
-  const pick = (id: string) => (setQuiet(false), setGoal(goal === id ? '' : id))
   const list = d?.visits ?? []
   return (
     <>
       {title}
-      {now.decoys && (
-        <div className="mb-12 mt-8">
-          <HoneypotComb total={total} decoys={now.decoys} visits={all.current} onOpen={setOpen} onPick={setDecoy} onAdd={() => setAdding(true)} />
-        </div>
-      )}
-      <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Metrics label={periodOf(now)} list={metricsOf(now)} />
-        <Goals goals={now.goals} on={goal} onPick={pick} onSettings={() => setSetting(true)} routes={now.routes?.length ?? 0} active={now.on} />
+      <div className="mt-6">
+        {now.decoys ? (
+          <HoneypotComb total={total} decoys={now.decoys} visits={all.current} chart={metricsOf(now)[0]!} facts={metricsOf(now).slice(1)} period={periodOf(now)} onPick={setDecoy} onAdd={() => setAdding(true)} />
+        ) : (
+          <Metrics label={periodOf(now)} list={metricsOf(now)} />
+        )}
       </div>
 
       <section className="mt-12">
@@ -97,7 +93,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
             label={tr('Cuáles', 'Which')}
             options={[['bad', tr(`Atacaron ${number(total.visits)}`, `Attacked ${number(total.visits)}`)], ['quiet', tr(`No han atacado ${number(total.quiet)}`, `Have not attacked ${number(total.quiet)}`)]]}
             value={quiet ? 'quiet' : 'bad'}
-            onChange={(v) => (setGoal(''), setQuiet(v === 'quiet'))}
+            onChange={(v) => setQuiet(v === 'quiet')}
           />
         </div>
         <label className="mt-3 flex items-center gap-2">
@@ -106,13 +102,12 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
             <path d="m10.5 10.5 3 3" strokeLinecap="round" />
           </svg>
           <Field type="search" className="flex-1" placeholder={tr('Buscar IP, navegador, usuario probado, comando o archivo', 'Search IP, browser, username tried, command or file')} value={q} onChange={(e) => setQ(e.target.value)} />
-          {goal && <TextButton onClick={() => setGoal('')}>{goalName(goal)} ×</TextButton>}
           <Download disabled={!list.length} onClick={save} />
         </label>
         <div className="mt-3">
           {list.map((v) => <Visitor key={v.id} v={v} onOpen={() => setOpen(v.id)} onMenu={(e) => setMenu({ ...menuPoint(e as never), v })} />)}
         </div>
-        {!list.length && <Status loading={!d} error={error} empty={word || goal ? tr('Nada coincide', 'No matches') : quiet ? tr('Ninguna', 'None') : tr('Nadie ha atacado todavía', 'No one has attacked yet')} />}
+        {!list.length && <Status loading={!d} error={error} empty={word ? tr('Nada coincide', 'No matches') : quiet ? tr('Ninguna', 'None') : tr('Nadie ha atacado todavía', 'No one has attacked yet')} />}
         {d?.more && <p className="pt-4 text-[13px] text-ink-3">{tr('Son las 200 más recientes: busca para ver otras.', 'These are the latest 200: search to see others.')}</p>}
       </section>
       {menu && <VisitMenu {...menu} find={find} onStream={onStream} onOpen={() => setOpen(menu.v.id)} onClose={() => setMenu(null)} />}
@@ -140,38 +135,6 @@ function metricsOf(v: Visits): Metric[] {
     { id: 'wasted', label: tr('Tiempo perdido', 'Time wasted'), value: lasted(sum(2)), detail: tr('de los atacantes', 'by attackers'), bars: bars(2, lasted), when, color: 'bg-warn' },
     { id: 'keys', label: tr('Llaves señuelo', 'Decoy keys'), value: number(sum(3)), detail: used ? plural(used, tr('usada después', 'used later'), tr('usadas después', 'used later')) : tr('ninguna usada', 'none used'), bars: bars(3), when, color: 'bg-accent' },
   ]
-}
-
-/** Qué buscan, de lo más a lo menos; al tocar uno, la lista queda en esos. */
-function Goals(p: { goals: Record<string, number>; on: string; onPick: (id: string) => void; onSettings: () => void; routes: number; active: boolean }) {
-  const rows = Object.keys(GOALS).filter((g) => p.goals[g]).sort((a, b) => p.goals[b]! - p.goals[a]!)
-  const max = Math.max(1, ...rows.map((g) => p.goals[g]!))
-  return (
-    <section aria-label={tr('Qué buscan', 'What they are after')} className={`${CARD} flex min-w-0 flex-col`}>
-      <div className="px-5 pb-3 pt-4">
-        <span className="flex items-center gap-2 text-[17px] font-semibold leading-6 tracking-[-0.01em]">
-          {tr('Qué buscan', 'What they are after')}
-        </span>
-      </div>
-      <ul className="space-y-1 px-3 pb-3">
-        {rows.map((g) => (
-          <li key={g}>
-            <button type="button" aria-pressed={p.on === g} onClick={() => p.onPick(g)} className={`relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-[8px] px-2.5 text-left text-[13.5px] transition-colors hover:bg-fill/[.03] ${p.on === g ? 'font-semibold text-accent' : ''}`}>
-              <span aria-hidden className={`absolute inset-y-0 left-0 rounded-[8px] ${p.on === g ? 'soft bg-accent/15' : 'bg-fill/[.07]'}`} style={{ width: `${(p.goals[g]! / max) * 100}%` }} />
-              <span className="relative min-w-0 flex-1 truncate">{goalName(g)}</span>
-              <span className="relative text-[13px] tabular-nums text-ink-3">{number(p.goals[g]!)}</span>
-            </button>
-          </li>
-        ))}
-        {!rows.length && <li className="px-2.5 py-1 text-[13.5px] leading-5 text-ink-4">{tr('Nada todavía', 'Nothing yet')}</li>}
-      </ul>
-      <button type="button" onClick={p.onSettings} className="mt-auto flex items-center gap-2 border-t border-fill/[.09] px-5 py-3 text-left text-[13px] transition-colors hover:bg-fill/[.03]">
-        <i aria-hidden className={`h-1.5 w-1.5 rounded-full ${p.active ? 'bg-good' : 'bg-fill/25'}`} />
-        <span className="flex-1 text-ink-3">{p.active ? tr('Prendido', 'On') : tr('Apagado', 'Off')}</span>
-        <span className="font-medium text-accent">{p.routes ? plural(p.routes, tr('ruta tuya', 'route of yours'), tr('rutas tuyas', 'routes of yours')) : tr('Quién entra', 'Who goes in')}</span>
-      </button>
-    </section>
-  )
 }
 
 /** Clic derecho en una visita. */

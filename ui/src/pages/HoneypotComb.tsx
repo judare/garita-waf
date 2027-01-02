@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ago, number, plural } from '../format'
+import { number, plural } from '../format'
 import { DECOYS, type Visit, type Visits } from '../honeypot'
 import { TECH } from '../honeypotTech'
 import { canEdit } from '../api'
-import { Flag } from '../kit'
+import { CARD, type Metric } from '../kit'
 import { tr } from '../lang'
 
 /** Filas del panal: 22 celdas, para los 21 señuelos */
@@ -18,20 +18,60 @@ export const HEX = Array.from({ length: 6 }, (_, i) => `${Math.cos((Math.PI / 3)
 /** Cuántos `+` a lo más: con uno basta, varios dicen que hay de dónde */
 const MORE = 4
 
-/** `38 h 12 min`: con un poco más de detalle que `lasted`, que aquí es la cifra grande */
-function spent(ms: number): [string, string][] {
-  const min = Math.floor(ms / 60_000)
-  if (min < 1) return [[String(Math.round(ms / 1000)), 's']]
-  return min < 60 ? [[String(min), 'min']] : min < 6000 ? [[String(Math.floor(min / 60)), 'h'], [String(min % 60), 'min']] : [[number(Math.floor(min / 60)), 'h']]
+/** Una línea suave por los puntos, sin pasarse de ellos. */
+function curve(ys: number[]) {
+  const step = 100 / Math.max(1, ys.length - 1)
+  return ys.map((y, i) => (i ? `C${(i - 0.5) * step} ${ys[i - 1]} ${(i - 0.5) * step} ${y} ${i * step} ${y}` : `M0 ${y}`)).join('')
+}
+
+/** Cuántos por día; al pasar por encima, el número grande es el de ese día. */
+function Line({ of, at, onAt }: { of: Metric; at: number | null; onAt: (i: number | null) => void }) {
+  const max = Math.max(1, ...of.bars.map((b) => b.value))
+  const ys = of.bars.map((b) => 96 - (b.value / max) * 90)
+  const path = curve(ys)
+  const i = at ?? ys.length - 1
+  const left = `${(i / Math.max(1, ys.length - 1)) * 100}%`
+  return (
+    <div>
+      <div
+        role="img"
+        aria-label={`${of.label}: ${of.value}`}
+        className="relative h-[150px] touch-pan-y text-bad"
+        onPointerMove={(e) => {
+          const box = e.currentTarget.getBoundingClientRect()
+          onAt(Math.max(0, Math.min(ys.length - 1, Math.round(((e.clientX - box.left) / box.width) * (ys.length - 1)))))
+        }}
+        onPointerLeave={() => onAt(null)}
+      >
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden className="absolute inset-0 h-full w-full overflow-visible">
+          <defs>
+            <linearGradient id="comb-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="currentColor" stopOpacity=".16" />
+              <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <path d={`${path}L100 100L0 100Z`} fill="url(#comb-area)" />
+          <path d={path} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        </svg>
+        {at !== null && <i aria-hidden className="absolute inset-y-0 w-px bg-fill/20" style={{ left }} />}
+        <i aria-hidden className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-bad" style={{ left, top: `${ys[i]}%` }} />
+      </div>
+      <p className="flex justify-between pt-2 text-[12.5px] leading-5 text-ink-4">
+        <span>{of.when(0)}</span>
+        <span>{tr('ahora', 'now')}</span>
+      </p>
+    </div>
+  )
 }
 
 /** Lo que ha atrapado: cada celda es un señuelo prendido, y toma color cuando alguien cae en él. En el borde, dónde agregar los apagados. */
-export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; onOpen: (id: string) => void; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
+export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, facts, period }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; chart: Metric; facts: Metric[]; period: string; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
   const cells = useMemo(() => decoys.filter((d) => TECH[d.id] && d.on).sort((a, b) => b.count - a.count).slice(0, INWARD.length), [decoys])
   // caben todos, prendidos y apagados
   const more = canEdit() ? Math.min(MORE, decoys.filter((d) => TECH[d.id] && !d.on).length, INWARD.length - cells.length) : 0
   const [over, setOver] = useState<string | null>(null)
   const recent = useMemo(() => visits.filter((v) => v.hostile && Object.keys(v.decoys ?? {}).some((id) => TECH[id])).sort((a, b) => b.last - a.last).slice(0, 6), [visits])
+  const [at, setAt] = useState<number | null>(null)
   const [turn, setTurn] = useState(0)
   useEffect(() => {
     if (recent.length < 2 || over) return
@@ -41,61 +81,36 @@ export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: P
   const last = recent[turn % recent.length]
   const fell = last ? soughtBy(last) : []
   const seen = cells.find((c) => c.id === over)
-  const facts: [number, string, boolean?][] = [
-    [total.keys, total.keys === 1 ? tr('llave señuelo entregada', 'decoy key given') : tr('llaves señuelo entregadas', 'decoy keys given')],
-    [total.used, total.used === 1 ? tr('usada después', 'used later') : tr('usadas después', 'used later'), true],
-    [total.ai ?? 0, total.ai === 1 ? tr('parece una IA', 'looks like an AI') : tr('parecen IA', 'look like AIs')],
-  ]
+  const bar = at === null ? undefined : chart.bars[at]
+  const [label, big, below] = seen
+    ? [DECOYS[seen.id]?.[0], number(seen.count), seen.count === 1 ? tr('atacante cayó aquí', 'attacker fell for it') : tr('atacantes cayeron aquí', 'attackers fell for it')]
+    : [chart.label, bar ? bar.text : chart.value, bar ? chart.when(at!) : period]
 
   return (
-    <section aria-label={tr('Lo que ha atrapado', 'What it has caught')} className="grid items-center gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-      <div className="min-w-0">
-        {/* al señalar una celda, habla de ella */}
-        <div key={over ?? ''} className="min-h-[148px] animate-page max-sm:min-h-[120px]">
-          {seen ? (
-            <>
-              <p className="text-[64px] font-bold leading-[72px] tracking-[-0.045em] tabular-nums max-sm:text-[48px] max-sm:leading-[56px]">{number(seen.count)}</p>
-              <p className="pt-1 text-[19px] leading-7 text-ink-2 max-sm:text-[16px]">
-                {seen.count === 1 ? tr('cayó en ', 'fell for ') : tr('cayeron en ', 'fell for ')}
-                <b className="font-semibold text-ink">{DECOYS[seen.id]?.[0]}</b>
-              </p>
-              <p className="truncate text-[14px] leading-6 text-ink-3">{DECOYS[seen.id]?.[1]}</p>
-            </>
-          ) : !total.visits ? (
-            <p className="max-w-[9em] text-[44px] font-bold leading-[50px] tracking-[-0.035em] max-sm:text-[34px] max-sm:leading-10">{tr('Nadie ha caído todavía', 'No one has fallen for it yet')}</p>
-          ) : (
-            <>
-              <p className="whitespace-nowrap text-[64px] font-bold leading-[72px] tracking-[-0.045em] tabular-nums max-sm:text-[48px] max-sm:leading-[56px]">
-                {spent(total.wasted).map(([n, unit]) => (
-                  <span key={unit} className="mr-3 last:mr-0">{n}<span className="pl-1 text-[.5em] font-semibold tracking-[-0.02em] text-ink-3">{unit}</span></span>
-                ))}
-              </p>
-              <p className="pt-1 text-[19px] leading-7 text-ink-2 max-sm:text-[16px]">
-                {tr('les hizo perder a ', 'wasted for ')}<b className="font-semibold text-ink">{plural(total.visits, tr('atacante', 'attacker'), tr('atacantes', 'attackers'))}</b>
-              </p>
-            </>
-          )}
+    <section aria-label={tr('Lo que ha atrapado', 'What it has caught')} className={`${CARD} grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]`}>
+      <div className="flex min-w-0 flex-col px-7 pb-6 pt-6 max-sm:px-5">
+        {/* al señalar una celda o una barra, habla de ella */}
+        <p className="truncate text-[14px] font-medium leading-5 text-ink-2">{label}</p>
+        <p className="text-[56px] font-bold leading-[64px] tracking-[-0.045em] tabular-nums max-sm:text-[44px] max-sm:leading-[52px]">{big}</p>
+        <p className="truncate text-[13.5px] leading-5 text-ink-3">{below}</p>
+        <div className="mt-auto pt-6">
+          <Line of={chart} at={at} onAt={setAt} />
         </div>
-        <dl className="mt-6 flex flex-wrap gap-x-9 gap-y-4">
-          {facts.filter(([n]) => n > 0).map(([n, label, bad]) => (
-            <div key={label} className="flex flex-col-reverse">
-              <dt className="text-[13px] leading-5 text-ink-3">{label}</dt>
-              <dd className={`text-[24px] font-semibold leading-8 tracking-[-0.02em] tabular-nums ${bad ? 'text-bad' : ''}`}>{number(n)}</dd>
+        <dl className="mt-5 flex flex-wrap gap-x-9 gap-y-3 border-t border-fill/[.09] pt-4">
+          {facts.map(({ id, label, value, detail }) => (
+            <div key={id} className="min-w-0">
+              <dt className="text-[12.5px] leading-5 text-ink-3">{label}</dt>
+              <dd className="text-[17px] font-semibold leading-6 tracking-[-0.01em] tabular-nums">
+                {value}
+                {id === 'keys' && total.used > 0 && <span className="pl-2 text-[12.5px] font-medium tracking-normal text-bad">{detail}</span>}
+              </dd>
             </div>
           ))}
         </dl>
-        {last && (
-          <button key={last.id} type="button" onClick={() => onOpen(last.id)} className="-ml-3 mt-7 flex max-w-full animate-page items-center gap-2.5 rounded-full px-3 py-2 text-left text-[14px] leading-5 transition-colors hover:bg-fill/[.06]">
-            {last.place && <Flag cc={last.place.cc} className="h-[13px] w-[18px] rounded-[3px]" />}
-            <span className="truncate">
-              <span className="font-medium">{last.ip || tr('IP oculta', 'Hidden IP')}</span>
-              <span className="text-ink-3"> {tr('cayó en', 'fell for')} {DECOYS[fell[0]!]?.[0]}{fell.length > 1 && tr(` y ${fell.length - 1} más`, ` and ${fell.length - 1} more`)} · {ago(last.last)}</span>
-            </span>
-          </button>
-        )}
       </div>
 
-      <svg viewBox="0 0 696 402" className="w-full max-w-[640px] justify-self-end overflow-visible max-lg:justify-self-center" onPointerLeave={() => setOver(null)}>
+      <div className="flex min-w-0 items-center justify-center px-6 py-7 max-lg:border-t max-lg:border-fill/[.09] lg:border-l lg:border-fill/[.09]">
+      <svg viewBox="0 0 640 402" className="w-full max-w-[560px] overflow-visible" onPointerLeave={() => setOver(null)}>
         <defs>
           <linearGradient id="comb-light" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#fff" stopOpacity=".26" />
@@ -125,7 +140,7 @@ export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: P
                 style={{ animationDelay: `${i * 35}ms` }}
               >
                 <g className={`transition-transform duration-300 ease-apple [transform-box:fill-box] [transform-origin:center] ${over === c.id ? 'scale-[1.09]' : ''}`}>
-                  <polygon points={HEX} strokeWidth="14" strokeLinejoin="round" className={on ? '' : 'fill-card stroke-card'} style={on ? { fill: color, stroke: color } : undefined} />
+                  <polygon points={HEX} strokeWidth="14" strokeLinejoin="round" className={on ? '' : 'fill-card stroke-card day:fill-fill day:stroke-fill day:opacity-[.07]'} style={on ? { fill: color, stroke: color } : undefined} />
                   {on && <polygon points={HEX} strokeWidth="14" strokeLinejoin="round" fill="url(#comb-light)" stroke="none" transform="scale(1.145)" />}
                   <g transform={on ? 'translate(0 -11)' : undefined} className={on ? 'text-white' : 'text-ink-4'}>
                     <Mark id={c.id} />
@@ -153,6 +168,7 @@ export function HoneypotComb({ total, decoys, visits, onOpen, onPick, onAdd }: P
           </g>
         ))}
       </svg>
+      </div>
     </section>
   )
 }
