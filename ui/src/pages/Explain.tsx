@@ -12,7 +12,7 @@ const LINK = { target: '_blank', rel: 'noopener noreferrer' }
 const pageOf = (c: Cve | Tactic) => ('url' in c ? c.url : cveUrl(c.id))
 
 /** En una fila: el número y qué tan grave es. Con `link`, lleva a la ficha oficial. */
-export function CveMark({ cve, link, className = '' }: { cve: Cve | Tactic; link?: boolean; className?: string }) {
+export function CveMark({ cve, link, quiet, className = '' }: { cve: Cve | Tactic; link?: boolean; /** En una lista larga: gris hasta que se señala */ quiet?: boolean; className?: string }) {
   const look = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] font-medium ${className}`
   const title = `${cve.name || cve.id}${cve.score === null ? '' : ` · ${gravity(cve.score).said} ${decimal(cve.score)}`}`
   const inside = (
@@ -22,7 +22,7 @@ export function CveMark({ cve, link, className = '' }: { cve: Cve | Tactic; link
       {!link && cve.score !== null && <b className={`font-semibold ${gravity(cve.score).tone}`}>{decimal(cve.score)}</b>}
     </>
   )
-  return link ? <a href={pageOf(cve)} {...LINK} title={title} className={`${look} text-accent hover:underline`}>{inside}{OUT}</a> : <span title={title} className={`${look} text-ink-3`}>{inside}</span>
+  return link ? <a href={pageOf(cve)} {...LINK} title={title} className={`${look} ${quiet ? 'text-ink-3 transition-colors hover:text-ink' : 'text-accent hover:underline'}`}>{inside}{OUT}</a> : <span title={title} className={`${look} text-ink-3`}>{inside}</span>
 }
 const decimal = (n: number) => n.toLocaleString(LOCALE, { minimumFractionDigits: 1 })
 

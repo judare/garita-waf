@@ -55,6 +55,7 @@ export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
   const time = new Date(r.at).toLocaleTimeString(undefined, { hour12: false })
   const { path, query } = queryOf(r.url)
   const e = useMemo(() => explain(r), [r])
+  const flaw = e?.cve ?? e?.tactic
   return (
     <div className="border-b border-fill/[.07]">
       {/* el botón cubre la fila por debajo: así el enlace del CVE no queda dentro de otro botón */}
@@ -64,13 +65,18 @@ export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
         <span className="min-w-0 flex-1">
           <span className="block truncate"><Mono><span className="text-ink-3">{r.method}</span> {r.url}</Mono></span>
           <span className="block truncate text-[12.5px] text-ink-3">
+            {r.kind && <span className="text-ink-2 sm:hidden">{e?.name ?? attackName(r)} · </span>}
             {r.command ? <Mono><span className="text-good">$</span> {r.command}</Mono> : e?.wanted.length ? tr(`Buscaba: ${e.wanted.slice(0, 3).join(' · ')}`, `After: ${e.wanted.slice(0, 3).join(' · ')}`) : replyName(r.reply)}
           </span>
         </span>
-        {(e?.cve ?? e?.tactic) && <CveMark link cve={(e!.cve ?? e!.tactic)!} className="relative leading-5 max-sm:hidden" />}
         {r.new && <span className={`${CHIP} soft bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
-        {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad max-sm:hidden`}>{e?.name ?? attackName(r)}</span>}
-        <span className={`${CHIP} tabular-nums ${good(r.status)}`}>{r.status}</span>
+        {r.kind && (
+          <span className="flex shrink-0 flex-col items-end max-sm:hidden">
+            <span className="text-ink-2">{e?.name ?? attackName(r)}</span>
+            {flaw && <CveMark link quiet cve={flaw} className="relative leading-5" />}
+          </span>
+        )}
+        <span className="w-7 shrink-0 text-right tabular-nums text-ink-4">{r.status}</span>
         <svg viewBox="0 0 16 16" aria-hidden className={`mt-0.5 h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6] transition-transform ${open ? 'rotate-90' : ''}`}><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </div>
       {open && (
