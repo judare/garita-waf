@@ -1182,27 +1182,37 @@ const Branded = ({ name, other }: { name: string; other: string }) => (
 )
 
 /** Con qué entró, por partes si se entiende; lo que mandó tal cual, solo si se pide. */
-/** Un botón de un solo dibujo al lado de un dato; dice qué hace al pasar el cursor. */
-export const IconButton = ({ label, icon, on, tone = 'ink', disabled, onClick }: { label: string; icon: 'block' | 'trust' | 'find'; /** Ya está así: tocarlo lo quita */ on?: boolean; tone?: 'bad' | 'good' | 'ink'; disabled?: boolean; onClick: () => void }) => {
-  const tones = { bad: ['text-bad soft bg-bad/15', 'hover:text-bad hover:bg-bad/[.12]'], good: ['text-good soft bg-good/15', 'hover:text-good hover:bg-good/[.12]'], ink: ['text-ink bg-fill/[.1]', 'hover:text-ink hover:bg-fill/[.08]'] }[tone]
+const DRAWN = {
+  block: <><circle cx="10" cy="10" r="7" /><path d="m5.1 5.1 9.8 9.8" /></>,
+  trust: <path d="m4 10.6 4 4 8-9" />,
+  find: <><circle cx="8.8" cy="8.8" r="5.4" /><path d="m12.9 12.9 4 4" /></>,
+}
+const Drawn = ({ icon }: { icon: keyof typeof DRAWN }) => (
+  <svg viewBox="0 0 20 20" aria-hidden className="h-[17px] w-[17px] shrink-0 fill-none stroke-current stroke-[1.6]" strokeLinecap="round" strokeLinejoin="round">{DRAWN[icon]}</svg>
+)
+
+/** Lo que se puede hacer con un dato, a su lado: un dibujo, o su palabra. Sin color: con color es como ya está (`StateButton`). */
+export const IconButton = ({ label, icon, word, tone = 'ink', disabled, onClick }: { label: string; icon: keyof typeof DRAWN; word?: string; /** Al pasar el mouse */ tone?: 'bad' | 'good' | 'ink'; disabled?: boolean; onClick: () => void }) => {
   if (icon !== 'find' && !canEdit()) return null
+  const over = { bad: 'hover:text-bad hover:bg-bad/[.12]', good: 'hover:text-good hover:bg-good/[.12]', ink: 'hover:text-ink hover:bg-fill/[.08]' }[tone]
   return (
-    <button type="button" aria-label={label} aria-pressed={on} data-tip={label} disabled={disabled} onClick={onClick} className={`tip tip-end -my-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors disabled:opacity-40 ${on ? tones[0] : `text-ink-3 ${tones[1]}`}`}>
-      <svg viewBox="0 0 20 20" aria-hidden className="h-[17px] w-[17px] fill-none stroke-current stroke-[1.6]" strokeLinecap="round" strokeLinejoin="round">
-        {icon === 'block' ? (
-          <>
-            <circle cx="10" cy="10" r="7" />
-            <path d="m5.1 5.1 9.8 9.8" />
-          </>
-        ) : icon === 'trust' ? (
-          <path d="m4 10.6 4 4 8-9" />
-        ) : (
-          <>
-            <circle cx="8.8" cy="8.8" r="5.4" />
-            <path d="m12.9 12.9 4 4" />
-          </>
-        )}
-      </svg>
+    <button type="button" aria-label={label} data-tip={label} disabled={disabled} onClick={onClick} className={`tip tip-end -my-1.5 flex h-8 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${word ? 'pl-2 pr-1 text-[13px] font-medium text-ink-2' : 'w-8 text-ink-3'} ${over}`}>
+      {word ?? <Drawn icon={icon} />}
+    </button>
+  )
+}
+
+/** Cómo está ya algo, dicho con su palabra: «Bloqueada». Al pasar el mouse dice lo que hace tocarlo. */
+export const StateButton = ({ state, action, about = action, tone, disabled, onClick }: { state: string; /** Corto: cabe donde `state` */ action: string; about?: string; tone: 'bad' | 'good'; disabled?: boolean; onClick: () => void }) => {
+  if (!canEdit()) return null
+  const tones = { bad: 'bg-bad/15 text-bad hover:bg-bad/25', good: 'bg-good/15 text-good hover:bg-good/25' }[tone]
+  return (
+    <button type="button" aria-label={`${state}. ${about}`} disabled={disabled} onClick={onClick} className={`group/state soft -my-1.5 flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[13px] font-medium transition-colors disabled:opacity-40 ${tones}`}>
+      {/* los dos ocupan el mismo sitio: así no cambia de ancho bajo el mouse */}
+      <span aria-hidden className="grid text-center [&>*]:[grid-area:1/1]">
+        <span className="group-hover/state:invisible group-focus-visible/state:invisible">{state}</span>
+        <span className="invisible group-hover/state:visible group-focus-visible/state:visible">{action}</span>
+      </span>
     </button>
   )
 }

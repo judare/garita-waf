@@ -1,7 +1,7 @@
-import { useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { canEdit, type By, type Find, type Origin, type Who } from './api'
 import { useAccountState, useIpState, useShared } from './held'
-import { act, IconButton } from './kit'
+import { act, IconButton, StateButton } from './kit'
 import { tr } from './lang'
 import { AccountSheet, BlockAccount, type AccountId } from './pages/AccountSheet'
 import { Allow, type Allowing } from './pages/Allow'
@@ -62,15 +62,24 @@ const Buttons = ({ children }: { children: ReactNode }) => (
   </span>
 )
 
-/** Al lado de una IP: bloquearla o confiar en ella. Prendido = ya está así, y tocarlo lo quita. */
+/** Donde salen de a una a la vez (con el mouse encima), bloquear va con su palabra; en una lista sería repetirla en cada fila. */
+export const Worded = createContext(false)
+const LET_IN = tr('Dejar entrar', 'Allow')
+const UNTRUST = tr('Dejar de confiar', 'Stop trusting')
+const TRUSTED = tr('De confianza', 'Trusted')
+
+/** Al lado de una IP: bloquearla o confiar en ella. Si ya se decidió, solo dice cómo está, y tocarlo lo quita. */
 export const Decide = (p: { ip?: string | null; note?: string; minutes?: number }) => (p.ip && canEdit() ? <DecideIp {...p} ip={p.ip} /> : null)
 
 function DecideIp({ ip, note, minutes }: { ip: string; note?: string; minutes?: number }) {
   const { blocked, trusted, wait, long, block, trust } = useIp(ip, { note, minutes })
+  const worded = useContext(Worded)
+  if (blocked) return <Buttons><StateButton tone="bad" state={tr('Bloqueada', 'Blocked')} action={LET_IN} disabled={wait} onClick={() => void block()} /></Buttons>
+  if (trusted) return <Buttons><StateButton tone="good" state={TRUSTED} action={tr('Quitar', 'Remove')} about={UNTRUST} disabled={wait} onClick={() => void trust()} /></Buttons>
   return (
     <Buttons>
-      <IconButton icon="block" tone="bad" on={blocked} disabled={wait} label={blocked ? tr('Dejar entrar', 'Allow') : trusted ? tr(`Quitar la confianza y bloquear ${long}`, `Stop trusting and block for ${long}`) : tr(`Bloquear ${long}`, `Block for ${long}`)} onClick={() => void block()} />
-      <IconButton icon="trust" tone="good" on={trusted} disabled={wait} label={trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')} onClick={() => void trust()} />
+      <IconButton icon="block" tone="bad" word={worded ? tr('Bloquear', 'Block') : undefined} disabled={wait} label={tr(`Bloquear ${long}`, `Block for ${long}`)} onClick={() => void block()} />
+      <IconButton icon="trust" tone="good" disabled={wait} label={tr('Confiar', 'Trust it')} onClick={() => void trust()} />
     </Buttons>
   )
 }
@@ -84,7 +93,7 @@ function Provider({ ip, o }: { ip: string; o: Origin }) {
   const out = !!value?.networks.some((n) => n.out && (n.id === `isp:${o.isp}` || n.id === `AS${o.asn}` || (!!o.vpn && n.name === o.vpn)))
   return (
     <Buttons>
-      <IconButton icon="block" tone="bad" on={out} label={out ? tr('Está bloqueado: dejarlo entrar', 'It is blocked: allow it') : tr('Bloquear proveedor', 'Block provider')} onClick={() => show({ network: ip })} />
+      {out ? <StateButton tone="bad" state={tr('Bloqueado', 'Blocked')} action={LET_IN} onClick={() => show({ network: ip })} /> : <IconButton icon="block" tone="bad" label={tr('Bloquear proveedor', 'Block provider')} onClick={() => show({ network: ip })} />}
     </Buttons>
   )
 }
@@ -102,7 +111,9 @@ function DecideOne({ account: a, known, see }: { account: AccountId; known?: boo
   const app = useContext(App)
   const { ready, blocked, trusted } = useAccountState(app, a, known)
   const [busy, setBusy] = useState(false)
+  const worded = useContext(Worded)
   const name = a.name ?? a.id
+  const wait = !ready || busy
   const set = async (action: string, done: string, reason?: string) => {
     setBusy(true)
     await act(action, { app, by: a.by, id: a.id, name: a.name, reason }, done)
@@ -111,22 +122,16 @@ function DecideOne({ account: a, known, see }: { account: AccountId; known?: boo
   return (
     <Buttons>
       {see && <IconButton icon="find" label={a.by === 'user' ? tr('Ver el usuario', 'See the user') : tr('Ver el cliente', 'See the customer')} onClick={() => show({ see: a })} />}
-      <IconButton
-        icon="block"
-        tone="bad"
-        on={blocked}
-        disabled={!ready || busy}
-        label={blocked ? tr('Dejar entrar', 'Allow') : a.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}
-        onClick={() => (blocked ? askAllow({ name, account: a, go: (reason) => set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`), reason) }) : askBlock(a))}
-      />
-      <IconButton
-        icon="trust"
-        tone="good"
-        on={trusted}
-        disabled={!ready || busy}
-        label={trusted ? tr('Quitar la confianza', 'Stop trusting it') : tr('Es de confianza', 'Trust it')}
-        onClick={() => void set(trusted ? 'distrust-account' : 'trust-account', trusted ? tr(`${name} se revisa de nuevo`, `${name} is checked again`) : tr(`${name} ya no se revisa`, `${name} is no longer checked`))}
-      />
+      {blocked ? (
+        <StateButton tone="bad" state={tr('Bloqueado', 'Blocked')} action={LET_IN} disabled={wait} onClick={() => askAllow({ name, account: a, go: (reason) => set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`), reason) })} />
+      ) : trusted ? (
+        <StateButton tone="good" state={TRUSTED} action={tr('Quitar', 'Remove')} about={UNTRUST} disabled={wait} onClick={() => void set('distrust-account', tr(`${name} se revisa de nuevo`, `${name} is checked again`))} />
+      ) : (
+        <>
+          <IconButton icon="block" tone="bad" word={worded ? tr('Bloquear', 'Block') : undefined} disabled={wait} label={a.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')} onClick={() => askBlock(a)} />
+          <IconButton icon="trust" tone="good" disabled={wait} label={tr('Confiar', 'Trust it')} onClick={() => void set('trust-account', tr(`${name} ya no se revisa`, `${name} is no longer checked`))} />
+        </>
+      )}
     </Buttons>
   )
 }
@@ -138,8 +143,8 @@ export function OnHover({ children, actions, className = '' }: { children: React
     <span className={`relative flex min-w-0 items-center ${className}`} onPointerEnter={(e) => e.pointerType === 'mouse' && setOn(true)} onPointerLeave={() => setOn(false)}>
       <span className="min-w-0 flex-1">{children}</span>
       {on && (
-        <span data-actions className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center rounded-[8px] bg-panel px-0.5 py-1.5 shadow-[0_0_0_.5px_var(--edge),0_4px_14px_var(--shade)] empty:hidden">
-          {actions}
+        <span data-actions className="absolute -right-7 top-1/2 z-10 flex -translate-y-1/2 items-center rounded-[8px] bg-panel px-0.5 py-1.5 shadow-[0_0_0_.5px_var(--edge),0_4px_14px_var(--shade)] empty:hidden">
+          <Worded.Provider value>{actions}</Worded.Provider>
         </span>
       )}
     </span>
