@@ -37,7 +37,7 @@ export function BlockTimes({ app, bans, rules, onChange, onClose }: { app: strin
         </div>
         <p className="mt-6 flex items-center gap-1 text-[13px] leading-5 text-ink-3">
           {tr('Vale para los bloqueos nuevos.', 'Applies to new blocks.')}
-          <Hint label={tr('Quien repite', 'Repeating')}>{tr('Quien repite un ataque sube un nivel cada vez, pero nunca a definitivo: detrás de una IP puede haber más gente.', 'Repeating an attack goes up a level each time, but never to forever: there may be more people behind an IP.')}</Hint>
+          <Hint label={tr('Quien repite', 'Repeating')}>{tr('Quien repite un ataque sube un nivel cada vez, pero nunca a definitivo: detrás de una IP puede haber más gente. Si ataca estando bloqueado, IP o cuenta, el tiempo nuevo se suma al que le quedaba; y si ese ataque es de los definitivos, queda para siempre.', 'Repeating an attack goes up a level each time, but never to forever: there may be more people behind an IP. Attacking while blocked, as an IP or an account, adds the new time to what was left; and if that attack is a permanent one, the block becomes permanent.')}</Hint>
         </p>
       </Locked>
     </Sheet>

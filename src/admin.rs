@@ -2604,6 +2604,7 @@ impl Admin {
             ips: input.ips,
             hits: 0,
             nets: vec![],
+            own: false,
         });
         Ok(json!({}))
     }

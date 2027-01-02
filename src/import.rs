@@ -217,6 +217,7 @@ pub fn run(
                 ips: false,
                 hits: 0,
                 nets: vec![],
+                own: false,
             });
             added[2] += 1;
         }

@@ -1155,9 +1155,12 @@ impl Engine {
         }
         let blocked = self.store().block_of(&client, app).map(|block| {
             block.hits += 1;
-            block.kind == rules::FLOOD
+            (block.kind == rules::FLOOD, block.until.is_none())
         });
-        if let Some(flooding) = blocked {
+        if let Some((flooding, forever)) = blocked {
+            if stop && !forever {
+                self.insisted(r, client, &policy);
+            }
             let verdict = if flooding {
                 Verdict::Slow
             } else {
@@ -1168,6 +1171,7 @@ impl Engine {
         // a mano: vale aunque las reglas de cuentas estén apagadas
         let shut = self.shut_account(r, client, stop);
         if stop && let Some(seen) = shut {
+            self.insisted(r, client, &policy);
             self.store().count(app, true, false);
             return (Verdict::Deny, seen);
         }
@@ -2079,6 +2083,134 @@ impl Engine {
         self.block(block, self.who(r).map(|who| (&*r.app.id, who)));
     }
 
+    /// Una IP o una cuenta ya bloqueada: ¿lo que pide la habría bloqueado? Seguir llamando no cuenta, solo atacar.
+    fn insisted(&self, r: &Request, client: IpNet, policy: &Policy) {
+        if policy.mode != Mode::Block {
+            return;
+        }
+        let sent = r.headers.into_iter().flatten();
+        let mut sent = sent.filter_map(|(_, v)| v.to_str().ok());
+        let key = |text: &str| self.honeypot.key_in(text).is_some();
+        if key(r.uri) || sent.any(key) {
+            let (id, kind) = (rules::DECOY, rules::HONEYPOT);
+            return self.add_up(r, client, id, kind, "path", "", true);
+        }
+        let wait = policy.waits(r.app);
+        let trap = rules::trapped(r.uri, &policy.traps).filter(|hit| policy.applies(hit.rule));
+        let hit = trap.or_else(|| {
+            policy.strongest(policy.mode, &|rules| {
+                // lo que la app podría tener de verdad no se sabe sin su respuesta
+                let now = |rule: &'static Rule| {
+                    !(wait && rules::MAYBE.contains(&rule.id))
+                        && rules(rule)
+                        && !(rule.id == rules::DEPLOY && self.serves(&r.app.id, rule))
+                };
+                rules::inspect(r.uri, r.agent, &now)
+                    .or_else(|| rules::inspect_headers(r.headers?, &now))
+            })
+        });
+        self.insisted_with(r, client, policy, hit);
+    }
+
+    /// Lo mismo con lo que mandó en el cuerpo. `seen` = por qué se rechazó.
+    pub fn insisted_body(&self, r: &Request, seen: &Seen, body: &str, form: bool) {
+        if !seen.stopped || seen.tag != "blocked" && seen.rule != rules::ACCOUNT {
+            return;
+        }
+        let policy = self.policy(r);
+        if [policy.mode, policy.body].contains(&Mode::Off) {
+            return;
+        }
+        let look = |rules: &dyn Fn(&'static Rule) -> bool| rules::inspect_body(body, form, rules);
+        let hit = policy.strongest(policy.in_body(), &look);
+        self.insisted_with(r, ip::client_net(r.ip), &policy, hit);
+    }
+
+    fn insisted_with(&self, r: &Request, client: IpNet, policy: &Policy, hit: Option<Hit>) {
+        let Some(hit) = hit else { return };
+        let body = hit.part == rules::Part::Body;
+        let mode = if body { policy.in_body() } else { policy.mode };
+        if policy.act(mode, hit.rule) == Mode::Block {
+            let (kind, part) = (store::kind_name(hit.rule.kind), store::part_name(hit.part));
+            let instant = hit.rule.instant;
+            self.add_up(r, client, hit.rule.id, &kind, &part, &hit.sample, instant);
+        }
+    }
+
+    /// Le suma a un bloqueo lo que dura este ataque; si es definitivo, queda para siempre. La misma regla suma una vez por
+    /// hora: mil intentos en un minuto no son mil bloqueos.
+    #[allow(clippy::too_many_arguments)]
+    fn add_up(
+        &self,
+        r: &Request,
+        client: IpNet,
+        rule: &'static str,
+        kind: &str,
+        part: &str,
+        sample: &str,
+        instant: bool,
+    ) {
+        /// Sumando no pasa de aquí: lo definitivo lo decide la gravedad.
+        const MOST: u64 = 365 * DAY;
+        let body = part == "body";
+        if !self.strike(r, client, body, instant) {
+            return;
+        }
+        let app = &r.app.id;
+        let (at, lasts) = (
+            now(),
+            self.bans(app).lasts(rules::severity(rule, kind, body)),
+        );
+        let more = |until: Option<u64>| {
+            let (until, ms) = until.zip(lasts)?;
+            Some((until.max(at) + ms).min(at + MOST).max(until))
+        };
+        // `Some(None)` = ya está para siempre
+        let held = self.store().block_of(&client, app).map(|b| b.until);
+        let account = r.session.account().and_then(|a| {
+            let mut store = self.store();
+            let block = store.account_block(app, &a.who)?;
+            Some((
+                a.who.clone(),
+                block.until,
+                AccountBlock::key(block.by, &block.id),
+            ))
+        });
+        let fresh = |who: String| {
+            let (hour, key) = (at / HOUR, (app.clone(), rule, format!("suma {who}")));
+            // lo que es para siempre no se suma: se pone
+            lasts.is_none() || lock(&self.memory).origins.insert(key, hour) != Some(hour)
+        };
+        let mut changed = false;
+        if let Some((who, Some(until), key)) = account
+            && fresh(key)
+        {
+            self.store().lengthen_account(app, &who, more(Some(until)));
+            changed = true;
+        }
+        if let Some(Some(until)) = held
+            && fresh(client.to_string())
+        {
+            let here = rules::is_policy(kind);
+            self.store().lengthen(Block {
+                net: client,
+                rule: rule.into(),
+                kind: kind.into(),
+                app: app.clone(),
+                scope: here.then(|| app.clone()),
+                detail: detail(r.uri, sample),
+                at,
+                until: more(Some(until)),
+                hits: 0,
+                account: None,
+            });
+            changed = true;
+        }
+        if changed {
+            self.record(r, client, rule, kind, part, sample, Action::Blocked);
+        }
+    }
+
     /// Bloquea una IP o un rango, y con ella las cuentas que la han usado en 30 días donde ya no puede entrar; o solo el
     /// último cliente, si así lo pide el proyecto (`Reach`). `now` es la de esta petición, que todavía no se ha anotado.
     pub fn block(&self, block: Block, now: Option<(&str, Arc<Who>)>) {
@@ -2603,6 +2735,7 @@ impl Engine {
             ips: false,
             hits: 1,
             nets: vec![],
+            own: false,
         });
     }
 
@@ -3551,6 +3684,139 @@ pub mod tests {
     }
 
     #[test]
+    fn atacar_bloqueado_suma() {
+        let e = engine("[[apps]]\nid='b'\nname='B'\nhosts=['c.co']");
+        let net = ip::parse_net("1.1.1.1").unwrap();
+        let left = || {
+            let mut store = e.store();
+            let block = store.block_of(&net, "a").unwrap();
+            block.until.map(|u| (u - block.at + MINUTE) / HOUR)
+        };
+        let hours = |days: u64| Some(days * 24);
+        go(&e, "1.1.1.1", "/.env");
+        assert_eq!(left(), hours(7));
+        // seguir llamando no suma
+        for _ in 0..50 {
+            go(&e, "1.1.1.1", "/carrito?id=3");
+        }
+        assert_eq!(left(), hours(7));
+        // otro ataque sí, y el mismo una sola vez por hora
+        for _ in 0..50 {
+            go(
+                &e,
+                "1.1.1.1",
+                "/x?id=1%27%20UNION%20SELECT%20a,b%20FROM%20users--",
+            );
+        }
+        assert_eq!(left(), hours(37));
+        assert_eq!(go(&e, "1.1.1.2", "/carrito"), Verdict::Pass);
+        // uno definitivo lo deja para siempre, y ahí se queda
+        go(&e, "1.1.1.1", "/?q=1;wget%20http://x.co/a");
+        assert_eq!(left(), None);
+        go(&e, "1.1.1.1", "/.git/config");
+        assert_eq!(left(), None);
+        assert_eq!(e.store().state.blocks.len(), 1);
+        assert!(e.store().unblock(&net, "a"));
+        assert_eq!(go(&e, "1.1.1.1", "/carrito"), Verdict::Pass);
+    }
+
+    #[test]
+    fn sumar_respeta_lo_que_alguien_decidio() {
+        let e = engine("[[apps]]\nid='b'\nname='B'\nhosts=['c.co']");
+        let by_hand = |net: &str, scope: Option<&str>, until| {
+            e.store().block(Block {
+                net: ip::parse_net(net).unwrap(),
+                rule: rules::MANUAL.into(),
+                kind: rules::MANUAL.into(),
+                app: "a".into(),
+                scope: scope.map(Into::into),
+                detail: "Lo dijo Ana".into(),
+                at: now(),
+                until,
+                hits: 0,
+                account: None,
+            });
+        };
+        let of = |ip: &str, app: &str| {
+            let net = ip::parse_net(ip).unwrap();
+            e.store().block_of(&net, app).cloned()
+        };
+        // solo en un proyecto: el ataque ya vale en todos, y el motivo sigue siendo el de ella
+        by_hand("1.1.1.1", Some("a"), Some(now() + HOUR));
+        go(&e, "1.1.1.1", "/carrito");
+        assert!(of("1.1.1.1", "b").is_none());
+        go(&e, "1.1.1.1", "/.env");
+        let block = of("1.1.1.1", "b").unwrap();
+        assert_eq!(block.detail, "Lo dijo Ana");
+        assert!(block.until.unwrap() > now() + 7 * DAY);
+        // de un rango solo cae más la que atacó
+        by_hand("2.2.2.0/24", None, Some(now() + HOUR));
+        go(&e, "2.2.2.2", "/.env");
+        assert!(of("2.2.2.2", "a").unwrap().until.unwrap() > now() + 7 * DAY);
+        assert!(of("2.2.2.3", "a").unwrap().until.unwrap() <= now() + HOUR);
+        // nunca más de un año, ni menos de lo que ya tenía
+        let far = now() + 500 * DAY;
+        by_hand("3.3.3.3", None, Some(far));
+        go(&e, "3.3.3.3", "/.env");
+        assert_eq!(of("3.3.3.3", "a").unwrap().until, Some(far));
+    }
+
+    #[test]
+    fn la_cuenta_bloqueada_que_ataca_suma_aparte() {
+        let e = engine("upstream=5000\nidentity={path='/quien'}\nblock_reach='customer'");
+        let app = &e.config.apps[0];
+        let session = |attacks| customer("tienda", Cap::General, attacks);
+        let visit = |ip: &str, uri: &str, attacks, body: Option<&str>| {
+            let r = Request {
+                app,
+                ip: ip.parse().unwrap(),
+                method: "GET",
+                uri,
+                agent: "Mozilla",
+                headers: None,
+                session: session(attacks),
+            };
+            let (verdict, seen) = e.check(&r);
+            if let Some(body) = body {
+                e.insisted_body(&r, &seen, body, false);
+            }
+            e.done(&r, seen, Some(200), None, None);
+            verdict
+        };
+        let Session::Valid(account) = session(Cap::General) else {
+            unreachable!()
+        };
+        let until = || e.store().account_block("a", &account.who).map(|b| b.until);
+        let days = || until().unwrap().map(|u| (u - now() + HOUR) / DAY);
+        visit("1.1.1.1", "/.env", Cap::General, None);
+        assert_eq!(days(), Some(7));
+        // desde otra IP: navegar no suma, atacar sí
+        assert_eq!(visit("2.2.2.2", "/", Cap::General, None), Verdict::Deny);
+        assert_eq!(days(), Some(7));
+        visit("2.2.2.2", "/.env", Cap::General, None);
+        assert_eq!(days(), Some(14));
+        // la misma regla desde otra IP es lo mismo
+        visit("2.2.2.3", "/.env", Cap::General, None);
+        assert_eq!(days(), Some(14));
+        // lo suyo no se acaba con el bloqueo de la IP
+        for block in &mut e.store().state.blocks {
+            block.until = Some(1);
+        }
+        e.store().sweep();
+        assert_eq!(days(), Some(14));
+        // en el cuerpo hay que insistir, igual que sin bloqueo
+        let attack = "{\"q\":\"1' UNION SELECT a,b FROM users--\"}";
+        visit("2.2.2.4", "/", Cap::General, Some(attack));
+        assert_eq!(days(), Some(14));
+        // y uno definitivo la deja por fuera para siempre, hasta que alguien deje entrar su IP
+        visit("2.2.2.2", "/?q=1;wget%20http://x.co/a", Cap::General, None);
+        assert_eq!(until(), Some(None));
+        let net = ip::parse_net("1.1.1.1").unwrap();
+        e.store().unblock(&net, "a");
+        assert_eq!(until(), None);
+    }
+
+    #[test]
     fn la_ip_bloqueada_deja_por_fuera_sus_cuentas() {
         let e = engine(
             "upstream=1\n[apps.identity]\npath='/who'\n[[apps]]\nid='b'\nname='B'\nhosts=['c.co']",
@@ -3610,6 +3876,7 @@ pub mod tests {
             ips: false,
             hits: 0,
             nets: vec![],
+            own: false,
         });
         go(&e, "1.1.1.1", "/.env");
         assert!(out(&tienda));

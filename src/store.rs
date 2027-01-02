@@ -120,6 +120,9 @@ pub struct AccountBlock {
     /// Las IP bloqueadas que la dejaron por fuera: al dejarlas entrar, entra. Vacío = la bloqueó alguien a mano
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nets: Vec<IpNet>,
+    /// Atacó estando bloqueada: su tiempo ya es suyo, y no se acaba con el de la IP
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 impl AccountBlock {
@@ -565,7 +568,7 @@ impl Store {
             self.events.iter().map(|e| e.id).collect()
         };
         self.state.cases.retain(|id, _| kept.contains(id));
-        self.release();
+        self.release(None);
         self.reindex();
     }
 
@@ -652,11 +655,13 @@ impl Store {
             ips: false,
             hits: 0,
             nets: vec![net],
+            own: false,
         });
     }
 
-    /// Deja entrar las cuentas que cayeron por una IP que ya no está bloqueada.
-    fn release(&mut self) {
+    /// Deja entrar las cuentas que cayeron por una IP que ya no está bloqueada. `freed` = la que alguien dejó entrar;
+    /// `None` = solo venció, y eso no le quita a una cuenta lo que se ganó ella.
+    fn release(&mut self, freed: Option<&IpNet>) {
         let State {
             accounts, blocks, ..
         } = &mut self.state;
@@ -664,10 +669,10 @@ impl Store {
             if a.nets.is_empty() {
                 return true;
             }
+            let (app, own) = (&a.app, a.own);
             a.nets.retain(|net| {
-                blocks
-                    .iter()
-                    .any(|b| b.net == *net && b.scope.as_deref().is_none_or(|scope| scope == a.app))
+                let held = |b: &Block| b.net == *net && b.scope.as_ref().is_none_or(|s| s == app);
+                own && !freed.is_some_and(|f| f.contains(net)) || blocks.iter().any(held)
             });
             !a.nets.is_empty()
         });
@@ -781,13 +786,51 @@ impl Store {
         self.reindex();
     }
 
+    /// La cuenta bloqueada volvió a atacar: queda hasta `until`, le pase lo que le pase a la IP.
+    pub fn lengthen_account(&mut self, app: &str, who: &Who, until: Option<u64>) {
+        if let Some(block) = self.account_block(app, who) {
+            (block.until, block.own) = (until, true);
+            self.dirty = true;
+        }
+    }
+
+    /// La IP bloqueada volvió a atacar: queda hasta `until`, y con ella las cuentas que cayeron por su culpa. Lo que
+    /// alguien bloqueó a mano conserva su motivo. De un rango solo cambia la que atacó.
+    pub fn lengthen(&mut self, new: Block) {
+        let Some(old) = self.block_of(&new.net, &new.app).cloned() else {
+            return;
+        };
+        let same = old.net == new.net;
+        let mut block = Block {
+            hits: old.hits,
+            // afuera de donde ya estaba solo llega lo que vale en todos
+            scope: old.scope.clone().and(new.scope.clone()),
+            ..new
+        };
+        if same {
+            block.at = old.at;
+            if old.kind == crate::rules::MANUAL {
+                (block.rule, block.kind, block.detail) = (old.rule, old.kind, old.detail);
+            }
+            let blocks = &mut self.state.blocks;
+            blocks.retain(|b| b.net != old.net || b.scope != old.scope);
+            for a in &mut self.state.accounts {
+                let here = block.scope.as_ref().is_none_or(|s| *s == a.app);
+                if here && a.nets.contains(&block.net) {
+                    a.until = a.until.zip(block.until).map(|(a, b)| a.max(b));
+                }
+            }
+        }
+        self.block(block);
+    }
+
     /// Quita lo que no la deja entrar a `app`.
     pub fn unblock(&mut self, net: &IpNet, app: &str) -> bool {
         let before = self.state.blocks.len();
         self.state
             .blocks
             .retain(|b| b.net != *net || b.scope.as_deref().is_some_and(|s| s != app));
-        self.release();
+        self.release(Some(net));
         self.reindex();
         before != self.state.blocks.len()
     }
@@ -811,7 +854,7 @@ impl Store {
                 used: Some(now()),
             });
         }
-        self.release();
+        self.release(Some(&net));
         self.reindex();
     }
 

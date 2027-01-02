@@ -225,6 +225,11 @@ impl Proxy {
                     break 'end End::waf(seen, refuse(verdict, html));
                 }
                 let sent = taste(req.into_body()).await;
+                if let Some(reader) = body::reader(&headers) {
+                    let form = matches!(reader.format, Format::Form);
+                    let text = reader.text(&sent);
+                    self.engine.insisted_body(&check, &seen, &text, form);
+                }
                 break 'end self.turn_away(&check, seen, verdict, Some(&sent)).await;
             }
             let upgrading = req.headers().contains_key(header::UPGRADE)
