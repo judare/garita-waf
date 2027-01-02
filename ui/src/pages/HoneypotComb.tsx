@@ -20,8 +20,17 @@ const MORE = 4
 
 const PERIODS = [[24, tr('Hoy', 'Today')], [168, tr('Semana', 'Week')], [720, tr('Mes', 'Month')]] as const
 
+/** Hoy, semana o mes, sin caja: no compite con el número. */
+export const Periods = <T extends string | number>({ options, value, onChange }: { options: readonly (readonly [T, string])[]; /** `null`: otro rato */ value: T | null; onChange: (value: T) => void }) => (
+  <div role="group" aria-label={tr('Período', 'Period')} className="-my-1 -mr-2 flex shrink-0">
+    {options.map(([n, name]) => (
+      <button key={n} type="button" aria-pressed={value === n} onClick={() => onChange(n)} className={`min-h-7 rounded-full px-2 text-[12.5px] transition-colors ${value === n ? 'font-semibold text-ink' : 'text-ink-4 hover:text-ink-2'}`}>{name}</button>
+    ))}
+  </div>
+)
+
 /** Una línea suave por los puntos, sin pasarse de ellos. */
-function curve(ys: number[]) {
+export function curve(ys: number[]) {
   const step = 100 / Math.max(1, ys.length - 1)
   if (ys.length === 1) return `M0 ${ys[0]}L100 ${ys[0]}`
   return ys.map((y, i) => (i ? `C${(i - 0.5) * step} ${ys[i - 1]} ${(i - 0.5) * step} ${y} ${i * step} ${y}` : `M0 ${y}`)).join('')
@@ -101,11 +110,7 @@ export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, fact
         {/* al señalar una celda o una barra, habla de ella */}
         <div className="flex items-start gap-3">
           <p className="min-w-0 flex-1 truncate text-[14px] font-medium leading-5 text-ink-2">{label}</p>
-          <div role="group" aria-label={tr('Período', 'Period')} className="-my-1 -mr-2 flex shrink-0">
-            {PERIODS.map(([n, name]) => (
-              <button key={n} type="button" aria-pressed={hours === n} onClick={() => onHours(n)} className={`min-h-7 rounded-full px-2 text-[12.5px] transition-colors ${hours === n ? 'font-semibold text-ink' : 'text-ink-4 hover:text-ink-2'}`}>{name}</button>
-            ))}
-          </div>
+          <Periods options={PERIODS} value={hours} onChange={onHours} />
         </div>
         <p className="text-[56px] font-bold leading-[64px] tracking-[-0.045em] tabular-nums max-sm:text-[44px] max-sm:leading-[52px]">{big}</p>
         <p className="truncate text-[13.5px] leading-5 text-ink-3">{below}</p>
