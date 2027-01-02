@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
-import { ago, country, fullDate, kindName, number, plural } from '../format'
-import { act, AgentProps, barDate, Beside, CARD, Field, Flag, FromProps, Heading, copy, Hint, Ip, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, useLoad } from '../kit'
-import { aiName, conditionsFrom, goalName, GOALS, goalsOf, lasted, type Asked, type Visit, type Visits } from '../honeypot'
+import { useMemo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { api, canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
+import { download, isoDate } from '../csv'
+import { ago, attackName, country, fullDate, kindName, number, plural } from '../format'
+import { act, AgentProps, barDate, Beside, CARD, Download, Field, Flag, FromProps, Heading, copy, Hint, Ip, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
+import { aiName, conditionsFrom, goalName, GOALS, goalsOf, lasted, replyName, type Asked, type Visit, type Visits } from '../honeypot'
 import { askProvider, Decide, DecideProvider, useIp } from '../decide'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
 import { lensed } from '../landing/glass'
 import night from '../landing/sky-night.webp'
+import { explain, worst } from '../explain'
+import { Explain } from './Explain'
 import { HoneypotComb } from './HoneypotComb'
 import { AddDecoy, DecoySheet } from './HoneypotDecoy'
 import { HoneypotReplay, type Full } from './HoneypotReplay'
@@ -54,6 +57,18 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
         <Status loading={!error} error={error} empty={null} />
       </>
     )
+  const save = async () => {
+    const got = await api<Visits>('honeypot', { app, q: word, goal, quiet, all: true })
+    download(
+      tr(`honeypot-${app}`, `honeypot-${app}`),
+      [tr('Empezó', 'Started'), tr('Terminó', 'Ended'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Cayó por', 'Caught by'), tr('Atacó', 'Attacked'), tr('Buscaba', 'After'), tr('Solicitudes', 'Requests'), tr('Señuelos', 'Decoys'), tr('Claves que probó', 'Passwords tried'), tr('Comandos que intentó', 'Commands it tried'), tr('Archivos', 'Files'), tr('Llaves señuelo', 'Decoy keys'), tr('Llaves usadas', 'Keys used'), tr('Segundos perdidos', 'Seconds wasted'), 'User-Agent'],
+      got.visits.map((v) => [
+        isoDate(v.start), isoDate(v.last), v.ip, v.place && country(v.place.cc), v.place?.city, v.isp, v.vpn ?? v.nets.join(' '), kindName(v.why), v.hostile ? tr('Sí', 'Yes') : 'No',
+        goalsOf(v).map(goalName).join(', '), v.count, Object.keys(v.decoys ?? {}).join(', '), v.logins.join('\n'), v.commands.join('\n'), v.files.join('\n'), v.keys, v.used.length, Math.round(v.wasted / 1000), v.agent,
+      ]),
+    )
+    toast(got.more ? tr(`Solo las ${number(got.visits.length)} más recientes: busca para bajar las demás`, `Only the latest ${number(got.visits.length)}: search to download the rest`) : tr(`${number(got.visits.length)} en el archivo`, `${number(got.visits.length)} in the file`))
+  }
   const { total } = now
   const seen = now.decoys?.find((x) => x.id === decoy)
   const pick = (id: string) => (setQuiet(false), setGoal(goal === id ? '' : id))
@@ -92,6 +107,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
           </svg>
           <Field type="search" className="flex-1" placeholder={tr('Buscar IP, navegador, usuario probado, comando o archivo', 'Search IP, browser, username tried, command or file')} value={q} onChange={(e) => setQ(e.target.value)} />
           {goal && <TextButton onClick={() => setGoal('')}>{goalName(goal)} ×</TextButton>}
+          <Download disabled={!list.length} onClick={save} />
         </label>
         <div className="mt-3">
           {list.map((v) => <Visitor key={v.id} v={v} onOpen={() => setOpen(v.id)} onMenu={(e) => setMenu({ ...menuPoint(e as never), v })} />)}
@@ -249,6 +265,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
   const [making, setMaking] = useState<Start | null>(null)
   const [replaying, setReplaying] = useState(false)
   const title = useRef<HTMLHeadingElement>(null)
+  const main = useMemo(() => worst(v?.requests ?? []), [v])
   const list = (label: string, items: string[]) =>
     items.length > 0 && (
       <Prop label={label}>
@@ -292,6 +309,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
               </span>
             </button>
           )}
+          {main && <div className="mb-4"><Explain e={main.e} kind={main.r.kind} safe /></div>}
           {replaying && <Replay v={v} host={host} onClose={() => setReplaying(false)} />}
           <dl className="border-t border-fill/[.09]">
             {v.ip && <Prop label="IP"><Beside action={<Decide ip={v.ip} note="Honeypot" />}><Ip ip={v.ip} nets={v.nets} /></Beside></Prop>}
@@ -318,7 +336,10 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
           )}
           <Commands v={v} />
           <div className="mt-6">
-            <Heading>{tr('Paso a paso', 'Step by step')}</Heading>
+            <div className="flex items-center justify-between">
+              <Heading>{tr('Paso a paso', 'Step by step')}</Heading>
+              <Download disabled={!v.requests.length} onClick={() => saveSteps(v)} />
+            </div>
             <div className="mt-2 border-t border-fill/[.09]">
               {v.requests.map((r, i) => <Step key={i} r={r} onRule={() => setMaking({ name: tr(`Del honeypot: ${r.url.split('?')[0]}`, `From the honeypot: ${r.url.split('?')[0]}`).slice(0, 60), conditions: conditionsFrom(r), from: { visit: v.id, at: r.at } })} />)}
             </div>
@@ -330,6 +351,17 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
     </Sheet>
   )
 }
+
+/** Cada solicitud de una visita, con la falla que probaba. */
+const saveSteps = (v: Visit & { requests: Asked[] }) =>
+  download(
+    `honeypot-${v.ip.replace(/[^\w.]+/g, '_') || v.id}`,
+    [tr('Fecha', 'Date'), 'IP', tr('Método', 'Method'), 'URL', tr('Ataque', 'Attack'), 'CVE', 'CVSS', tr('Falla de', 'Flaw in'), tr('Buscaba', 'After'), tr('Regla', 'Rule'), tr('Comando', 'Command'), 'Body', tr('Respuesta', 'Response'), tr('Lo que se le respondió', 'What it got')],
+    v.requests.map((r) => {
+      const e = explain(r)
+      return [isoDate(r.at), v.ip, r.method, r.url, e?.name ?? (r.kind && attackName(r)), e?.cve?.id, e?.cve?.score, e?.cve?.name, e?.wanted.join(', '), r.rule, r.command, r.body, r.status, replyName(r.reply)]
+    }),
+  )
 
 /** Los campos de la cuenta solo se saben con las reglas. */
 function NewRule({ app, start, onClose }: { app: string; start: Start; onClose: () => void }) {

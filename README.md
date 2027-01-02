@@ -191,6 +191,7 @@ cd ui && pnpm install && pnpm build && cd ..           # the cloud needs ui/dist
 cargo test --features cloud
 cargo build --features cloud && node test/cloud.mjs target/debug/waf target/debug/garita-cloud
 node test/mcp.mjs target/debug/waf target/debug/garita-cloud
+node test/explain.mjs                                  # what the panel says about an attack: its CVE and what it was after
 pnpm -C ui dev                                         # panel on :5190, against the cloud on :4510 or WAF_API in ui/.env.local
 node test/drain.mjs target/debug/waf                    # restarting without losing a request
 node test/handoff.mjs target/debug/waf                  # the same, without a backup in nginx

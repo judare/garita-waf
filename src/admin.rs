@@ -418,6 +418,9 @@ struct SearchVisits {
     /// La gráfica se acerca si todo es reciente
     #[serde(default)]
     fit: bool,
+    /// Para el archivo: todas
+    #[serde(default)]
+    all: bool,
 }
 #[derive(Deserialize)]
 struct OneVisit {
@@ -1862,7 +1865,7 @@ impl Admin {
             &input.q,
             &input.goal,
             input.quiet,
-            VISITS,
+            if input.all { EXPORT } else { VISITS },
             input.fit,
         );
         said["visits"] = self.with_origin(said["visits"].take());

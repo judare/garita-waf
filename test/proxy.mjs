@@ -23,6 +23,7 @@ const PEOPLE = {
   caro: { userId: 11, customerId: "c1" },
   robot: { userId: 12, customerId: "c12", limits: { parallel: true } },
   aparte: { userId: 20, customerId: "c20" },
+  nueva: { userId: 21, customerId: "c21" },
   tope: { userId: 3, customerId: "c3", limitPerMinute: 3 },
 };
 async function whoIs(req, res) {
@@ -356,7 +357,7 @@ try {
     const walk = async (tok, ip, n) => { const out = []; for (let i = 0; i < n; i++) out.push((await as(tok, { ip, path: `/facturas/${i}` })).status); return out; };
     const walked = await walk("viajera", "31.8.1.1", 200);
     ok("recorrer datos en orden: empieza pasando y termina rechazado", walked[0] === 200 && walked.at(-1) === 429, walked.join());
-    const [moved, other] = [(await as("viajera", { ip: "31.8.1.2" })).status, (await as("ana", { ip: "31.8.1.1" })).status];
+    const [moved, other] = [(await as("viajera", { ip: "31.8.1.2" })).status, (await as("nueva", { ip: "31.8.1.1" })).status];
     ok("cambiar de IP no lo salva, y otra cuenta sigue", moved === 429 && other === 200, `${moved}, ${other}`);
     const strange = (await mind()).odd[0];
     ok("dice quién y por qué", strange.score >= 97 && strange.who?.userId && strange.why.some((x) => x.about === "datos en orden"), JSON.stringify(strange));
@@ -641,6 +642,7 @@ try {
     const seen = await say("honeypot"), visit = seen.visits.find((v) => v.ip === "81.1.1.2");
     ok("la visita, y quién usó su llave", seen.on && visit?.count === 2 && visit.goals.secrets && visit.used[0]?.ip === "81.1.1.8" && seen.total.used === 1, visit);
     const quiet = await say("honeypot", { quiet: true });
+    ok("el archivo trae las mismas visitas", (await say("honeypot", { all: true })).visits.length === seen.visits.length);
     ok("quien no ataca va aparte, y los días suman lo mismo", (await say("honeypot", { quiet: false })).visits.every((v) => v.hostile) && quiet.visits.every((v) => !v.hostile) && quiet.visits.length === seen.total.quiet && seen.days.length === 30 && seen.days.reduce((n, d) => n + d[0], 0) === seen.total.visits, seen.total);
     await call("/wp-login.php?u=1'+union+select+1,2--", { ip: "81.1.1.2" });
     const both = (await say("honeypot")).visits.find((v) => v.id === visit.id)?.decoys;

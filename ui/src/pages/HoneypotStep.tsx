@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { explain } from '../explain'
 import { attackName, number } from '../format'
 import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../honeypot'
 import { copy, Mono, TextButton } from '../kit'
 import { tr } from '../lang'
+import { CveMark, Explain } from './Explain'
 
 export const CHIP = 'inline-block shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px]'
 const WELL = 'overflow-hidden rounded-[14px] bg-well shadow-[inset_0_0_0_.5px_var(--edge)]'
@@ -52,23 +54,28 @@ export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
   const [open, setOpen] = useState(false)
   const time = new Date(r.at).toLocaleTimeString(undefined, { hour12: false })
   const { path, query } = queryOf(r.url)
+  const e = useMemo(() => explain(r), [r])
   return (
     <div className="border-b border-fill/[.07]">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-mx-2.5 flex w-[calc(100%+20px)] items-start gap-3 rounded-[10px] px-2.5 py-2.5 text-left text-[13px] leading-5 transition-colors hover:bg-fill/[.03]">
-        <span className="shrink-0 tabular-nums text-ink-3">{time}</span>
+      {/* el botón cubre la fila por debajo: así el enlace del CVE no queda dentro de otro botón */}
+      <div className="relative -mx-2.5 flex items-start gap-3 rounded-[10px] px-2.5 py-2.5 text-[13px] leading-5 transition-colors hover:bg-fill/[.03]">
+        <button type="button" aria-expanded={open} aria-label={`${time} ${r.method} ${r.url.slice(0, 120)}`} onClick={() => setOpen(!open)} className="absolute inset-0 rounded-[10px]" />
+        <span className="pointer-events-none relative shrink-0 tabular-nums text-ink-3">{time}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate"><Mono><span className="text-ink-3">{r.method}</span> {r.url}</Mono></span>
           <span className="block truncate text-[12.5px] text-ink-3">
-            {r.command ? <Mono><span className="text-good">$</span> {r.command}</Mono> : replyName(r.reply)}
+            {r.command ? <Mono><span className="text-good">$</span> {r.command}</Mono> : e?.wanted.length ? tr(`Buscaba: ${e.wanted.slice(0, 3).join(' · ')}`, `After: ${e.wanted.slice(0, 3).join(' · ')}`) : replyName(r.reply)}
           </span>
         </span>
+        {e?.cve && <CveMark link cve={e.cve} className="relative leading-5 max-sm:hidden" />}
         {r.new && <span className={`${CHIP} soft bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
-        {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad max-sm:hidden`}>{attackName(r)}</span>}
+        {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad max-sm:hidden`}>{e?.name ?? attackName(r)}</span>}
         <span className={`${CHIP} tabular-nums ${good(r.status)}`}>{r.status}</span>
         <svg viewBox="0 0 16 16" aria-hidden className={`mt-0.5 h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6] transition-transform ${open ? 'rotate-90' : ''}`}><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-      </button>
+      </div>
       {open && (
         <div className="space-y-3 pb-5 pt-1.5">
+          {e && <Explain e={e} kind={r.kind} safe />}
           <Pane title={tr('Lo que mandó', 'What it sent')} right={<TextButton onClick={() => copy(rawOf(r))}>{tr('Copiar', 'Copy')}</TextButton>}>
             <p className="flex items-start gap-2.5 px-4 py-3">
               <span className={`${CHIP} mt-px bg-fill/[.09] font-mono text-ink-2`}>{r.method}</span>

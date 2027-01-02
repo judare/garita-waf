@@ -90,10 +90,12 @@ const ACCOUNT_TAGS: Record<string, string> = {
 }
 /** Una regla sin su descripción a la mano: la de una cuenta, un tipo, o el nombre que se le puso. */
 export const ruleName = (id: string) => ACCOUNT_TAGS[id] ?? kindName(id)
+/** Las fallas que todos conocen por su nombre dicen más que su tipo. */
+const FAMOUS: Record<string, string> = { 'react-flight': 'React2Shell', jndi: 'Log4Shell', 'text-lookup': 'Text4Shell', shellshock: 'Shellshock' }
 /** Qué fue un ataque: el tipo y, si es de una cuenta, por qué. */
-export const attackName = (o: { kind: string; rule: string }) => (['identity', 'honeypot'].includes(o.kind) && ACCOUNT_TAGS[o.rule]) || kindName(o.kind)
+export const attackName = (o: { kind: string; rule: string }) => FAMOUS[o.rule] ?? ((['identity', 'honeypot'].includes(o.kind) && ACCOUNT_TAGS[o.rule]) || kindName(o.kind))
 export const tagName = (r: Pick<Live, 'tag' | 'kind' | 'rule'>) =>
-  r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : r.kind === 'behavior' ? KINDS.behavior! : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? kindName(r.kind) : TAGS[r.tag]
+  r.kind === 'identity' ? (ACCOUNT_TAGS[r.rule] ?? KINDS.identity!) : r.kind === 'behavior' ? KINDS.behavior! : (r.tag === 'attack' || r.tag === 'origin') && r.kind ? (FAMOUS[r.rule] ?? kindName(r.kind)) : TAGS[r.tag]
 
 const NOT_COUNTRIES = 'AC AN BU CP CQ CS DD DG DY EA EU EZ FX HV IC NH NT QO QU RH SU TA TP UK UN VD XA XB XX YD YU ZR ZZ'.split(' ')
 const regions = new Intl.DisplayNames(LANG, { type: 'region' })
