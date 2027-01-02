@@ -1,15 +1,15 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { explain } from '../explain'
 import { attackName, number } from '../format'
 import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../honeypot'
-import { copy, Mono, TextButton } from '../kit'
+import { copy, Mono, Sheet, TextButton } from '../kit'
 import { tr } from '../lang'
 import { CveMark, Explain } from './Explain'
 
 export const CHIP = 'inline-block shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px]'
 const WELL = 'overflow-hidden rounded-[14px] bg-well shadow-[inset_0_0_0_.5px_var(--edge)]'
 /** Texto y nada más: lo escribió quien ataca. */
-const PRE = 'max-h-[340px] overflow-auto whitespace-pre-wrap break-all px-4 py-3 font-mono text-[12px] leading-[18px] text-ink-2'
+const PRE = 'max-h-[480px] overflow-auto whitespace-pre-wrap break-all px-4 py-3 font-mono text-[12px] leading-[18px] text-ink-2'
 
 /** Lo que intentó correr en el servidor, y lo que le salió, como se ve en una terminal. */
 export function Commands({ v }: { v: Visit & { requests: Asked[] } }) {
@@ -47,20 +47,18 @@ export function Commands({ v }: { v: Visit & { requests: Asked[] } }) {
 /** Una página entera no es la salida de un comando. */
 const outOf = (r: Asked) => (r.answer && r.answer_kind?.startsWith('text/plain') ? r.answer.trim() : null)
 
-const good = (status: number) => (status < 300 ? 'soft bg-good/15 text-good' : status < 400 ? 'soft bg-accent/15 text-accent' : 'bg-fill/[.09] text-ink-2')
+const timeOf = (r: Asked) => new Date(r.at).toLocaleTimeString(undefined, { hour12: false })
 
-/** Una solicitud: qué pidió, con qué, y qué se le contestó. */
-export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
-  const [open, setOpen] = useState(false)
-  const time = new Date(r.at).toLocaleTimeString(undefined, { hour12: false })
-  const { path, query } = queryOf(r.url)
+/** Una solicitud en la lista; al tocarla se abre en su hoja. */
+export function Step({ r, onOpen }: { r: Asked; onOpen: () => void }) {
+  const time = timeOf(r)
   const e = useMemo(() => explain(r), [r])
   const flaw = e?.cve ?? e?.tactic
   return (
     <div className="border-b border-fill/[.07]">
       {/* el botón cubre la fila por debajo: así el enlace del CVE no queda dentro de otro botón */}
       <div className="relative -mx-2.5 flex items-start gap-3 rounded-[10px] px-2.5 py-2.5 text-[13px] leading-5 transition-colors hover:bg-fill/[.03]">
-        <button type="button" aria-expanded={open} aria-label={`${time} ${r.method} ${r.url.slice(0, 120)}`} onClick={() => setOpen(!open)} className="absolute inset-0 rounded-[10px]" />
+        <button type="button" aria-haspopup="dialog" aria-label={`${time} ${r.method} ${r.url.slice(0, 120)}`} onClick={onOpen} className="absolute inset-0 rounded-[10px]" />
         <span className="pointer-events-none relative shrink-0 tabular-nums text-ink-3">{time}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate"><Mono><span className="text-ink-3">{r.method}</span> {r.url}</Mono></span>
@@ -77,32 +75,74 @@ export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
           </span>
         )}
         <span className="w-7 shrink-0 text-right tabular-nums text-ink-4">{r.status}</span>
-        <svg viewBox="0 0 16 16" aria-hidden className={`mt-0.5 h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6] transition-transform ${open ? 'rotate-90' : ''}`}><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <svg viewBox="0 0 16 16" aria-hidden className="mt-0.5 h-4 w-4 shrink-0 fill-none stroke-ink-4 stroke-[1.6]"><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </div>
-      {open && (
-        <div className="space-y-3 pb-5 pt-1.5">
-          {e && <Explain e={e} kind={r.kind} safe />}
-          <Pane title={tr('Lo que mandó', 'What it sent')} right={<TextButton onClick={() => copy(rawOf(r))}>{tr('Copiar', 'Copy')}</TextButton>}>
-            <p className="flex items-start gap-2.5 px-4 py-3">
-              <span className={`${CHIP} mt-px bg-fill/[.09] font-mono text-ink-2`}>{r.method}</span>
-              <span className="min-w-0 flex-1 break-all font-mono text-[12.5px] leading-5">{path}</span>
-            </p>
-            {query.length > 0 && <Fold open title={tr('Parámetros', 'Parameters')} count={query.length}><Pairs list={query} /></Fold>}
-            {r.body && <Body r={r} />}
-            {r.headers.length > 0 && <Fold title={tr('Encabezados', 'Headers')} count={r.headers.length}><Pairs list={r.headers} /></Fold>}
-          </Pane>
-          <Pane title={tr('Lo que se le respondió', 'What it got')} right={r.answer ? <TextButton onClick={() => copy(r.answer!)}>{tr('Copiar', 'Copy')}</TextButton> : null}>
-            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3 text-[13px] leading-5">
-              <span className={`${CHIP} tabular-nums ${good(r.status)}`}>{r.status}</span>
-              <span className="min-w-0 flex-1">{replyName(r.reply)}</span>
-              <span className="text-[12.5px] text-ink-3">{[r.answer_kind?.split(';')[0], r.wait > 0 && tr(`esperó ${lasted(Math.max(r.wait, 1000))}`, `waited ${lasted(Math.max(r.wait, 1000))}`)].filter(Boolean).join(' · ')}</span>
-            </p>
-            {r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : tr('Sin contenido guardado', 'No content kept')}</p>}
-          </Pane>
-          <div className="-ml-2.5"><TextButton edits tone="accent" onClick={onRule}>{tr('Crear regla con esto', 'Create a rule from this')}</TextButton></div>
-        </div>
-      )}
     </div>
+  )
+}
+
+const ARROW = (d: string) => <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 fill-none stroke-current stroke-[1.7]"><path d={d} strokeLinecap="round" strokeLinejoin="round" /></svg>
+
+/** Una solicitud sola: qué intentaba, qué mandó y qué se le contestó. Con las flechas se pasa a la de al lado. */
+export function StepSheet({ list, at, onAt, onRule, onClose }: { list: Asked[]; at: number; onAt: (at: number) => void; onRule: (r: Asked) => void; onClose: () => void }) {
+  const r = list[at]!
+  const { path, query } = queryOf(r.url)
+  const e = useMemo(() => explain(r), [r])
+  const name = e?.name ?? (r.kind ? attackName(r) : tr('Solicitud', 'Request'))
+  const top = useRef<HTMLDivElement>(null)
+  useEffect(() => void top.current?.parentElement?.scrollTo(0, 0), [at])
+  const go = (to: number) => list[to] && onAt(to)
+  useEffect(() => {
+    const press = (ev: KeyboardEvent) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[ev.key]
+      // con otra hoja encima, las flechas son de ella
+      if (step && !ev.metaKey && !ev.altKey && [...document.querySelectorAll('dialog[open]')].at(-1)?.contains(top.current)) go(at + step)
+    }
+    addEventListener('keydown', press)
+    return () => removeEventListener('keydown', press)
+  })
+  const turn = (to: number, label: string, d: string) => (
+    <button type="button" aria-label={label} title={label} disabled={!list[to]} onClick={() => go(to)} className="grid h-8 w-8 place-items-center rounded-full bg-fill/[.07] text-ink-2 transition-colors enabled:hover:bg-fill/[.13] disabled:opacity-35">{ARROW(d)}</button>
+  )
+  return (
+    <Sheet
+      wide
+      onClose={onClose}
+      title={
+        <>
+          <h2 className="text-[20px] font-bold tracking-[-0.02em]">{name}</h2>
+          <p className="pt-1 text-[13.5px] leading-5 tabular-nums text-ink-3">{timeOf(r)}{list.length > 1 && ` · ${tr(`${number(at + 1)} de ${number(list.length)}`, `${number(at + 1)} of ${number(list.length)}`)}`}</p>
+        </>
+      }
+      footer={
+        <>
+          <span className="-ml-2.5 flex-1"><TextButton edits tone="accent" onClick={() => onRule(r)}>{tr('Crear regla con esto', 'Create a rule from this')}</TextButton></span>
+          {list.length > 1 && turn(at - 1, tr('Anterior', 'Previous'), 'm10 4-4 4 4 4')}
+          {list.length > 1 && turn(at + 1, tr('Siguiente', 'Next'), 'm6 4 4 4-4 4')}
+        </>
+      }
+    >
+      <div ref={top} key={at} className="space-y-5">
+        {e && <Explain titled={name} e={e} kind={r.kind} safe />}
+        <Pane title={tr('Lo que mandó', 'What it sent')} right={<TextButton onClick={() => copy(rawOf(r))}>{tr('Copiar', 'Copy')}</TextButton>}>
+          <p className="flex items-start gap-2.5 px-4 py-3">
+            <span className={`${CHIP} mt-px bg-fill/[.09] font-mono text-ink-2`}>{r.method}</span>
+            <span className="min-w-0 flex-1 break-all font-mono text-[12.5px] leading-5">{path}</span>
+          </p>
+          {query.length > 0 && <Fold open title={tr('Parámetros', 'Parameters')} count={query.length}><Pairs list={query} /></Fold>}
+          {r.body && <Body r={r} />}
+          {r.headers.length > 0 && <Fold title={tr('Encabezados', 'Headers')} count={r.headers.length}><Pairs list={r.headers} /></Fold>}
+        </Pane>
+        <Pane title={tr('Lo que se le respondió', 'What it got')} right={r.answer ? <TextButton onClick={() => copy(r.answer!)}>{tr('Copiar', 'Copy')}</TextButton> : null}>
+          <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3 text-[13px] leading-5">
+            <span className={`${CHIP} bg-fill/[.09] tabular-nums text-ink-2`}>{r.status}</span>
+            <span className="min-w-0 flex-1">{replyName(r.reply)}</span>
+            <span className="text-[12.5px] text-ink-3">{[r.answer_kind?.split(';')[0], r.wait > 0 && tr(`esperó ${lasted(Math.max(r.wait, 1000))}`, `waited ${lasted(Math.max(r.wait, 1000))}`)].filter(Boolean).join(' · ')}</span>
+          </p>
+          {r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : tr('Sin contenido guardado', 'No content kept')}</p>}
+        </Pane>
+      </div>
+    </Sheet>
   )
 }
 

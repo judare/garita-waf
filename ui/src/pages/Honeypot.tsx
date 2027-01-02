@@ -15,7 +15,7 @@ import { HoneypotComb } from './HoneypotComb'
 import { AddDecoy, DecoySheet } from './HoneypotDecoy'
 import { HoneypotReplay, type Full } from './HoneypotReplay'
 import { HoneypotSheet } from './HoneypotSheet'
-import { CHIP, Commands, Step } from './HoneypotStep'
+import { CHIP, Commands, Step, StepSheet } from './HoneypotStep'
 import { RuleEditor, type Start } from './RuleEditor'
 
 const DAY = 86_400_000
@@ -236,6 +236,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
   const [making, setMaking] = useState<Start | null>(null)
   const [replaying, setReplaying] = useState(false)
   const title = useRef<HTMLHeadingElement>(null)
+  const [step, setStep] = useState<number | null>(null)
   const main = useMemo(() => worst(v?.requests ?? []), [v])
   const list = (label: string, items: string[]) =>
     items.length > 0 && (
@@ -311,10 +312,11 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
               <Download disabled={!v.requests.length} onClick={() => saveSteps(v)} />
             </div>
             <div className="mt-2 border-t border-fill/[.09]">
-              {v.requests.map((r, i) => <Step key={i} r={r} onRule={() => setMaking({ name: tr(`Del honeypot: ${r.url.split('?')[0]}`, `From the honeypot: ${r.url.split('?')[0]}`).slice(0, 60), conditions: conditionsFrom(r), from: { visit: v.id, at: r.at } })} />)}
+              {v.requests.map((r, i) => <Step key={i} r={r} onOpen={() => setStep(i)} />)}
             </div>
             {v.count > v.requests.length && <p className="pt-3 text-[13px] text-ink-3">{tr(`Se guardaron las primeras ${number(v.requests.length)} de ${number(v.count)}.`, `The first ${number(v.requests.length)} of ${number(v.count)} were kept.`)}</p>}
           </div>
+          {step !== null && <StepSheet list={v.requests} at={step} onAt={setStep} onClose={() => setStep(null)} onRule={(r) => setMaking({ name: tr(`Del honeypot: ${r.url.split('?')[0]}`, `From the honeypot: ${r.url.split('?')[0]}`).slice(0, 60), conditions: conditionsFrom(r), from: { visit: v.id, at: r.at } })} />}
           {making && <NewRule app={app} start={making} onClose={() => setMaking(null)} />}
         </>
       )}
