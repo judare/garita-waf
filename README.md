@@ -7,7 +7,7 @@
 
 <h1 align="center">Garita WAF</h1>
 
-A WAF for your apps. A *garita* is the sentry box on a fortress wall: it stands between nginx and your apps, checks every request, rejects attacks and blocks IPs. Your server runs a single Rust binary, with no database; the panel (React) lives apart, in the cloud, and keeps nothing from your projects.
+A WAF for your apps. A *garita* is the sentry box on a fortress wall: it stands between nginx and your apps, checks every request, rejects attacks and blocks IPs. Your server runs a single Rust binary, with no database; the panel lives apart, in the cloud ([garita.run](https://garita.run)), and keeps nothing from your projects.
 
 ```
 APIs             nginx → WAF :4500 → app        (HTTP, streaming and WebSocket)
@@ -62,15 +62,15 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 - **Providers**: a project can leave out an internet provider, an ASN or a VPN, from Rules or from an attack; it first tells you how many people came through it in 24 h. It recognizes iCloud Private Relay, Cloudflare WARP, NordVPN, Mullvad, Private Internet Access and IVPN, which publish their networks; for the rest it only knows they are a VPN. iCloud Private Relay is ordinary people with an iPhone or a Mac.
 - **IP reputation** (`src/reputation.rs`): off by default. When it is on, the server asks Garita's cloud how bad each arriving IP is, over its authenticated connection, and remembers the answer for as long as the cloud says. Each project sets from what score and how many reports it rejects, and from what it blocks for 24 h; both numbers must be met. An unknown IP waits up to 300 ms; with no answer it gets in. The panel shows the score next to each IP. **While it is on, that server sends the cloud every public IP that arrives, and the ones it blocks for an attack** (never those of a `private` project's attacks). Real Google and Bing always get in.
 - **Honeypot** (`src/honeypot.rs`, `src/decoy.rs`): off by default, per project. On a static site it needs `waf-errors.conf` and `waf-error-page.conf`: `garita update` does not touch the ones you have, so copy them from `deploy/nginx` and reload nginx. When it is on, every blocked IP, whatever rule blocked it, every clear attack and every IP rejected for its reputation get made-up answers instead of a 403: a fake `.env`, a WordPress login, a database error, the output of a command that never ran. Nothing reaches the app, nothing they send is ever executed, and answers are slow on purpose (64 at once at most). They are the same for one visitor and different for everyone else. Each kind of decoy turns off on its own (a Git repository that can be cloned, GraphQL, Swagger, an MCP server, Spring, webshells…), and none answers on a route the app uses. The project chooses who goes in by what rejected them: attacks by severity, reputation, countries, or its own rules. Its own tab shows what each one was after, step by step: paths, headers, bodies up to 64 KB, commands, uploads and passwords tried (masked), for 30 days, only on your server; from any request you can start a rule. The pages it shows (WordPress, phpMyAdmin, Adminer, Jenkins, Grafana, phpinfo…) are plain HTML files in [`honeypot/`](honeypot/README.md). Some answers carry a note no person would see, written for AI agents: add two numbers spelled out in words and request an address. Whoever does it is marked as a likely AI, with how long it took; it is only a hint. The keys in those fake files are decoys: whoever uses one, from any IP, is blocked and you get an email. You can add routes of your own that the honeypot answers without blocking. Someone on a blocked IP who is not attacking sees a plain 503, and only the path is kept. **While it is on, that server tells the cloud about attacks no rule knew, and the rules you make from them**, without IPs, domains or keys.
-- **Suggested rules** (`src/cloud/lessons.rs`): with what honeypots tell, whoever is in `reviewers` of `garita.toml` writes and publishes a rule. The owner and admins of each project see it in Rules as a suggestion, with its code; it reaches the server only if they accept it, and starts by only logging.
+- **Suggested rules**: with what honeypots tell, the Garita team writes and publishes a rule. The owner and admins of each project see it in Rules as a suggestion, with its code; it reaches the server only if they accept it, and starts by only logging.
 - **Bots** (`src/bots.rs`): automated browsers, anyone posing as Google or Bing (checked against their official ranges), crawlers and programs. By default it only logs. The doubtful is never blocked. A fully disguised automated browser does not show in the headers.
 - **Custom rules** (`src/scripts.rs`): with conditions or in JavaScript, with `request` (path, query, headers, body, country, VPN, Tor, bot) and `block`, `ban` and `log`. How to write them, for a person or an agent: [`docs/custom-rules.md`](docs/custom-rules.md). They can remember things between requests with `memory`. They run in QuickJS with no network or disk, with 10 ms and 16 MB per request; if one fails, the request passes and the panel says so.
 - **Project code** (`src/hooks.rs`): optional, one per project. `onRequest` sees each request before it is checked, and `onResponse` each answer before it is sent; both can change it: open encrypted bodies, count attempts per IP, user or customer, answer on their own, or reshape the WAF's rejections. Bodies, encryption, secrets and memory are in Rust. Only the server's owner can change it, with two-step verification, and secrets never leave the server. If it fails, the project chooses whether the request passes or gets a 503: [`docs/project-code.md`](docs/project-code.md).
 - **Accounts** (`src/identity.rs`): optional. With `[identity]` in its file, the WAF asks a route of the app who each token belongs to: the customer, the user and their risk show in Stream, Attacks and Traffic, each account has its own page (IPs, routes, countries) and can be blocked whatever IP it uses. Depending on what the app sends, more rules turn on (high risk, two countries, many IPs) and so do conditions for custom rules. How to build that route: [`docs/identity.md`](docs/identity.md).
 - **One at a time** (`Engine::turn`): against race conditions. On the routes you choose, a user (or a whole customer) cannot send another request until the app answers the previous one, from any IP. Off by default.
 - **New fields** (`src/fields.rs`): it learns which fields each route receives, and their types, from JSON and forms. After 3 days and 100 requests with nothing new, it logs and alerts when one arrives that never had (`isAdmin` in `POST /profile`) or changes type. It never stops anything, and keeps names and types, not values. It needs to be the proxy.
-- **Alerts** (`src/alerts.rs`): an email when there is a new attack, and another if the server goes 5 minutes without connecting. They go to the account's email. They also go to Telegram, Slack or Discord (`src/cloud/chat.rs`), up to 5 per account, chosen in Settings › Alerts. They say how serious it is, what it was after, from which IP and country, against which path, how it ended and what to do. What was sent, and whose session it was, are only seen in the panel.
-- **AI assistants** (MCP): Claude Code, Cursor or any other MCP client can look up attacks, try and create rules, and block, with a key that only reads or also makes changes: [`docs/mcp.md`](docs/mcp.md) (in Spanish).
+- **Alerts** (`src/alerts.rs`): an email when there is a new attack, and another if the server goes 5 minutes without connecting. They go to the account's email. They also go to Telegram, Slack or Discord, up to 5 per account, chosen in Settings › Alerts. They say how serious it is, what it was after, from which IP and country, against which path, how it ended and what to do. What was sent, and whose session it was, are only seen in the panel.
+- **AI assistants** (MCP): Claude Code, Cursor or any other MCP client can look up attacks, try and create rules, and block, with a key that only reads or also makes changes. You create it in the panel, in your account.
 - **Turn routes off**: a route or folder that is off answers 503 without reaching the app, for everyone and in any mode.
 - **Error pages**: nginx's are never seen; the WAF serves its own (`src/page.html`, or JSON if it is not a browser).
 - **Routes**: learned from traffic (`GET /v1/users/:id`), with what each one answers (a page, JSON, XML, an image, a file…) as its icon; a folder shows what almost all of its routes answer. Each one, or a group (`POST /v1/auth/*`), can have a limit per minute, who gets in, a mode and what not to check. `{name}` is exactly one segment (`/pay/{token}`), and `{name:24+}` one of 24 or more letters, digits, `-` or `_`: `GET /{token:24+}` opens payment links and not `/admin`. The panel shows them by folder. The most specific wins; what it does not say is inherited from its folder, and what is not checked adds up. Exceptions go here, not in the project's file.
@@ -80,9 +80,9 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 - **Groups** (in Trust): named IPs and ranges. A route can let in only certain groups; their requests are still checked. To close a whole project except a few routes, Routes › Who gets in: choose the groups and list what stays open to the internet. A fully trusted one enters any route unchecked. With `[identity]` you can also trust a user or a customer.
 - **Scope**: rules and routes belong to each project. An automatic block applies to all of them; a manual one or a trusted IP, to the project, unless "In all" is checked.
 - **Traffic and Stream**: statuses and times only where the WAF is the proxy; for a static site it sees the request, not the response. Keys and free text are hidden in URLs.
-- **Map**: location and internet provider come from DB-IP (City Lite and ASN Lite) on the server; no IP goes to an outside service for this. They update every month (`waf-geo.timer`). The background does come from OpenFreeMap, and the sea depth from NOAA's ETOPO1 (`ui/sea.py`). The server shows where its public IP is, unless `location` says otherwise. Click a country to see who comes from it, and block it or let it in.
-- **Corrected countries** (`src/cloud/places.rs`): when the database puts a network in the wrong country, whoever is in `reviewers` says where it is from, in their account › For everyone. It reaches every connected server within seconds, and stays there if the cloud goes down.
-- **Networks spread across countries** (`src/cloud/areas.rs`): Cloudflare (WARP), Apple (iCloud Private Relay) and Starlink give each country some of their IPs and publish which. The cloud downloads those lists every 6 hours, merges them and sends them to every connected server; a correction made by hand wins over them. Change or turn off each one in `[location]` of `garita.toml`.
+- **Map**: location and internet provider come from DB-IP (City Lite and ASN Lite) on the server; no IP goes to an outside service for this. They update every month (`waf-geo.timer`). The background does come from OpenFreeMap, and the sea depth from NOAA's ETOPO1. The server shows where its public IP is, unless `location` says otherwise. Click a country to see who comes from it, and block it or let it in.
+- **Corrected countries**: when the database puts a network in the wrong country, the Garita team says where it is from. It reaches every connected server within seconds, and stays there if the cloud goes down.
+- **Networks spread across countries**: Cloudflare (WARP), Apple (iCloud Private Relay) and Starlink give each country some of their IPs and publish which. The cloud downloads those lists every 6 hours, merges them and sends them to every connected server; a correction made by hand wins over them.
 - **Folder and private**: a project can be just a folder of a domain (`example.com/shop`). With `private = true` it protects the same but does not store IP, location, browser or query; only an IP that ends up blocked.
 - **Activity**: every request of the last half hour stays in memory, attack or not, to search in Stream (longer with little traffic: up to 10,000 per project; with a lot, the cap of 200,000 across all of them rules). A normal restart keeps them.
 - **Audit** (`src/activity.rs`): each attack is stored with what that IP had been doing in every project (its last 500 requests, or 5,000 if it was blocked; without the body) in `/var/lib/waf/activity`, for 30 days and up to 200 MB; if they do not fit, blocks are the last to be deleted. You see it when you open an attack or a block. There is none for a `private` project.
@@ -113,8 +113,6 @@ It downloads the latest release, verifies its checksum, starts it and connects i
 | `src/admin.rs` | What the panel sees and changes; only answers on a local socket |
 | `src/link.rs` | `waf connect`: the connection to the cloud |
 | `src/cli.rs` | `garita …`: the server's command line |
-| `src/cloud/` | The cloud: accounts, keys, agent connections and MCP |
-| `ui/` | Panel; its build goes inside the cloud binary |
 
 ## Add a project
 
@@ -167,46 +165,31 @@ sudo garita update
 
 ## The agent and the cloud
 
-Two binaries from the same repo. The release only ships the agent.
+This repo is the agent: open source, and all that runs on your server. The cloud and the panel are a separate service, [garita.run](https://garita.run), and their code is not here.
 
 - **The agent** (`waf`) decides on its own. Everything it knows (attacks, traffic, sessions, settings, rules) stays on its server. If the cloud goes down, it protects just the same.
 - **Its connection** (`waf connect`, `waf-cloud.service`): the WAF serves anyone, so it does not reach the internet. This other process does: it holds the key, opens **one** connection to the cloud and answers through it what the panel asks. No ports are opened on the server.
-- **The cloud** (`garita-cloud`, `src/cloud`): keeps in MySQL, or in `users.json` without a database ([`docs/base-de-datos.md`](docs/base-de-datos.md)), the accounts, who was invited to which project, the name of each server, when it was last seen and the hash of its key; and, next to it, the photo someone uploads for a project. If a server turns on IP reputation, it also keeps the IPs that server blocked for an attack, for 30 days, with the type of attack and a mark of which account reported it; the IPs it asks about are not stored. If one turns on the honeypot, it keeps in `lessons.json` the new attacks it tells (method, path, body and browser, without IPs, domains or keys), for 30 days, with a mark of which account told them. Nothing else from your projects: that goes through its memory to whoever is looking at it and is never written. Whoever runs the cloud can change the agents' settings: use one you trust, or your own.
-- **The reputation service** (`src/cloud/reputation.rs`) joins two databases: public lists ([AbuseIPDB](https://www.abuseipdb.com/) through [borestad/blocklist-abuseipdb](https://github.com/borestad/blocklist-abuseipdb), and [ipsum](https://github.com/stamparm/ipsum)), downloaded every 6 hours, and what the agents report. It only answers connected agents. Reports alone never go over 70 of 100, and they count by account, so no one can get someone else blocked by default by accusing them. Change or turn off each list in `[reputation]` of `garita.toml`.
+- **The cloud** keeps the accounts, who was invited to which project, the name of each server, when it was last seen and the hash of its key; and, next to it, the photo someone uploads for a project. If a server turns on IP reputation, it also keeps the IPs that server blocked for an attack, for 30 days, with the type of attack and a mark of which account reported it; the IPs it asks about are not stored. If one turns on the honeypot, it keeps the new attacks it tells (method, path, body and browser, without IPs, domains or keys), for 30 days, with a mark of which account told them. Nothing else from your projects: that goes through its memory to whoever is looking at it and is never written. The cloud can change the agents' settings. Without it, the agent is managed from the command line (`garita help`).
+- **The reputation service** joins two databases: public lists ([AbuseIPDB](https://www.abuseipdb.com/) through [borestad/blocklist-abuseipdb](https://github.com/borestad/blocklist-abuseipdb), and [ipsum](https://github.com/stamparm/ipsum)), downloaded every 6 hours, and what the agents report. It only answers connected agents. Reports alone never go over 70 of 100, and they count by account, so no one can get someone else blocked by default by accusing them.
 - **The browser** keeps the last thing it showed (IndexedDB) to open instantly while fresh data arrives. It is erased when you sign out.
 - **Accounts**: the email is confirmed with a code, passwords have 10 characters or more, and you can require a second step (TOTP, with 10 backup codes). Sessions last 7 days.
-- **Teams** (`src/cloud/team.rs`): invite others to a single project, by email, as *View only*, *Can edit* or *Admin* (who also invites). They only see that project; the server, its key, its alerts and anything that applies to every project stay with its owner. The cloud checks each request before it reaches the agent.
+- **Teams**: invite others to a single project, by email, as *View only*, *Can edit* or *Admin* (who also invites). They only see that project; the server, its key, its alerts and anything that applies to every project stay with its owner. The cloud checks each request before it reaches the agent.
 - **Alerts by email** go to the account, and in Settings › Alerts the owner can add up to 10 more addresses per project. Each one only gets that project's alerts, after accepting from its own inbox, and every alert has a link to stop them.
-
-Your own cloud:
-
-1. `WAF_SSH="ssh …" deploy/cloud/deploy.sh`. The first time it leaves `/etc/garita/garita.toml` for you to fill in.
-2. Your Resend key, in `/etc/garita/resend.key` (owned by root, mode 600). The domain in `from` must be verified there.
-3. `deploy/cloud/nginx.conf` as the site of its domain (put yours in; it says how to get the certificate), and `sudo systemctl enable --now garita-cloud`.
-4. Once your account exists, `signup = false` if you do not want anyone else to sign up.
 
 ## Development
 
-The panel is in English and Spanish. Code comments and script messages are in Spanish.
+Code comments and script messages are in Spanish.
 
 ```sh
 cargo test                                             # the agent
 cargo build && node test/proxy.mjs target/debug/waf
 node test/attacks.mjs target/debug/waf                 # attacks and real use: no real request may fall
-cd ui && pnpm install && pnpm build && cd ..           # the cloud needs ui/dist
-cargo test --features cloud
-cargo build --features cloud && node test/cloud.mjs target/debug/waf target/debug/garita-cloud
-node test/mcp.mjs target/debug/waf target/debug/garita-cloud
-node test/explain.mjs                                  # what the panel says about an attack: its CVE and what it was after
-pnpm -C ui dev                                         # panel on :5190, against the cloud on :4510 or WAF_API in ui/.env.local
 node test/drain.mjs target/debug/waf                    # restarting without losing a request
 node test/handoff.mjs target/debug/waf                  # the same, without a backup in nginx
 node test/import.mjs target/debug/waf                   # blocks and trust from another WAF
 node test/blaze.mjs …; node test/comparison.mjs …       # how much it detects: docs/measurement.md
-node test/lang.mjs                                     # everything the server says has its English translation
 waf rule rule.js < cases.jsonl                         # a custom rule
 WAF_SSH="ssh -i key.pem user@server" deploy/deploy.sh         # the agent
-WAF_SSH="ssh -i key.pem user@server" deploy/cloud/deploy.sh   # the cloud
 ```
 
 To build for the server from a Mac: `rustup target add x86_64-unknown-linux-musl` (and `aarch64-…` for ARM; it links with Rust's `rust-lld`) and `brew install zig` (it compiles the C parts: QuickJS and ring).

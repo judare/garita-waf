@@ -1366,7 +1366,7 @@ mod tests {
         ("ai", "GET", "/.cursor/mcp.json", "", "probe"),
     ];
 
-    /// Lo que enseña el panel de cada señuelo (`ui/src/decoySamples.json`) es lo que se contesta de verdad.
+    /// Lo que enseña el panel de cada señuelo (`honeypot/samples.json`) es lo que se contesta de verdad.
     /// Si cambió a propósito: `SAMPLES=1 cargo test --lib muestra`.
     #[test]
     fn cada_tipo_tiene_su_muestra() {
@@ -1385,7 +1385,7 @@ mod tests {
             all.insert(id.into(), json!({ "method": method, "url": uri, "body": sent, "kind": said.kind, "answer": text }));
         }
         assert!(TYPES.iter().all(|id| all.contains_key(*id)));
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/src/decoySamples.json");
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/honeypot/samples.json");
         let now = serde_json::to_string_pretty(&Value::Object(all)).unwrap() + "\n";
         if std::env::var_os("SAMPLES").is_some() {
             std::fs::write(file, &now).unwrap();

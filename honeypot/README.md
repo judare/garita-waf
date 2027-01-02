@@ -1,6 +1,6 @@
 # Las páginas del honeypot
 
-Lo que ve quien ataca. Cada una es un HTML suelto, con su CSS adentro: ábrela con el navegador para verla y cámbiala aquí. Van dentro del programa: un cambio sale al compilar (`src/decoy.rs`). También salen en el panel, al reproducir una visita (`ui/src/pages/HoneypotReplay.tsx`), que llena el usuario y la clave.
+Lo que ve quien ataca. Cada una es un HTML suelto, con su CSS adentro: ábrela con el navegador para verla y cámbiala aquí. Van dentro del programa: un cambio sale al compilar (`src/decoy.rs`). También salen en el panel, al reproducir una visita, que llena el usuario y la clave.
 
 | Carpeta | Qué imita |
 |---|---|

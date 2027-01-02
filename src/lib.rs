@@ -1,4 +1,4 @@
-//! El agente (`waf`) y el cloud (`garita-cloud`, con el feature `cloud`).
+//! El agente (`waf`). Lo que es `pub` también lo usa el cloud, que vive en otro repo.
 
 pub mod accounts;
 pub mod activity;
@@ -10,8 +10,6 @@ pub mod behavior;
 pub mod body;
 pub mod bots;
 pub mod cli;
-#[cfg(feature = "cloud")]
-pub mod cloud;
 pub mod config;
 pub mod cost;
 pub mod crowds;
