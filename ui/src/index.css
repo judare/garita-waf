@@ -12,6 +12,10 @@
   --folder: #2682db;
   --picked: rgb(255 255 255 / 0.12);
   --bad: #ff6961;
+  /* el panal: cuántos cayeron */
+  --heat: #ec4a40;
+  --heat-off: #1c1c1e;
+  --heat-ink: #fff;
   --warn: #ffb340;
   --robot: #c39bff;
   --good: #30d158;
@@ -56,6 +60,9 @@
   --folder: #4fb0f7;
   --picked: #f5f5f7;
   --bad: #e0281e;
+  --heat: #e0352b;
+  --heat-off: #fff;
+  --heat-ink: #a31d15;
   --warn: #b8730a;
   --robot: #6e6e73;
   --good: #248a3d;

@@ -67,7 +67,13 @@ function Line({ of, at, onAt }: { of: Metric; at: number | null; onAt: (i: numbe
   )
 }
 
-/** Lo que ha atrapado: cada celda es un señuelo prendido, y toma color cuando alguien cae en él. En el borde, dónde agregar los apagados. */
+/** De apagado a encendido, según cuántos cayeron frente al que más atrapa. */
+function heat(count: number, most: number) {
+  const pct = Math.round(26 + 74 * Math.sqrt(Math.max(0, count - 1) / Math.max(1, most - 1)))
+  return { fill: `color-mix(in oklab, var(--heat) ${pct}%, var(--heat-off))`, ink: pct < 60 ? 'var(--heat-ink)' : '#fff' }
+}
+
+/** Lo que ha atrapado: cada celda es un señuelo prendido, y se pone más roja mientras más caen en él. En el borde, dónde agregar los apagados. */
 export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, facts, period, hours, onHours }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; chart: Metric; facts: Metric[]; period: string; /** Cuántas muestra la gráfica */ hours: number; onHours: (hours: number) => void; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
   const cells = useMemo(() => decoys.filter((d) => TECH[d.id] && d.on).sort((a, b) => b.count - a.count).slice(0, INWARD.length), [decoys])
   // caben todos, prendidos y apagados
@@ -121,22 +127,15 @@ export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, fact
 
       <div className="flex min-w-0 items-center justify-center px-6 py-7 max-lg:border-t max-lg:border-fill/[.09] lg:border-l lg:border-fill/[.09]">
       <svg viewBox="0 0 640 402" className="w-full max-w-[560px] overflow-visible" onPointerLeave={() => setOver(null)}>
-        <defs>
-          <linearGradient id="comb-light" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#fff" stopOpacity=".26" />
-            <stop offset=".55" stopColor="#fff" stopOpacity="0" />
-            <stop offset="1" stopColor="#000" stopOpacity=".12" />
-          </linearGradient>
-        </defs>
         {cells.map((c, i) => {
           const { x, y } = INWARD[i]!
           const on = c.count > 0
-          const { color } = TECH[c.id]!
+          const { fill, ink } = heat(c.count, cells[0]!.count)
           const name = DECOYS[c.id]?.[0] ?? c.id
           return (
             <g key={c.id} className="transition-transform duration-500 ease-apple" style={{ transform: `translate(${x}px, ${y}px)` }}>
               {/* laten todas las que buscó, no solo una */}
-              {fell.includes(c.id) && !over && <polygon key={turn} points={HEX} aria-hidden fill={color} stroke={color} strokeWidth="14" strokeLinejoin="round" className="animate-caught [transform-box:fill-box] [transform-origin:center]" />}
+              {fell.includes(c.id) && !over && <polygon key={turn} points={HEX} aria-hidden style={{ fill, stroke: fill }} strokeWidth="14" strokeLinejoin="round" className="animate-caught [transform-box:fill-box] [transform-origin:center]" />}
               <g
                 role="button"
                 tabIndex={0}
@@ -150,12 +149,11 @@ export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, fact
                 style={{ animationDelay: `${i * 35}ms` }}
               >
                 <g className={`transition-transform duration-300 ease-apple [transform-box:fill-box] [transform-origin:center] ${over === c.id ? 'scale-[1.09]' : ''}`}>
-                  <polygon points={HEX} strokeWidth="14" strokeLinejoin="round" className={on ? '' : 'fill-card stroke-card day:fill-fill day:stroke-fill day:opacity-[.07]'} style={on ? { fill: color, stroke: color } : undefined} />
-                  {on && <polygon points={HEX} strokeWidth="14" strokeLinejoin="round" fill="url(#comb-light)" stroke="none" transform="scale(1.145)" />}
-                  <g transform={on ? 'translate(0 -11)' : undefined} className={on ? 'text-white' : 'text-ink-4'}>
+                  <polygon points={HEX} strokeWidth="14" strokeLinejoin="round" className={on ? '' : 'fill-card stroke-card day:fill-fill day:stroke-fill day:opacity-[.07]'} style={on ? { fill, stroke: fill } : undefined} />
+                  <g transform={on ? 'translate(0 -11)' : undefined} className={on ? '' : 'text-ink-4'} style={on ? { color: ink } : undefined}>
                     <Mark id={c.id} />
                   </g>
-                  {on && <text y="37" textAnchor="middle" className="fill-white text-[17px] font-semibold tabular-nums">{number(c.count)}</text>}
+                  {on && <text y="37" textAnchor="middle" style={{ fill: ink }} className="text-[17px] font-semibold tabular-nums">{number(c.count)}</text>}
                 </g>
               </g>
             </g>
