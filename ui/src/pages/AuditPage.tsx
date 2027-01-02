@@ -9,6 +9,7 @@ import { NO_AUDIT, type AuditFind } from '../link'
 import { LOCALE, tr } from '../lang'
 import { DECOYS } from '../honeypot'
 import { REASONS } from './HoneypotWho'
+import { REASONS_IN } from './Allow'
 import { IpScore } from '../reputation'
 
 type Page = { entries: Audited[]; more: boolean; people: string[] }
@@ -31,6 +32,7 @@ const FIELDS: Record<string, string> = {
   until: tr('Hasta', 'Until'),
   rule: tr('Motivo', 'Reason'),
   note: tr('Nota', 'Note'),
+  reason: tr('Por qué se dejó entrar', 'Why it was let in'),
   blocks: tr('Bloqueos', 'Blocks'),
   trusts: tr('De confianza', 'Trusted'),
   ips: tr('También sus IP', 'Its IPs too'),
@@ -91,6 +93,7 @@ function show(field: string, v: unknown): string {
   if (field === 'until') return v === 'forever' ? tr('Para siempre', 'Forever') : fullDate(Number(v))
   if (field === 'mode' || field === 'body') return MODES.find(([m]) => m === (v as Mode))?.[1] ?? String(v)
   if (field === 'access') return v === 'open' ? tr('Todo internet', 'The whole internet') : v === 'all' ? tr('Todos', 'Everyone') : tr('Solo de confianza', 'Trusted only')
+  if (field === 'reason') return REASONS_IN[String(v)] ?? String(v)
   if (field === 'rule') return ruleName(String(v))
   if (typeof v === 'number') return number(v)
   return String(v)
@@ -184,7 +187,7 @@ function moveOf(c: Change): Move | null {
 }
 /** El de todo el cambio: si hay de varios, se movió. */
 function moveOfAll(e: Audited): Move {
-  const all = new Set(e.changes.map(moveOf).filter((m) => m !== null))
+  const all = new Set(e.changes.filter((c) => c.field !== 'reason').map(moveOf).filter((m) => m !== null))
   return all.size === 1 ? [...all][0]! : 'change'
 }
 
@@ -218,6 +221,8 @@ const SAID = new Set(['blocked', 'trusted', 'out', 'rule'])
 const NEW = new Set(['code', 'name'])
 const NONE = <span className="text-ink-4">—</span>
 function Changes({ e }: { e: Audited }) {
+  const why = e.changes.find((c) => c.field === 'reason')?.to
+  if (why) return <span className="block truncate" title={show('reason', why)}>{show('reason', why)}</span>
   if (/^(unblock|distrust|remove)/.test(e.action)) return NONE
   const created = e.changes.every((c) => c.from === null)
   const list = e.changes.filter((c) => !SAID.has(c.field) && !(created && NEW.has(c.field)) && moveOf(c))

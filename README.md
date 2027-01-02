@@ -171,6 +171,7 @@ Two binaries from the same repo. The release only ships the agent.
 - **The browser** keeps the last thing it showed (IndexedDB) to open instantly while fresh data arrives. It is erased when you sign out.
 - **Accounts**: the email is confirmed with a code, passwords have 10 characters or more, and you can require a second step (TOTP, with 10 backup codes). Sessions last 7 days.
 - **Teams** (`src/cloud/team.rs`): invite others to a single project, by email, as *View only*, *Can edit* or *Admin* (who also invites). They only see that project; the server, its key, its alerts and anything that applies to every project stay with its owner. The cloud checks each request before it reaches the agent.
+- **Alerts by email** go to the account, and in Settings › Alerts the owner can add up to 10 more addresses per project. Each one only gets that project's alerts, after accepting from its own inbox, and every alert has a link to stop them.
 
 Your own cloud:
 

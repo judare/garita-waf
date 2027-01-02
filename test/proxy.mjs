@@ -228,7 +228,12 @@ try {
     ok("la ficha muestra los dos bloqueos", (await mineOf("account", { by: "user", id: "5" })).blocks.length === 2 && (await mineOf("accounts", { by: "customer" })).accounts[0].blocked);
     await api("unblock-account", { app: "who", by: "customer", id: "c5" }, token);
     ok("dejarla entrar levanta sus IP, no el otro bloqueo", (await anon("31.3.1.4")) === 200 && (await as("rica", { ip: "31.3.1.4" })).status === 403);
-    await api("unblock-account", { app: "who", by: "user", id: "5" }, token);
+    await api("unblock-account", { app: "who", by: "user", id: "5", reason: " false-positive\n" }, token);
+    await api("unblock-account", { app: "who", by: "user", id: "5", reason: "otra vez" }, token);
+    {
+      const told = (await mineOf("audit", {})).entries.filter((x) => x.action === "unblock-account" && x.changes.some((c) => c.field === "reason"));
+      ok("por qué se desbloqueó queda en Auditoría, una sola vez", told.length === 1 && told[0].changes.find((c) => c.field === "reason").to === "false-positive" && (await mineOf("blocks", {})).reasons === true, told);
+    }
     ok("y al quitar los dos, entra", (await as("rica", { ip: "31.3.1.4" })).status === 200);
     const send = (token, ip, path = "/pagar", method = "POST") => call(path, { host: "who.co", ip, method, headers: { authorization: `Bearer ${token}` } }).then((x) => x.status);
     const burst = () => Promise.all([1, 2, 3, 4, 5].map((i) => send("ana", `31.6.1.${i}`)));

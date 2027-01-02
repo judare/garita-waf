@@ -6,7 +6,7 @@ import { useCatalog } from '../flaws'
 import { ago, attackName, country, plural, remaining } from '../format'
 import { useShared } from '../held'
 import { LOOKING } from '../impact'
-import { Flag, Mono, useLoad } from '../kit'
+import { Chip, Field, Flag, Mono, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
 import { decimal } from './Explain'
@@ -19,10 +19,20 @@ export type Allowing = {
   account?: { by: By; id: string }
   /** Qué pasa, si no es una IP ni una cuenta */
   about?: string
-  /** Si no es dejar entrar: la pregunta y el botón */
+  /** Confiar en la IP, no desbloquearla */
+  trust?: boolean
+  /** Si es otra cosa: la pregunta y el botón */
   ask?: string
   yes?: string
-  go: () => unknown
+  /** `reason`: por qué se desbloquea, si lo dijeron */
+  go: (reason?: string) => unknown
+}
+
+/** Los motivos de siempre se guardan por su id; otro, como lo escribieron. Quedan en Auditoría. */
+export const REASONS_IN: Record<string, string> = {
+  'false-positive': tr('Falso positivo', 'False positive'),
+  known: tr('Es cliente o del equipo', 'Customer or teammate'),
+  solved: tr('Ya se resolvió', 'Already solved'),
 }
 
 const MOST = 10
@@ -44,9 +54,10 @@ function strongest(events: Attack[]): Strong[] {
   return [...found.values()].sort((a, b) => b.rank - a.rank || b.times - a.times).slice(0, MOST)
 }
 
+const OTHER = 'other'
 const BUTTON = 'h-10 truncate rounded-full px-5 text-[14px] font-semibold transition-[opacity,background-color]'
 
-/** Desbloquear siempre pregunta. De una IP dice antes lo peor que intentó. */
+/** Desbloquear y confiar en una IP siempre preguntan. De una IP dice antes lo peor que intentó. */
 export function Allow({ app, asked: a, onClose }: { app: string; asked: Allowing; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -54,7 +65,11 @@ export function Allow({ app, asked: a, onClose }: { app: string; asked: Allowing
     box.current!.showModal()
     box.current!.focus()
   }, [])
-  const title = a.ask ?? tr(`¿Dejar entrar a ${a.name}?`, `Allow ${a.name}?`)
+  // un agente anterior no lo guardaría: no se pregunta
+  const asks = !!useShared<{ reasons?: boolean }>('blocks', { app })?.reasons && !a.trust && !!(a.ip || a.account)
+  const [why, setWhy] = useState('')
+  const [other, setOther] = useState('')
+  const title = a.ask ?? (a.trust ? tr(`¿Confiar en ${a.name}?`, `Trust ${a.name}?`) : tr(`¿Dejar entrar a ${a.name}?`, `Allow ${a.name}?`))
   return (
     <dialog
       ref={box}
@@ -67,12 +82,23 @@ export function Allow({ app, asked: a, onClose }: { app: string; asked: Allowing
       <div className="flex max-h-[min(640px,calc(100dvh-24px))] flex-col">
         <header className="px-7 pt-7 max-sm:px-5">
           <h2 className="break-words text-[22px] font-bold leading-7 tracking-[-0.025em]">{title}</h2>
-          <p className="min-h-5 pt-1.5 text-[13.5px] leading-5 text-ink-3">{a.ip ? <AboutIp app={app} ip={a.ip} /> : a.account ? <AboutAccount app={app} account={a.account} /> : a.about}</p>
+          <p className="min-h-5 pt-1.5 text-[13.5px] leading-5 text-ink-3">{a.trust ? tr('Entra a este proyecto sin que la revisen, aunque ataque.', 'It gets into this project unchecked, even if it attacks.') : a.ip ? <AboutIp app={app} ip={a.ip} /> : a.account ? <AboutAccount app={app} account={a.account} /> : a.about}</p>
         </header>
         {a.ip && <Worst app={app} ip={a.ip} />}
+        {asks && (
+          <div role="group" aria-label={tr('Motivo, opcional', 'Reason, optional')} className="px-7 pt-5 max-sm:px-5">
+            <p className="pb-2 text-[13px] text-ink-3">{tr('Motivo, opcional', 'Reason, optional')}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[...Object.entries(REASONS_IN), [OTHER, tr('Otro', 'Other')] as const].map(([id, label]) => (
+                <Chip key={id} on={why === id} onClick={() => setWhy(why === id ? '' : id)}>{label}</Chip>
+              ))}
+            </div>
+            {why === OTHER && <Field autoFocus maxLength={200} placeholder={tr('Cuál', 'Which one')} value={other} onChange={(e) => setOther(e.target.value)} className="mt-2 w-full border-b border-fill/[.14]" />}
+          </div>
+        )}
         <footer className="grid grid-cols-2 gap-2.5 px-7 pb-7 pt-6 max-sm:px-5">
           <button type="button" onClick={() => box.current!.close()} className={`${BUTTON} bg-fill/[.1] hover:bg-fill/[.16]`}>{tr('Cancelar', 'Cancel')}</button>
-          {canEdit() && <button type="button" onClick={() => (box.current!.close(), void a.go())} className={`${BUTTON} bg-accent text-white hover:opacity-85 day:bg-ink`}>{a.yes ?? tr('Dejar entrar', 'Allow')}</button>}
+          {canEdit() && <button type="button" onClick={() => (box.current!.close(), void a.go((why === OTHER ? other.trim() : why) || undefined))} className={`${BUTTON} bg-accent text-white hover:opacity-85 day:bg-ink`}>{a.yes ?? (a.trust ? tr('Confiar', 'Trust') : tr('Dejar entrar', 'Allow'))}</button>}
         </footer>
       </div>
     </dialog>

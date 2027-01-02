@@ -152,7 +152,8 @@ try {
   ok("bloquear una IP, un día", (await use(W, "block_ip", { ...T, ip: "7.1.3.1", note: "prueba" })).text === "Done" && (await visit("/", "7.1.3.1")).status === 403);
   r = (await use(R, "list_blocks", T)).blocks.find((b) => b.ip === "7.1.3.1");
   ok("con fin, y solo en ese proyecto", Math.abs(r.until - r.at - 864e5) < 1000 && (await visit("/", "7.1.3.1", "b.co")).status === 200, r);
-  ok("desbloquearla", (await use(W, "unblock_ip", { ...T, ip: "7.1.3.1" })).text === "Done" && (await visit("/", "7.1.3.1")).status === 200);
+  ok("desbloquearla", (await use(W, "unblock_ip", { ...T, ip: "7.1.3.1", reason: "es de la oficina" })).text === "Done" && (await visit("/", "7.1.3.1")).status === 200);
+  ok("y su motivo queda en los cambios", JSON.stringify(await use(W, "list_changes", T)).includes("es de la oficina"));
   ok("nadie bloquea su propia IP", !!(await use(W, "block_ip", { ...T, ip: "9.1.1.1" })).failed);
   ok("con solo lectura no se bloquea", /read-only/.test((await use(R, "block_ip", { ...T, ip: "7.1.3.2" })).failed) && (await visit("/", "7.1.3.2")).status === 200);
 

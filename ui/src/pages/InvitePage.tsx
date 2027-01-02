@@ -66,7 +66,7 @@ export const InviteText = ({ invite: i }: { invite: Invited }) => (
   </>
 )
 
-const Card = ({ children }: { children: React.ReactNode }) => (
+export const Card = ({ children }: { children: React.ReactNode }) => (
   <main className="grid min-h-dvh place-items-center px-6 pb-[10vh]">
     <div className="w-full max-w-[340px] animate-page text-center">
       <Logo className="mx-auto h-14 w-14" />

@@ -12,6 +12,7 @@ import { Attacks } from './pages/Attacks'
 import { AuditPage } from './pages/AuditPage'
 import { Finder } from './pages/Finder'
 import { Honeypot } from './pages/Honeypot'
+import { AlertMailPage } from './pages/AlertMailPage'
 import { InvitePage } from './pages/InvitePage'
 import { Login } from './pages/Login'
 import { LiveMap } from './pages/LiveMap'
@@ -57,6 +58,8 @@ function fromPath(): { agent: string; app: string; tab: Tab; /** La pestaña de 
 }
 
 const invitation = () => /^invitacion\/(\w+)$/.exec(here())?.[1] ?? null
+/** El de quien recibe avisos sin tener cuenta: `/app/aviso/<llave>` */
+const alertMail = () => /^aviso\/(\w+)$/.exec(here())?.[1] ?? null
 
 /** Lo nuevo, con los proyectos que ya se conocían de un servidor que ahora no contesta. */
 const merged = (old: Home | null, now: Home): Home => ({
@@ -67,16 +70,17 @@ const merged = (old: Home | null, now: Home): Home => ({
 export function App() {
   const [inside, setInside] = useState(hasSession)
   const [invite, setInvite] = useState(invitation)
+  const [mail, setMail] = useState(alertMail)
   useEffect(() => {
     const out = () => setInside(false)
     expired.addEventListener('expired', out)
-    const moved = () => setInvite(invitation())
+    const moved = () => (setInvite(invitation()), setMail(alertMail()))
     const stop = onMove(moved)
     return () => (expired.removeEventListener('expired', out), stop())
   }, [])
   return (
     <>
-      {invite ? <InvitePage key={invite} token={invite} inside={inside} onIn={setInside} /> : inside ? <Panel onExit={() => setInside(false)} /> : <Login onEnter={() => setInside(true)} />}
+      {mail ? <AlertMailPage key={mail} token={mail} /> : invite ? <InvitePage key={invite} token={invite} inside={inside} onIn={setInside} /> : inside ? <Panel onExit={() => setInside(false)} /> : <Login onEnter={() => setInside(true)} />}
       <Toaster />
     </>
   )

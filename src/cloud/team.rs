@@ -57,7 +57,7 @@ impl Invite {
 pub type Mine = Vec<(String, Role)>;
 
 const NOT_YOURS: (StatusCode, &str) = (StatusCode::FORBIDDEN, "No tienes acceso a ese proyecto");
-const OWNER: (StatusCode, &str) = (
+pub(super) const OWNER: (StatusCode, &str) = (
     StatusCode::FORBIDDEN,
     "Eso solo lo puede el dueño del servidor",
 );

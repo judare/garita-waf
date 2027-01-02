@@ -199,7 +199,8 @@ fn page(html: &str, base: &str) -> Out {
     full(StatusCode::OK, "text/html; charset=utf-8", html)
 }
 
-/// El aviso de un agente va solo a su cuenta: a su correo, que está confirmado, y a los chats que conectó.
+/// El aviso de un agente va a su cuenta: a su correo, que está confirmado, y a los chats que conectó. Y lo de cada proyecto,
+/// a los otros correos que lo aceptaron.
 fn send_alert(cloud: &Arc<Cloud>, agent: &str, line: Arc<Line>, once: String, alert: Alert) {
     let agents = cloud.users.all_agents();
     let Some(agent) = agents.into_iter().find(|a| a.id == agent) else {
@@ -216,6 +217,26 @@ fn send_alert(cloud: &Arc<Cloud>, agent: &str, line: Arc<Line>, once: String, al
             let panel = format!("{}/{}", cloud.config.panel(), agent.id);
             let mail = mail::attacks(cloud.sender(), &user.email, &agent.name, &alert, &panel);
             let only = sha256(format!("{} {once}", agent.id));
+            if let Some(mailer) = cloud.mailer.clone() {
+                let all = cloud.users.watching(&agent.id).into_iter();
+                let mails: Vec<_> = all
+                    .filter_map(|w| {
+                        let leave = format!("{}/aviso/{}", cloud.config.panel(), w.key);
+                        let to = (w.email.as_str(), w.app.as_str());
+                        let mail =
+                            mail::shared(&mailer.from, to, &agent.name, &alert, &panel, &leave)?;
+                        Some((mail, sha256(format!("{only} {}", w.id))))
+                    })
+                    .collect();
+                // aparte: si uno de esos falla o demora, el de la cuenta sale igual
+                tokio::task::spawn_blocking(move || {
+                    for (mail, once) in mails {
+                        if let Err(e) = mailer.send(&mail, &once) {
+                            told(format!("correo: {e}"));
+                        }
+                    }
+                });
+            }
             match aside(move || cloud.tell(&user.id, &mail, &only)).await {
                 Ok(error) => error,
                 Err(_) => return,
@@ -502,6 +523,12 @@ impl Server {
                 users.gate("invitación", &ip, 60, HOUR)?;
                 return Ok(answer(self.invited(&input.invite).await));
             }
+            "alert-mail" | "alert-mail-on" | "alert-mail-off" => {
+                let input: Team = read(&body)?;
+                let ip = crate::ip::client_net(client).to_string();
+                users.gate("invitación", &ip, 60, HOUR)?;
+                return Ok(answer(self.watcher(action, &input.invite).await));
+            }
             "start" => return Ok(answer(Ok(json!({ "signup": self.cloud.config.signup })))),
             _ => {}
         }
@@ -680,6 +707,59 @@ impl Server {
         Ok(
             json!({ "email": invite.email, "by": invite.by, "role": invite.role, "project": name, "known": known }),
         )
+    }
+
+    /// Quien recibe los avisos, desde el enlace de su correo y sin cuenta: los acepta o los deja.
+    async fn watcher(&self, action: &str, key: &str) -> Reply {
+        let users = &self.cloud.users;
+        if action != "alert-mail" {
+            users.answer_watcher(key, action == "alert-mail-on")?;
+            return Ok(json!({}));
+        }
+        let w = users.watcher(key)?;
+        let name = self.project(&w.agent, &w.app).await.ok().flatten();
+        let name = name.unwrap_or(w.app);
+        Ok(json!({ "email": w.email, "by": w.by, "project": name, "on": w.on }))
+    }
+
+    /// Los otros correos que reciben los avisos de un proyecto.
+    async fn watchers(&self, action: &str, input: &Team, user: &users::User) -> Reply {
+        let users = &self.cloud.users;
+        let Team { agent, app, id, .. } = input;
+        match action {
+            "alert-mails" => {
+                let all = users.watchers(&user.id, agent, app)?.into_iter();
+                let all = all
+                    .map(|w| json!({ "id": w.id, "email": w.email, "at": w.at, "on": w.on }))
+                    .collect::<Vec<_>>();
+                return Ok(json!({ "mails": all }));
+            }
+            "remove-alert-mail" => {
+                users.remove_watcher(&user.id, agent, app, id)?;
+                return Ok(json!({}));
+            }
+            _ => {}
+        }
+        let email = users::clean(&input.email)?;
+        // antes de preguntarle al servidor: que sea suyo
+        users.watchers(&user.id, agent, app)?;
+        let mailer = self.cloud.mailer.clone();
+        let mailer = mailer.ok_or((StatusCode::CONFLICT, "Este panel no manda correos"))?;
+        let name = self.project(agent, app).await?.ok_or(BAD)?;
+        // los mismos topes de las invitaciones: cada uno manda un correo
+        users.gate("invitar", &user.id, 20, HOUR)?;
+        users.gate("invitado", &email, 5, HOUR)?;
+        users.gate("correos", "", 200, HOUR)?;
+        let (id, key) = users.add_watcher(user, agent, app, &email)?;
+        let link = format!("{}/aviso/{key}", self.cloud.config.panel());
+        let mail = mail::offer(&mailer.from, &email, &user.email, &name, &link);
+        let sent = aside(move || mailer.send(&mail, &crate::random::<12>())).await?;
+        if let Err(e) = sent {
+            told(format!("correo: {e}"));
+            users.remove_watcher(&user.id, agent, app, &id)?;
+            return Err((StatusCode::BAD_GATEWAY, "No se pudo mandar el correo"));
+        }
+        Ok(json!({}))
     }
 
     /// El equipo de un proyecto.
@@ -929,6 +1009,15 @@ impl Server {
         ) {
             return Some(match read(body) {
                 Ok(input) => self.team(action, input, user).await,
+                Err(e) => Err(e),
+            });
+        }
+        if matches!(
+            action,
+            "alert-mails" | "add-alert-mail" | "remove-alert-mail"
+        ) {
+            return Some(match read(body) {
+                Ok(input) => self.watchers(action, &input, user).await,
                 Err(e) => Err(e),
             });
         }

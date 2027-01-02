@@ -265,7 +265,7 @@ export function Attacks(p: {
     const about: MenuItem[] = !o.ip
       ? []
       : held
-        ? [{ label: tr('Desbloquear IP', 'Unblock IP'), onPick: () => askAllow({ name: o.ip, ip: o.ip, go: () => change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`)) }) }]
+        ? [{ label: tr('Desbloquear IP', 'Unblock IP'), onPick: () => askAllow({ name: o.ip, ip: o.ip, go: (reason) => change('unblock', { reason }, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`)) }) }]
         : [{ label: tr('Bloquear IP 7 días', 'Block IP for 7 days'), tone: 'bad', onPick: () => void change('block', { note: tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`), minutes: 10_080 }, tr(`${o.ip} bloqueada 7 días`, `${o.ip} blocked for 7 days`)) }]
     const select: MenuItem = { label: picked.has(i.key) ? tr('Quitar de lo elegido', 'Unselect') : tr('Elegir', 'Select'), onPick: () => toggle(i) }
     if (!e || !caseActions) return [select, ...(about.length ? (['line'] as const) : []), ...about]
@@ -845,7 +845,7 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
         <>
           <div className="-ml-2.5 mt-4 flex flex-wrap gap-1">
             {b && blocked && (
-              <TextButton edits tone="accent" onClick={() => askAllow({ name: o.ip, ip: o.ip, go: () => change('unblock', {}, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`)) })}>
+              <TextButton edits tone="accent" onClick={() => askAllow({ name: o.ip, ip: o.ip, go: (reason) => change('unblock', { reason }, tr(`${o.ip} ya puede entrar`, `${o.ip} can get in now`)) })}>
                 {tr('Dejar entrar', 'Allow')}
               </TextButton>
             )}

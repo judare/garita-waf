@@ -3,7 +3,7 @@ import { canEdit, type Agent, type Home, type Project } from '../api'
 import { act, Hint, Icon, Locked, PageTitle, Prop, Segmented, Setting, TextButton, toast } from '../kit'
 import { tr } from '../lang'
 import { to } from '../path'
-import { AlertsForm } from './Alerts'
+import { AlertMails, AlertsForm } from './Alerts'
 import { TeamList } from './Team'
 import { CodeForm, MemoryList } from './ProjectCode'
 
@@ -58,7 +58,8 @@ export function SettingsPage({ part, agent, project, home, reload, onLeave }: { 
         {tab === 'memoria' && <MemoryList app={project.id} />}
         {tab === 'avisos' && (
           <>
-            <About>{tr(`Valen para todo el servidor ${agent.name}.`, `They apply to the whole ${agent.name} server.`)}</About>
+            {home.mail && <AlertMails agent={agent.id} project={project} />}
+            <About>{tr(`Lo de abajo vale para todo el servidor ${agent.name}.`, `What follows applies to the whole ${agent.name} server.`)}</About>
             <AlertsForm home={home} projects={agent.apps ?? []} />
           </>
         )}

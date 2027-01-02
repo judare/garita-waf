@@ -615,7 +615,15 @@ impl Admin {
         if said["id"].is_string() {
             input["id"] = said["id"].clone();
         }
-        let after = self.picture(action, &input);
+        let mut after = self.picture(action, &input);
+        // por qué se dejó entrar: solo queda en la auditoría, y solo si de verdad estaba bloqueado
+        let reason = note(input["reason"].as_str().unwrap_or_default());
+        if matches!(action, "unblock" | "unblock-account")
+            && before.fields.get("blocked") == Some(&json!(true))
+            && !reason.is_empty()
+        {
+            after.fields.insert("reason".into(), json!(reason));
+        }
         let app = if action == "set-app" { "id" } else { "app" };
         let app = input[app].as_str().unwrap_or_default();
         self.log.add(author, action, app, before, after);
@@ -2209,7 +2217,8 @@ impl Admin {
             .filter(|b| b.until.is_none_or(|u| u > now()) && b.scope.as_deref().is_none_or(|s| s == app))
             .map(|b| json!({ "ip": ip::show(&b.net), "rule": b.rule, "kind": b.kind, "app": b.app, "all": b.scope.is_none(), "detail": b.detail, "at": b.at, "until": b.until, "hits": b.hits }))
             .collect();
-        json!({ "blocks": self.with_origin(json!(list)) })
+        // esta versión anota por qué se desbloqueó
+        json!({ "blocks": self.with_origin(json!(list)), "reasons": true })
     }
 
     fn block(&self, input: Net, client: IpAddr) -> Reply {

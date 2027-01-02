@@ -39,8 +39,8 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
     await reload()
     onChange?.()
   }
-  const unblock = async () => {
-    if (await act('unblock-account', { app, by: now.by, id: now.id }, tr(`${name} ya puede entrar`, `${name} can get in now`))) await changed()
+  const unblock = async (reason?: string) => {
+    if (await act('unblock-account', { app, by: now.by, id: now.id, reason }, tr(`${name} ya puede entrar`, `${name} can get in now`))) await changed()
   }
   const trust = v?.trusts.find((t) => t.by === now.by)
   const trustAbove = v?.trusts.find((t) => t.by !== now.by)

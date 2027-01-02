@@ -6,7 +6,7 @@ use super::{
     db::{Home, Kind::*, Pictures, Table},
     mfa::Mfa,
     server::BAD,
-    team::{Invite, Member, Mine, Role},
+    team::{Invite, Member, Mine, OWNER, Role},
 };
 use crate::{
     store::{DAY, HOUR, MINUTE, now},
@@ -35,6 +35,8 @@ const TRIES: u8 = 5;
 const KEYS: usize = 10;
 /// Chats por cuenta.
 const CHATS: usize = 5;
+/// Otros correos que reciben los avisos de un proyecto.
+const WATCHERS: usize = 10;
 /// Lo que sirve una invitación.
 const INVITED: u64 = 7 * DAY;
 /// Personas por proyecto, con las que aún no aceptan.
@@ -115,6 +117,22 @@ pub struct Key {
     /// La última vez que se usó, con una hora de precisión; 0 = nunca
     #[serde(default)]
     pub used: u64,
+}
+
+/// Otro correo que recibe los avisos de un proyecto. Nada le llega hasta que lo acepta desde ahí mismo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Watcher {
+    pub id: String,
+    pub agent: String,
+    pub app: String,
+    pub email: String,
+    /// El correo de quien lo agregó
+    pub by: String,
+    pub at: u64,
+    /// Ya aceptó
+    pub on: bool,
+    /// Lo de su enlace. Va tal cual porque cada aviso lo lleva: solo sirve para aceptar o dejar de recibirlos
+    pub(super) key: String,
 }
 
 fn yes() -> bool {
@@ -212,6 +230,22 @@ const TABLES: &[Table] = &[
         ],
     },
     Table {
+        name: "alert_mails",
+        from: "watchers",
+        keys: 1,
+        order: "`at`, `id`",
+        columns: &[
+            ("id", "id", Short(64)),
+            ("workspace_id", "agent", Short(64)),
+            ("project", "app", Short(190)),
+            ("email", "email", Short(320)),
+            ("added_by", "by", Short(320)),
+            ("at", "at", Number),
+            ("accepted", "on", Bool),
+            ("link_key", "key", Short(64)),
+        ],
+    },
+    Table {
         name: "icons",
         from: "icons",
         keys: 2,
@@ -246,6 +280,7 @@ struct Data {
     keys: Vec<Key>,
     members: Vec<Member>,
     invites: Vec<Invite>,
+    watchers: Vec<Watcher>,
     icons: Vec<Icon>,
     /// sha256 del token → de quién es
     sessions: HashMap<String, Session>,
@@ -301,6 +336,7 @@ const GONE: (StatusCode, &str) = (
     StatusCode::BAD_REQUEST,
     "Esa invitación ya venció o la cancelaron. Pide otra",
 );
+const LINK_GONE: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Ese enlace ya no sirve");
 const VIEWER_TEAM: (StatusCode, &str) = (StatusCode::FORBIDDEN, "No administras ese equipo");
 const NOT_INVITED: (StatusCode, &str) =
     (StatusCode::CONFLICT, "Esa invitación es para otro correo");
@@ -854,6 +890,86 @@ impl Users {
         })
     }
 
+    /// Los otros correos de un proyecto. Como los avisos, son del dueño del servidor.
+    pub fn watchers(&self, user: &str, agent: &str, app: &str) -> Said<Vec<Watcher>> {
+        let data = self.data();
+        data.owns(user, agent)?;
+        let all = data.watchers.iter();
+        let here = all.filter(|w| w.agent == agent && w.app == app);
+        Ok(here.cloned().collect())
+    }
+
+    /// Agrega uno, o le cambia el enlace si no lo ha aceptado. Entrega su id y lo que va en el enlace.
+    pub fn add_watcher(
+        &self,
+        by: &User,
+        agent: &str,
+        app: &str,
+        email: &str,
+    ) -> Said<(String, String)> {
+        self.change(|d| {
+            d.owns(&by.id, agent)?;
+            let here = |w: &Watcher| w.agent == agent && w.app == app;
+            let mut all = d.watchers.iter();
+            if email == by.email || all.any(|w| here(w) && w.on && w.email == email) {
+                return Err((StatusCode::CONFLICT, "Ese correo ya recibe los avisos"));
+            }
+            d.watchers.retain(|w| !here(w) || w.email != email);
+            if d.watchers.iter().filter(|w| here(w)).count() >= WATCHERS {
+                return Err((StatusCode::CONFLICT, "Son máximo 10 correos por proyecto"));
+            }
+            let (id, key) = (crate::random::<6>(), crate::random::<24>());
+            d.watchers.push(Watcher {
+                id: id.clone(),
+                agent: agent.into(),
+                app: app.into(),
+                email: email.into(),
+                by: by.email.clone(),
+                at: now(),
+                on: false,
+                key: key.clone(),
+            });
+            Ok((id, key))
+        })
+    }
+
+    pub fn remove_watcher(&self, user: &str, agent: &str, app: &str, id: &str) -> Said<()> {
+        self.change(|d| {
+            d.owns(user, agent)?;
+            d.watchers
+                .retain(|w| w.agent != agent || w.app != app || w.id != id);
+            Ok(())
+        })
+    }
+
+    /// El de un enlace.
+    pub fn watcher(&self, key: &str) -> Said<Watcher> {
+        let data = self.data();
+        let mut all = data.watchers.iter();
+        all.find(|w| w.key == key).cloned().ok_or(LINK_GONE)
+    }
+
+    /// Acepta, o deja de recibirlos: entonces se borra.
+    pub fn answer_watcher(&self, key: &str, on: bool) -> Said<()> {
+        self.change(|d| {
+            let mut all = d.watchers.iter();
+            let at = all.position(|w| w.key == key).ok_or(LINK_GONE)?;
+            if on {
+                d.watchers[at].on = true;
+            } else {
+                d.watchers.remove(at);
+            }
+            Ok(())
+        })
+    }
+
+    /// Los que ya aceptaron, de todos los proyectos de un servidor.
+    pub fn watching(&self, agent: &str) -> Vec<Watcher> {
+        let data = self.data();
+        let all = data.watchers.iter();
+        all.filter(|w| w.agent == agent && w.on).cloned().collect()
+    }
+
     pub fn all_agents(&self) -> Vec<Agent> {
         self.data().agents.clone()
     }
@@ -1041,11 +1157,13 @@ impl Users {
             d.sessions.values().any(|s| s.until <= now)
                 || d.users.iter().any(|u| !u.verified && now - u.at > DAY)
                 || d.invites.iter().any(|i| i.until <= now)
+                || d.watchers.iter().any(|w| !w.on && now - w.at > INVITED)
         };
         if old(&self.data()) {
             let _ = self.change(|d| {
                 d.sessions.retain(|_, s| s.until > now());
                 d.invites.retain(|i| i.until > now());
+                d.watchers.retain(|w| w.on || now() - w.at <= INVITED);
                 d.users.retain(|u| u.verified || now() - u.at <= DAY);
                 Ok(())
             });
@@ -1095,6 +1213,13 @@ impl Data {
         mine.map(|m| Some(m.role)).ok_or(BAD)
     }
 
+    /// Solo el dueño.
+    fn owns(&self, user: &str, agent: &str) -> Said<()> {
+        let mut all = self.agents.iter();
+        let own = all.any(|a| a.id == agent && a.user == user);
+        own.then_some(()).ok_or(OWNER)
+    }
+
     /// El dueño, o quien administra el equipo.
     fn manages(&self, user: &str, agent: &str, app: &str) -> Said<()> {
         match self.role(user, agent, app)? {
@@ -1127,6 +1252,7 @@ impl Data {
         let here = |id: &str| agents.iter().any(|a| a.id == id);
         self.members.retain(|m| here(&m.agent));
         self.invites.retain(|i| here(&i.agent));
+        self.watchers.retain(|w| here(&w.agent));
         self.icons.retain(|i| here(&i.agent));
     }
 
@@ -1209,6 +1335,7 @@ pub(super) fn sample() -> (&'static [Table], serde_json::Value) {
         "keys": [{ "id": "k1", "user": "u1", "name": "N", "key": "k", "write": true, "at": 1 }],
         "members": [{ "agent": "a1", "app": "tienda", "user": "u2", "role": "edit", "by": "a@x.co", "at": 1 }],
         "invites": [{ "id": "i1", "agent": "a1", "app": "tienda", "email": "b@x.co", "role": "view", "by": "a@x.co", "at": 1, "until": 2, "key": "k" }],
+        "watchers": [{ "id": "w1", "agent": "a1", "app": "tienda", "email": "c@x.co", "by": "a@x.co", "at": 1, "on": true, "key": "k" }],
         "icons": [{ "agent": "a1", "app": "tienda", "id": "f1" }],
         "sessions": { "t": { "user": "u1", "until": 2, "at": 1, "ip": "192.0.2.1", "agent": "x" } },
     });

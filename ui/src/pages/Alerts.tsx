@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Alerts, Chat, ChatKind, Home, Project } from '../api'
+import type { AlertMail, Alerts, Chat, ChatKind, Home, Project } from '../api'
 import { ago } from '../format'
 import { act, Chip, Field, Hint, Part, Segmented, Sheet, Status, Switch, TextButton, useLoad } from '../kit'
 import { tr } from '../lang'
@@ -76,6 +76,52 @@ function Form({ start: v, email, projects, reload }: { start: Alerts; email: str
         <TextButton onClick={() => void test()}>{tr('Mandar uno de prueba', 'Send a test')}</TextButton>
       </div>
     </form>
+  )
+}
+
+/** Otros correos que reciben lo de un proyecto. Cada uno lo acepta desde el suyo. */
+export function AlertMails({ agent, project }: { agent: string; project: Project }) {
+  const at = { agent, app: project.id }
+  const { value, error, reload } = useLoad<{ mails: AlertMail[] }>('alert-mails', at)
+  const { value: alerts } = useLoad<Alerts>('alerts', {})
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const add = async (to: string) => {
+    setBusy(true)
+    if (await act('add-alert-mail', { ...at, email: to }, tr(`Le escribimos a ${to}: falta que acepte`, `We emailed ${to}: they need to accept`))) {
+      setEmail('')
+      await reload()
+    }
+    setBusy(false)
+  }
+  const remove = async (m: AlertMail) => {
+    if (await act('remove-alert-mail', { ...at, id: m.id }, tr(`${m.email} ya no recibe avisos`, `${m.email} gets no more alerts`))) await reload()
+  }
+  if (!value) return <Status loading={!error} error={error} empty={null} />
+  return (
+    <section className="pb-9">
+      <h2 className="flex items-center gap-1 pb-1 text-[13px] text-ink-3">
+        {tr(`Correos de ${project.name}`, `Emails for ${project.name}`)}
+        <Hint label={tr('Correos del proyecto', 'Project emails')}>{tr('Reciben solo lo de este proyecto, y no necesitan cuenta. Les llega un correo para aceptar.', 'They only get what is about this project, and need no account. They get an email to accept.')}</Hint>
+      </h2>
+      {value.mails.map((m) => (
+        <div key={m.id} className="flex min-h-10 items-center gap-3 border-b border-fill/[.07] text-[14px]">
+          <span title={m.email} className="min-w-0 flex-1 truncate">{m.email}</span>
+          {!m.on && <span className="shrink-0 text-[12.5px] text-warn">{tr('Falta que acepte', 'Not accepted yet')}</span>}
+          <span className="flex shrink-0">
+            {!m.on && <TextButton disabled={busy} onClick={() => void add(m.email)}>{tr('Reenviar', 'Resend')}</TextButton>}
+            <TextButton tone="bad" onClick={() => void remove(m)}>{tr('Quitar', 'Remove')}</TextButton>
+          </span>
+        </div>
+      ))}
+      {value.mails.length < 10 && (
+        <form onSubmit={(e) => (e.preventDefault(), void add(email.trim()))} className="flex items-center border-b border-fill/[.14]">
+          <Field type="email" maxLength={200} aria-label={tr('Correo', 'Email')} placeholder={tr('correo@empresa.com', 'email@company.com')} value={email} onChange={(e) => setEmail(e.target.value)} className="flex-1" />
+          <TextButton submit tone="accent" disabled={busy || !email.trim()}>{busy ? tr('Un momento…', 'One moment…') : tr('Agregar', 'Add')}</TextButton>
+        </form>
+      )}
+      {alerts && value.mails.length > 0 && (!alerts.on || alerts.off.includes(project.id)) && <p className="pt-2 text-[12.5px] leading-5 text-warn">{tr('Los avisos de este proyecto están apagados: préndelos abajo.', "This project's alerts are off: turn them on below.")}</p>}
+    </section>
   )
 }
 

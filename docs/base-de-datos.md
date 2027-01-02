@@ -42,6 +42,7 @@ Para ensayarla sin tocar lo que corre: `garita-cloud move garita.toml`, con una 
 | `users` | Las cuentas. De la contraseña, su hash |
 | `workspaces` | Los servidores de cada cuenta, con sus proyectos adentro. De la llave, su sha256 |
 | `members`, `invites` | Quién más entra a un proyecto |
+| `alert_mails` | Otros correos que reciben los avisos de un proyecto, y si ya aceptaron |
 | `sessions`, `mcp_keys` | Sesiones y llaves de MCP, por su sha256 |
 | `icons`, `pictures` | La foto de cada proyecto |
 | `lessons`, `suggestions`, `choices` | Lo que cuentan los honeypots y las reglas que salieron de ahí |

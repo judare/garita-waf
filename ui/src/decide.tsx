@@ -14,7 +14,7 @@ let show: (a: Asked) => void = () => {}
 /** La lista de proveedores, con el de esta IP. */
 export const askProvider = (network: string) => show({ network })
 export const askBlock = (block: AccountId) => show({ block })
-/** Desbloquear pasa siempre por aquí: pregunta, y solo entonces lo hace. «Deshacer» un bloqueo recién puesto no. */
+/** Desbloquear y confiar en una IP pasan siempre por aquí: pregunta, y solo entonces lo hace. «Deshacer» un bloqueo recién puesto no. */
 export const askAllow = (allow: Allowing) => show({ allow })
 
 export function Decisions({ app, onStream }: { app: string; onStream: (f: Find) => void }) {
@@ -50,8 +50,8 @@ export function useIp(ip: string, { note = tr('Desde el panel', 'From the panel'
     trusted,
     long,
     wait: busy || !ready,
-    block: () => (blocked ? askAllow({ name: ip, ip, go: () => set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) }) : set('block', { note, minutes }, tr(`${ip} bloqueada ${long}`, `${ip} blocked for ${long}`), undo('unblock', tr(`${ip} ya puede entrar`, `${ip} can get in now`)))),
-    trust: () => (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`), undo('distrust', tr(`${ip} se revisa de nuevo`, `${ip} is checked again`)))),
+    block: () => (blocked ? askAllow({ name: ip, ip, go: (reason) => set('unblock', { reason }, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) }) : set('block', { note, minutes }, tr(`${ip} bloqueada ${long}`, `${ip} blocked for ${long}`), undo('unblock', tr(`${ip} ya puede entrar`, `${ip} can get in now`)))),
+    trust: () => (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : askAllow({ name: ip, ip, trust: true, go: () => set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`), undo('distrust', tr(`${ip} se revisa de nuevo`, `${ip} is checked again`))) })),
   }
 }
 
@@ -103,9 +103,9 @@ function DecideOne({ account: a, known, see }: { account: AccountId; known?: boo
   const { ready, blocked, trusted } = useAccountState(app, a, known)
   const [busy, setBusy] = useState(false)
   const name = a.name ?? a.id
-  const set = async (action: string, done: string) => {
+  const set = async (action: string, done: string, reason?: string) => {
     setBusy(true)
-    await act(action, { app, by: a.by, id: a.id, name: a.name }, done)
+    await act(action, { app, by: a.by, id: a.id, name: a.name, reason }, done)
     setBusy(false)
   }
   return (
@@ -117,7 +117,7 @@ function DecideOne({ account: a, known, see }: { account: AccountId; known?: boo
         on={blocked}
         disabled={!ready || busy}
         label={blocked ? tr('Dejar entrar', 'Allow') : a.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}
-        onClick={() => (blocked ? askAllow({ name, account: a, go: () => set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`)) }) : askBlock(a))}
+        onClick={() => (blocked ? askAllow({ name, account: a, go: (reason) => set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`), reason) }) : askBlock(a))}
       />
       <IconButton
         icon="trust"

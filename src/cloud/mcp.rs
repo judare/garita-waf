@@ -305,7 +305,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "unblock_ip",
             "Removes a block, written as list_blocks shows it.",
             false,
-            json!({ "ip": ip() }),
+            json!({ "ip": ip(), "reason": text("Why, for list_changes: false-positive, known, solved or your own words") }),
             &["ip"],
         ),
         set(
@@ -853,7 +853,10 @@ impl Call<'_> {
                 let body = json!({ "id": args.get("id"), "closed": args.get("closed"), "note": args.get("note"), "same": args.yes("same_ip") });
                 self.ask("set-case", body).await
             }
-            "unblock_ip" => self.ask("unblock", json!({ "ip": args.get("ip") })).await,
+            "unblock_ip" => {
+                let body = json!({ "ip": args.get("ip"), "reason": args.text("reason") });
+                self.ask("unblock", body).await
+            }
             "untrust_ip" => self.ask("distrust", json!({ "ip": args.get("ip") })).await,
             "save_group" => self.save_group(args).await,
             "remove_group" => {
@@ -869,6 +872,8 @@ impl Call<'_> {
                 };
                 let mut body = json!({ "by": args.get("by"), "id": args.get("id"), "name": args.get("name"), "note": args.text("note"), "ips": args.yes("ips") });
                 body["minutes"] = json!(args.minutes());
+                // al desbloquear, la nota es el motivo
+                body["reason"] = body["note"].clone();
                 self.ask(action, body).await
             }
             "memory" => self.ask("memory", json!({ "q": args.text("q") })).await,

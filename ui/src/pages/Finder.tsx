@@ -91,11 +91,11 @@ export function Finder(p: {
           ...(canEdit() && held && known
             ? [
                 blocked
-                  ? { id: 'ip-unblock', icon: icon('manual'), title: <>{tr('Dejar entrar a', 'Allow')} <Mono>{text}</Mono></>, go: () => askAllow({ name: text, ip: text, go: () => act('unblock', { app, ip: text }, tr(`${text} ya puede entrar`, `${text} can get in now`)) }) }
+                  ? { id: 'ip-unblock', icon: icon('manual'), title: <>{tr('Dejar entrar a', 'Allow')} <Mono>{text}</Mono></>, go: () => askAllow({ name: text, ip: text, go: (reason) => act('unblock', { app, ip: text, reason }, tr(`${text} ya puede entrar`, `${text} can get in now`)) }) }
                   : { id: 'ip-block', icon: icon('manual'), title: <>{tr('Bloquear 7 días', 'Block for 7 days')} <Mono>{text}</Mono></>, go: () => void act('block', { app, ip: text, note, minutes: 10_080 }, tr(`${text} bloqueada 7 días`, `${text} blocked for 7 days`)) },
                 trusted
                   ? { id: 'ip-distrust', icon: icon('identity'), title: <>{tr('Quitar la confianza a', 'Stop trusting')} <Mono>{text}</Mono></>, go: () => void act('distrust', { app, ip: text }, tr(`${text} ya no es de confianza`, `${text} is no longer trusted`)) }
-                  : { id: 'ip-trust', icon: icon('identity'), title: <>{tr('Confiar en', 'Trust')} <Mono>{text}</Mono></>, go: () => void act('trust', { app, ip: text, note }, tr(`${text} es de confianza`, `${text} is trusted`)) },
+                  : { id: 'ip-trust', icon: icon('identity'), title: <>{tr('Confiar en', 'Trust')} <Mono>{text}</Mono></>, go: () => askAllow({ name: text, ip: text, trust: true, go: () => act('trust', { app, ip: text, note }, tr(`${text} es de confianza`, `${text} is trusted`)) }) },
               ]
             : []),
         ],

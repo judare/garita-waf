@@ -122,6 +122,8 @@ export type Group = {
 /** Un usuario o un cliente que no se revisa ni se bloquea. */
 export type AccountTrust = { by: By; id: string; name: string | null; note: string; at: number }
 /** Un chat de Telegram, Slack o Discord al que también llegan los avisos (`src/cloud/chat.rs`). */
+/** Otro correo que recibe los avisos de un proyecto; sin `on`, aún no acepta */
+export type AlertMail = { id: string; email: string; at: number; on: boolean }
 export type ChatKind = 'telegram' | 'slack' | 'discord'
 export type Chat = { id: string; kind: ChatKind; /** Solo lo dice Telegram */ name: string; /** El último no llegó */ failed: boolean }
 /** Los avisos (`src/alerts.rs`): van al correo de la cuenta y a sus chats. */
@@ -425,7 +427,7 @@ export async function counted<T>(work: Promise<T>): Promise<T> {
 }
 
 /** Sin sesión no se cierra ninguna. */
-const OUTSIDE = new Set(['login', 'signup', 'verify', 'forgot', 'reset', 'start', 'invited'])
+const OUTSIDE = new Set(['login', 'signup', 'verify', 'forgot', 'reset', 'start', 'invited', 'alert-mail', 'alert-mail-on', 'alert-mail-off'])
 
 export async function api<T = unknown>(action: string, data: object = {}): Promise<T> {
   let res: Response

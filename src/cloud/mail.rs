@@ -321,11 +321,73 @@ fn headline(lines: &[&Line], level: Option<Level>, subject: &str) -> String {
 
 /// El aviso de un agente: lo más grave primero. `panel` lleva al suyo.
 pub fn attacks(from: &str, to: &str, name: &str, alert: &Alert, panel: &str) -> Value {
-    report(from, to, name, alert, panel, "")
+    report(from, to, name, alert, panel, "", "")
 }
 
-/// `note` va antes de todo, si hay algo que decir del correo mismo.
-fn report(from: &str, to: &str, name: &str, alert: &Alert, panel: &str, note: &str) -> Value {
+/// El mismo aviso, a otro correo de un proyecto: solo lo de ese, y con cómo dejar de recibirlo. `None` si no hay nada suyo.
+pub fn shared(
+    from: &str,
+    (to, app): (&str, &str),
+    name: &str,
+    alert: &Alert,
+    panel: &str,
+    leave: &str,
+) -> Option<Value> {
+    let lines: Vec<_> = alert
+        .lines
+        .iter()
+        .filter(|l| l.app == app)
+        .cloned()
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    // de los que no se detallan no se sabe de qué proyecto son
+    let more = if lines.len() == alert.lines.len() {
+        alert.more
+    } else {
+        0
+    };
+    let mut mail = report(from, to, name, &Alert { lines, more }, panel, "", leave);
+    mail["headers"] = json!({ "List-Unsubscribe": format!("<{leave}>") });
+    Some(mail)
+}
+
+/// A quien alguien quiere que le lleguen los avisos de un proyecto: si no acepta, no recibe nada más.
+pub fn offer(from: &str, to: &str, by: &str, project: &str, link: &str) -> Value {
+    let html = sheet(&Sheet {
+        peek: "Si no lo aceptas, no te llega nada más.",
+        lit: LIT,
+        tag: "Avisos",
+        title: &format!("¿Recibir los avisos de {}?", whole(project)),
+        inside: &format!(
+            "{} quiere que te lleguen a este correo los avisos de ataques a {}, desde Garita, el firewall que lo cuida.{}",
+            strong(&unlinked(by)),
+            strong(&unlinked(project)),
+            button(link, "Ver y aceptar")
+        ),
+        foot: "Vence en 7 días. Si no conoces a quien lo pide, no hagas nada: no te llega nada más.",
+    });
+    json!({
+        "from": from,
+        "to": [to],
+        "subject": format!("¿Recibir los avisos de {project}?"),
+        "html": html,
+        "text": format!("{by} quiere que te lleguen a este correo los avisos de ataques a {project}, desde Garita, el firewall que lo cuida.\n\nVer y aceptar: {link}\n\nVence en 7 días. Si no conoces a quien lo pide, no hagas nada: no te llega nada más."),
+    })
+}
+
+/// `note` va antes de todo, si hay algo que decir del correo mismo; `leave`, el enlace para dejar de recibirlos, si no es el
+/// de la cuenta.
+fn report(
+    from: &str,
+    to: &str,
+    name: &str,
+    alert: &Alert,
+    panel: &str,
+    note: &str,
+    leave: &str,
+) -> Value {
     let mut lines: Vec<&Line> = alert.lines.iter().take(50).collect();
     // lo de un agente de antes no dice qué tan grave es: va al final
     lines.sort_by_key(|l| l.level().map_or(9, |level| level as u8));
@@ -478,13 +540,22 @@ fn report(from: &str, to: &str, name: &str, alert: &Alert, panel: &str, note: &s
     };
     html += &button(&link, "Ver en el panel");
     text += &format!("Ver en el panel: {link}\n");
+    let foot = if leave.is_empty() {
+        "Lo mismo desde la misma IP no se repite en un día. De qué te avisamos se cambia en Cuenta › Avisos.".into()
+    } else {
+        text += &format!("\nDejar de recibir estos avisos: {leave}\n");
+        format!(
+            "Te llega porque aceptaste los avisos de este proyecto. <a href=\"{}\" style=\"color:#6e6e73\">Dejar de recibirlos</a>",
+            safe(leave)
+        )
+    };
     let html = sheet(&Sheet {
         peek: if says.is_empty() { &subject } else { &says },
         lit: level.map_or(LIT, Level::lit),
         tag: level.map_or("Ataques nuevos", |level| level.look().0),
         title: &headline(&lines, level, &subject),
         inside: &html,
-        foot: "Lo mismo desde la misma IP no se repite en un día. De qué te avisamos se cambia en Cuenta › Avisos.",
+        foot: &foot,
     });
     json!({ "from": from, "to": [to], "subject": subject, "html": html, "text": text })
 }
@@ -596,7 +667,7 @@ pub fn trial(from: &str, to: &str, panel: &str) -> Value {
         more: 0,
     };
     let note = "Es una prueba: los avisos funcionan. Uno de verdad se ve así:";
-    let mut mail = report(from, to, "", &example, panel, note);
+    let mut mail = report(from, to, "", &example, panel, note, "");
     // el ejemplo no está en el panel: el enlace lleva al comienzo
     let (from, to) = (
         format!("{panel}//ataques?q=203.0.113.7"),

@@ -370,12 +370,24 @@ try {
 
   // avisos
   await api("set-alerts", { on: true, all: false, off: [] }, mine);
+  const at = { agent: id, app: "tienda" }, mailsOf = async () => (await api("alert-mails", at, me)).mails;
+  const linkIn = (l) => l.text.match(/\/app\/aviso\/(\w+)/)[1];
+  ok("otro correo para los avisos: solo el dueño, bien escrito y de un proyecto que exista", (await api("add-alert-mail", { ...at, email: "x@x.co" }, other)).status === 403 && (await api("alert-mails", at, other)).status === 403 && (await api("add-alert-mail", { ...at, email: "x" }, me)).status === 400 && (await api("add-alert-mail", { ...at, app: "nada", email: "x@x.co" }, me)).status === 400 && (await api("add-alert-mail", { ...at, email: ana.email }, me)).status === 409);
+  for (const email of ["guardia@x.co", "callado@x.co"]) await api("add-alert-mail", { ...at, email }, me);
+  const invite2 = linkIn(await letterTo("guardia@x.co"));
+  r = await mailsOf();
+  ok("le llega un enlace, y el panel no lo da", r.length === 2 && r.every((m) => !m.on) && !JSON.stringify(r).includes(invite2), r);
+  ok("el enlace dice de qué es, sin cuenta", await api("alert-mail", { invite: invite2 }).then((m) => m.project === "Tienda uno" && m.email === "guardia@x.co" && !m.on));
+  ok("lo acepta", (await api("alert-mail-on", { invite: invite2 })).status === 200 && (await api("alert-mail-on", { invite: "otro" })).status === 400 && (await mailsOf()).find((m) => m.email === "guardia@x.co").on);
   const before = letters.length;
   await uno.visit("/?q=%27%20union%20select%20password%20from%20users--", "7.3.3.3");
   const letter = await until(() => letters.slice(before).find((l) => l.to[0] === ana.email), 15_000);
   ok("el aviso llega al correo de la cuenta: qué tan grave, de dónde y sin lo que mandaron", letter && letter.key === "Bearer re_prueba" && letter.text.includes("Tienda uno") && letter.text.includes(`${URL_}/app/${id}/tienda/ataques?q=7.3.3.3`) && /^(Grave|Detenido|Para revisar): Inyección SQL en Tienda uno$/.test(letter.subject) && letter.text.includes("GET /\n") && !letter.text.includes("union"), letter);
   await wait(6000);
-  ok("una sola vez, y queda anotado", letters.length === before + 1 && !readdirSync(join(uno.home, "data/outbox")).length && (await api("alerts", {}, mine)).last?.error === null, letters.length - before);
+  const copy2 = letters.slice(before).filter((l) => l.to[0] === "guardia@x.co");
+  ok("también al que aceptó, con cómo dejarlos; al que no, nada", copy2.length === 1 && copy2[0].text.includes("7.3.3.3") && linkIn(copy2[0]) === invite2 && copy2[0].headers["List-Unsubscribe"].includes(invite2) && !letters.slice(before).some((l) => l.to[0] === "callado@x.co"), copy2);
+  ok("deja de recibirlos desde ahí, y el dueño quita al otro", (await api("alert-mail-off", { invite: invite2 })).status === 200 && (await api("remove-alert-mail", { ...at, id: (await mailsOf())[0].id }, me)).status === 200 && !(await mailsOf()).length && (await api("alert-mail", { invite: invite2 })).status === 400);
+  ok("una sola vez, y queda anotado", letters.length === before + 2 && !readdirSync(join(uno.home, "data/outbox")).length && (await api("alerts", {}, mine)).last?.error === null, letters.length - before);
   ok("también a los chats", said.length === 3 && said.every((s) => { const t = s.text ?? s.content; return t.includes("Tienda uno") && t.includes("7.3.3.3") && !t.includes("union"); }) && said.some((s) => s.allowed_mentions?.parse.length === 0), said);
   ok("y se ve cuál no llegó", (await names()).map((c) => c.failed).join() === "false,false,true", await names());
   for (const c of await names()) await api("remove-chat", { id: c.id }, me);
