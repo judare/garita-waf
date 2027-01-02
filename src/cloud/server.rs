@@ -6,7 +6,7 @@ use super::{
     files::{BANKS, BREACHES, FILES, FLAGS, HTML, LANDING, LANDING_EN, PHISHING, VERSUS},
     hub::{Failed, Line},
     lessons::Input,
-    mail, mfa, places,
+    mail, mfa, pages, places,
     team::{self, Role},
     users,
 };
@@ -238,6 +238,15 @@ impl Server {
         let path = req.uri().path();
         let path = path.strip_prefix(base).unwrap_or("-").to_string();
         let landing = self.cloud.config.landing;
+        // las fichas públicas: de la base, no del binario
+        let flaw = if landing && req.method() == Method::GET {
+            let site = &self.cloud.config.url;
+            let catalog = &self.cloud.catalog;
+            catalog.with(|flaws, seen| pages::find(&path, site, flaws, seen))
+        } else {
+            None
+        };
+        let public = flaw.is_some();
         let mut res = match (req.method(), path.as_str()) {
             (&Method::GET, "") => moved(StatusCode::PERMANENT_REDIRECT, &format!("{base}/")),
             (&Method::GET, "/") if landing => page(LANDING, base),
@@ -248,6 +257,28 @@ impl Server {
             (&Method::GET, p) if landing && versus(p).is_some() => {
                 page(versus(p).unwrap_or_default(), base)
             }
+            (&Method::GET, "/sitemap.xml") if landing => {
+                let site = &self.cloud.config.url;
+                let map = self
+                    .cloud
+                    .catalog
+                    .with(|flaws, _| pages::sitemap(site, flaws));
+                full(StatusCode::OK, "application/xml; charset=utf-8", map)
+            }
+            (&Method::GET, "/robots.txt") if landing => {
+                let map = format!(
+                    "User-agent: *\nAllow: /\n\nSitemap: {}/sitemap.xml\n",
+                    self.cloud.config.url
+                );
+                full(StatusCode::OK, "text/plain", map)
+            }
+            (&Method::GET, _) if flaw.is_some() => match flaw {
+                Some(pages::Found::Page(html)) => page(&html, base),
+                Some(pages::Found::Move(to)) => {
+                    moved(StatusCode::MOVED_PERMANENTLY, &format!("{base}{to}"))
+                }
+                None => unreachable!(),
+            },
             // el navegador conserva lo que iba tras el `#` en los enlaces de antes, y el panel lo entiende
             (&Method::GET, "/") => moved(StatusCode::FOUND, &format!("{base}/app")),
             // qué parte del panel es lo decide él (`ui/src/path.ts`)
@@ -323,6 +354,8 @@ impl Server {
                     "private, max-age=31536000, immutable"
                 } else if FILES.iter().any(|f| f.0 == path) {
                     "no-cache"
+                } else if public {
+                    "public, max-age=300"
                 } else {
                     "no-store"
                 },
@@ -343,6 +376,8 @@ impl Server {
                         || path == "/brechas"
                         || path == "/brechas/bancos"
                         || path == "/brechas/phishing"
+                        || public
+                        || path == "/sitemap.xml"
                         || path.starts_with("/og-")
                         || versus(&path).is_some())
                 {
@@ -1217,6 +1252,7 @@ mod tests {
         assert!(BREACHES.contains(to) && BANKS.contains(to) && !PHISHING.contains("<!--body-->"));
         // ninguna dirección falsa va completa
         assert!(PHISHING.contains("negui[.]com[.]co") && !PHISHING.contains("negui.com.co"));
+        assert!(LANDING.contains("./cve\"") && LANDING_EN.contains("./en/cve\""));
         assert!(LANDING.contains("./brechas\"") && LANDING_EN.contains("./brechas\""));
     }
 

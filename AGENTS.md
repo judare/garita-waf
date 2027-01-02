@@ -11,7 +11,7 @@
 - **Agregar o corregir un caso en `/brechas`** (incidentes públicos en Colombia): [`docs/brechas.md`](docs/brechas.md). Sin fuente pública no entra.
 - **Manejar Garita desde un asistente de IA** (MCP): [`docs/mcp.md`](docs/mcp.md). Una acción nueva en `src/admin.rs` que sirva ahí va también en `src/cloud/mcp.rs`.
 - **Las cuentas y la base de datos** (solo la toca `garita-cloud`, nunca un agente): [`docs/base-de-datos.md`](docs/base-de-datos.md). Un campo nuevo lleva su columna en `TABLES`. Pruébalo con `node test/db.mjs`.
-- **Agregar un CVE o cambiar su ficha**: [`docs/fichas.md`](docs/fichas.md).
+- **Agregar un CVE, cambiar su ficha o su dibujo** (también las páginas públicas `/cve/…`): [`docs/fichas.md`](docs/fichas.md).
 - El repo es genérico: ningún nombre, dominio ni IP de un proyecto en `src/`, `ui/`, `test/`, `docs/` ni `README.md`. La excepción es `brechas/`, que solo tiene casos ya públicos.
 - No pruebes ataques contra producción: el WAF bloquea la IP en todos los proyectos. Usa `node test/attacks.mjs <binario>`.
 - El panel está en español e inglés: todo texto nuevo va con `tr('español', 'english')` (`ui/src/lang.ts`); si lo manda el servidor, su traducción va en `ui/src/server.ts` (`node test/lang.mjs`). Un cambio en `docs/reglas-propias.md` va también en `docs/custom-rules.md`.

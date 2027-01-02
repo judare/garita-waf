@@ -16,7 +16,7 @@ const dir = mkdtempSync(join(tmpdir(), "garita-db-"));
 const data = join(dir, "cloud");
 mkdirSync(data);
 const URL_ = "http://127.0.0.1:5870";
-writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5870"\ndata_dir="${data}"\nurl="${URL_}"\n[reputation]\nabuseipdb=""\nipsum=""\n`);
+writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5870"\ndata_dir="${data}"\nurl="${URL_}"\nlanding=true\n[reputation]\nabuseipdb=""\nipsum=""\n`);
 
 const at = Date.now();
 const people = Array.from({ length: 40 }, (_, i) => ({
@@ -93,15 +93,38 @@ ok("la foto, byte por byte", db.ask("SELECT HEX(image) FROM pictures").toLowerCa
 ok("los archivos quedan como estaban", Object.entries(files).every(([n, w]) => n === "places.json" || readFileSync(join(data, n), "utf8") === JSON.stringify(w)));
 ok("quien estaba adentro sigue adentro", (await api("me")).email === "p0@x.co" && (await api("me", {}, "nada")).status === 401);
 
+await until(() => +db.ask("SELECT COUNT(*) FROM signs") > 100);
 const list = await api("catalog");
 ok("las fichas", list.flaws?.length > 90 && list.signs.length > 100 && +db.ask("SELECT COUNT(*) FROM signs") === list.signs.length && (await fetch(`${URL_}/api/catalog`, { method: "POST" })).status === 401);
 ok("una ficha", (await api("flaw", { id: "CVE-2021-44228" })).name === "Log4Shell" && (await api("flaw", { id: "CVE-1' OR 1" })).status === 404);
+
+/** Todas las fichas tienen su escena. */
+const told = () => db.ask("SELECT COUNT(story) > 100 AND COUNT(story) = COUNT(*) FROM flaws") === "1";
+const web = async (path) => { const r = await fetch(`${URL_}${path}`, { redirect: "manual" }); return { status: r.status, robots: r.headers.get("x-robots-tag"), to: r.headers.get("location"), text: await r.text() }; };
+ok("la escena sale de la base, en los dos idiomas", told() && Object.values((await api("flaw", { id: "CWE-89" })).scene).every((s) => s.startsWith('<div class="scene"')));
+let seen = await web("/cve/CVE-2021-44228");
+ok("la página pública, para buscadores", seen.status === 200 && seen.robots === "all" && seen.text.includes("Log4Shell") && !seen.text.includes(" style="));
+seen = [await web("/en/cve/cve-2021-44228"), await web("/cve/CVE-1999-0001"), await web("/sitemap.xml"), await web("/robots.txt")];
+ok("direcciones, mapa y robots", seen[0].status === 301 && seen[0].to === "/en/cve/CVE-2021-44228" && seen[1].status === 404 && seen[1].robots === "noindex, nofollow" && seen[2].text.includes(`<loc>${URL_}/en/cwe/CWE-89</loc>`) && seen[3].text.includes(`Sitemap: ${URL_}/sitemap.xml`));
+// lo cambiado a mano en la base
+db.ask(`UPDATE flaws SET story = JSON_SET(story, '$.title.es', 'Cambiado <b>a mano') WHERE id = 'CWE-79'`);
+db.ask("INSERT INTO flaws (id, name, about_es, about_en, title, description, vector, published, modified, details, story) SELECT 'CVE-2099-12345', 'Nueva', about_es, about_en, title, description, vector, published, modified, details, story FROM flaws WHERE id = 'CVE-2021-44228'");
 
 await api("add-agent", { name: "Tres 😀" });
 ok("lo nuevo se escribe ya", db.ask("SELECT name FROM workspaces WHERE user_id = 'u0' ORDER BY at DESC LIMIT 1") === "Tres 😀");
 await stop();
 await start();
 ok("reiniciar no repite la mudanza ni pierde lo nuevo", !cloud.said.includes("ahora vive") && db.ask("SELECT COUNT(*) FROM workspaces") === "3" && (await api("me")).email === "p0@x.co", cloud.said);
+
+await until(async () => (await web("/cve/CVE-2099-12345")).status === 200);
+seen = [await web("/cwe/CWE-79"), await web("/cve/CVE-2099-12345"), await web("/cve")];
+ok("se respeta, y una falla nueva tiene página", seen[0].text.includes("Cambiado &lt;b&gt;a mano") && seen[1].status === 200 && seen[2].text.includes(`="/cve/CVE-2099-12345"`));
+// una base de antes, sin escenas
+await stop();
+db.ask("DELETE FROM flaws WHERE id = 'CVE-2099-12345'");
+db.ask("ALTER TABLE flaws DROP COLUMN story");
+await start();
+ok("una base anterior recibe sus escenas", await until(told) && (await web("/cwe/CWE-79")).text.includes('class="scene"'), cloud.said);
 
 await db.halt();
 ok("sin base se sigue viendo todo", (await api("me")).email === "p0@x.co" && (await api("catalog")).signs.length > 100);

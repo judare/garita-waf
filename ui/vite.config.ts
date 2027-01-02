@@ -92,13 +92,14 @@ export default defineConfig(({ mode }) => ({
     },
   ],
   // en local, la API es la del cloud de esta máquina o la que diga `WAF_API` en `ui/.env.local`. Con uno real, bloquear es de verdad
+  // las fichas públicas (`/cve`) las arma el cloud con lo que hay en su base: aquí se ven las de ese cloud
   // las páginas del honeypot se muestran también en el panel (`HoneypotReplay.tsx`)
-  server: { port: 5190, fs: { allow: ['.', '../honeypot'] }, proxy: Object.fromEntries(['/api', '/flags', '/icons'].map((path) => [path, api(mode)])) },
+  server: { port: 5190, fs: { allow: ['.', '../honeypot'] }, proxy: Object.fromEntries(['/api', '/flags', '/icons', '^/(en/)?(cve|cwe|attack)(/|\\.(css|js)|$)'].map((path) => [path, api(mode)])) },
   build: {
     modulePreload: false,
     chunkSizeWarningLimit: 1200,
     rolldownOptions: {
-      input: { app: 'index.html', landing: 'landing.html', 'landing-en': 'landing-en.html', vs: 'vs.html', brechas: 'brechas.html' },
+      input: { app: 'index.html', landing: 'landing.html', 'landing-en': 'landing-en.html', vs: 'vs.html', cve: 'cve.html', brechas: 'brechas.html' },
       output: {
         entryFileNames: '[name].js',
         chunkFileNames: '[name].js',

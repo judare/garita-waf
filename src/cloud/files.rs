@@ -9,7 +9,7 @@ pub const LANDING_EN: &str = include_str!("../../ui/dist/landing-en.html");
 const CSS_TYPE: &str = "text/css; charset=utf-8";
 const JS_TYPE: &str = "text/javascript; charset=utf-8";
 /// El mapa y el editor de código van aparte: pesan y solo se bajan al abrirlos. `main` es la presentación
-pub const FILES: [(&str, &str, &[u8]); 27] = [
+pub const FILES: [(&str, &str, &[u8]); 29] = [
     (
         "/app.css",
         CSS_TYPE,
@@ -70,6 +70,12 @@ pub const FILES: [(&str, &str, &[u8]); 27] = [
     ("/vs.css", CSS_TYPE, include_bytes!("../../ui/dist/vs.css")),
     ("/vs.js", JS_TYPE, include_bytes!("../../ui/dist/vs.js")),
     (
+        "/cve.css",
+        CSS_TYPE,
+        include_bytes!("../../ui/dist/cve.css"),
+    ),
+    ("/cve.js", JS_TYPE, include_bytes!("../../ui/dist/cve.js")),
+    (
         "/colombia.webp",
         "image/webp",
         include_bytes!("../../ui/dist/colombia.webp"),
@@ -126,6 +132,8 @@ pub const FILES: [(&str, &str, &[u8]); 27] = [
         include_bytes!("../../ui/dist/sky-night-tall.webp"),
     ),
 ];
+/// El molde de las fichas de fallas (`pages.rs`)
+pub const CVE: &str = include_str!("../../ui/dist/cve.html");
 /// Los incidentes que se han hecho públicos en Colombia (`brechas/`, un archivo por año)
 pub const BREACHES: &str = include_str!("../../ui/dist/brechas.html");
 /// Lo que la gente les reclama a los bancos (`brechas/quejas.json`)

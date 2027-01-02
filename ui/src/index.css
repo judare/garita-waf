@@ -1,3 +1,4 @@
+@import './scene.css';
 @import 'tailwindcss';
 
 /* Los grises de Apple: texto, secundario, terciario y apagado. `night` deja a oscuras una parte, en cualquier modo */

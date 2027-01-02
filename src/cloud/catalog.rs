@@ -3,7 +3,10 @@
 //! hay siempre una copia: si la base se cae, el panel sigue igual. Sin base vale `catalog.json`, que también es con lo
 //! que se llena la primera vez. Una huella solo dice qué falla probaba un ataque ya visto: no detecta ni bloquea.
 
-use super::db::{self, CHARSET, connect, told};
+use super::{
+    db::{self, CHARSET, connect, told},
+    story::{Fix, Story},
+};
 use crate::{
     store::{DAY, HOUR, MINUTE, now},
     wire::sha256,
@@ -49,7 +52,8 @@ const TABLES: [&str; 2] = [
         published VARCHAR(32) NOT NULL DEFAULT '',
         modified VARCHAR(32) NOT NULL DEFAULT '',
         details JSON NOT NULL,
-        checked BIGINT UNSIGNED NOT NULL DEFAULT 0
+        checked BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        story JSON NULL
     )",
     "CREATE TABLE IF NOT EXISTS signs (
         id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -71,6 +75,12 @@ const TABLES: [&str; 2] = [
 pub struct Text {
     pub es: String,
     pub en: String,
+}
+
+impl Text {
+    pub fn get(&self, en: bool) -> &str {
+        if en { &self.en } else { &self.es }
+    }
 }
 
 /// Lo nuestro (`name`, `about`) y lo que dice la fuente.
@@ -96,6 +106,45 @@ pub struct Flaw {
     pub details: Map<String, Value>,
     /// Cuándo se le preguntó a la fuente; 0 = nunca
     pub checked: u64,
+    /// El ataque contado como una escena. Nuestro también
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub story: Option<Story>,
+}
+
+impl Flaw {
+    fn listed(&self, part: &str) -> impl Iterator<Item = &Value> {
+        each(self.details.get(part).unwrap_or(&Value::Null))
+    }
+
+    /// El titular, o lo más parecido que haya.
+    pub fn title(&self, en: bool) -> &str {
+        match &self.story {
+            Some(s) => s.title.get(en),
+            None if self.name.is_empty() => &self.title,
+            None => &self.name,
+        }
+    }
+
+    /// A qué versión actualizar. De la fuente solo vale su primer producto: los demás son de quienes lo llevan adentro.
+    pub fn fixes(&self) -> Vec<Fix> {
+        if let Some(s) = self.story.as_ref().filter(|s| !s.fix.is_empty()) {
+            return s.fix.clone();
+        }
+        let Some(first) = self.listed("products").next() else {
+            return vec![];
+        };
+        let ranges = each(&first["versions"]).filter_map(Value::as_str);
+        let fixes = ranges.filter_map(|range| {
+            let (_, good) = range.split_once("< ")?;
+            Some(Fix {
+                what: text(&first["name"]),
+                bad: range.into(),
+                good: good.into(),
+            })
+        });
+        let fixes: Vec<_> = fixes.collect();
+        fixes[fixes.len().saturating_sub(6)..].to_vec()
+    }
 }
 
 /// Con qué se reconoce una falla. Gana la primera por `place`.
@@ -124,6 +173,8 @@ struct Book {
 struct Shown {
     list: Value,
     flaws: BTreeMap<String, Flaw>,
+    /// Las que Garita sabe reconocer
+    seen: BTreeSet<String>,
 }
 
 impl Shown {
@@ -139,8 +190,10 @@ impl Shown {
             .collect();
         let mut list = json!({ "flaws": flaws, "signs": book.signs });
         list["version"] = json!(&sha256(&list.to_string())[..12]);
+        let seen = book.signs.iter().map(|s| s.flaw.clone()).collect();
         Self {
             list,
+            seen,
             flaws: book.flaws.into_iter().map(|f| (f.id.clone(), f)).collect(),
         }
     }
@@ -180,12 +233,23 @@ impl Catalog {
             .clone()
     }
 
+    /// Todas, para las páginas públicas.
+    pub fn with<T>(&self, work: impl FnOnce(&BTreeMap<String, Flaw>, &BTreeSet<String>) -> T) -> T {
+        let shown = self.shown.read().unwrap_or_else(PoisonError::into_inner);
+        work(&shown.flaws, &shown.seen)
+    }
+
     /// Una ficha completa, con las fallas de aquí que tienen esa debilidad.
     pub fn one(&self, id: &str) -> Option<Value> {
         let shown = self.shown.read().unwrap_or_else(PoisonError::into_inner);
         let flaw = shown.flaws.get(id)?;
         let mut said = json!(flaw);
-        let small = |f: &Flaw| json!({ "id": f.id, "name": if f.name.is_empty() { &f.title } else { &f.name }, "score": f.score });
+        if let Some(story) = &flaw.story {
+            said["scene"] = json!({ "es": story.draw(false), "en": story.draw(true) });
+            said["story"].as_object_mut().map(|s| s.remove("scene"));
+        }
+        said["fix"] = json!(flaw.fixes());
+        let small = |f: &Flaw| json!({ "id": f.id, "name": if f.name.is_empty() { &f.title } else { &f.name }, "title": f.story.as_ref().map(|s| &s.title), "score": f.score });
         let weak = |f: &&Flaw| {
             let of = f.details.get("weaknesses").and_then(Value::as_array);
             of.is_some_and(|w| w.iter().any(|w| w == id))
@@ -198,7 +262,7 @@ impl Catalog {
         said["weak"] = of
             .map(|id| match shown.flaws.get(id) {
                 Some(f) => small(f),
-                None => json!({ "id": id, "name": "", "score": null }),
+                None => json!({ "id": id, "name": "", "title": null, "score": null }),
             })
             .collect();
         Some(said)
@@ -276,7 +340,20 @@ fn fill(conn: &mut Conn) -> mysql::Result<()> {
     for table in TABLES {
         conn.query_drop(format!("{table} {CHARSET}"))?;
     }
+    let old: Option<mysql::Row> = conn.query_first("SHOW COLUMNS FROM flaws LIKE 'story'")?;
+    if old.is_none() {
+        conn.query_drop("ALTER TABLE flaws ADD story JSON NULL")?;
+    }
     let book = seed();
+    // las de una base anterior no tenían escena
+    let bare: BTreeSet<String> = conn
+        .query("SELECT id FROM flaws WHERE story IS NULL")?
+        .into_iter()
+        .collect();
+    for f in book.flaws.iter().filter(|f| bare.contains(&f.id)) {
+        let story = f.story.as_ref().map(|s| json!(s).to_string());
+        conn.exec_drop("UPDATE flaws SET story = ? WHERE id = ?", (story, &f.id))?;
+    }
     let have: BTreeSet<String> = conn.query("SELECT id FROM flaws")?.into_iter().collect();
     for f in book.flaws.iter().filter(|f| !have.contains(&f.id)) {
         insert(conn, f)?;
@@ -303,13 +380,14 @@ fn values(f: &Flaw) -> Params {
         "modified" => clip(&f.modified, 32),
         "details" => Value::Object(f.details.clone()).to_string(),
         "checked" => f.checked,
+        "story" => f.story.as_ref().map(|s| json!(s).to_string()),
     }
 }
 
 fn insert(conn: &mut Conn, f: &Flaw) -> mysql::Result<()> {
     conn.exec_drop(
-        "INSERT IGNORE INTO flaws (id, name, about_es, about_en, title, description, score, vector, used, published, modified, details, checked)
-         VALUES (:id, :name, :about_es, :about_en, :title, :description, :score, :vector, :used, :published, :modified, :details, :checked)",
+        "INSERT IGNORE INTO flaws (id, name, about_es, about_en, title, description, score, vector, used, published, modified, details, checked, story)
+         VALUES (:id, :name, :about_es, :about_en, :title, :description, :score, :vector, :used, :published, :modified, :details, :checked, :story)",
         values(f),
     )
 }
@@ -366,7 +444,10 @@ fn put_sign(conn: &mut Conn, s: &Sign) -> mysql::Result<()> {
 }
 
 fn read(conn: &mut Conn) -> mysql::Result<Book> {
-    let take = |row: &mut mysql::Row, name: &str| row.take::<String, _>(name).unwrap_or_default();
+    let take = |row: &mut mysql::Row, name: &str| {
+        let text = row.take::<Option<String>, _>(name);
+        text.flatten().unwrap_or_default()
+    };
     let rows: Vec<mysql::Row> = conn.query("SELECT * FROM flaws")?;
     let flaws = rows.into_iter().map(|mut r| Flaw {
         id: take(&mut r, "id"),
@@ -384,6 +465,7 @@ fn read(conn: &mut Conn) -> mysql::Result<Book> {
         modified: take(&mut r, "modified"),
         details: serde_json::from_str(&take(&mut r, "details")).unwrap_or_default(),
         checked: r.take("checked").unwrap_or_default(),
+        story: serde_json::from_str(&take(&mut r, "story")).ok(),
     });
     let flaws = flaws.collect();
     let rows: Vec<mysql::Row> = conn.query("SELECT * FROM signs")?;
@@ -457,6 +539,7 @@ fn official(f: Flaw) -> Flaw {
         id: f.id,
         name: f.name,
         about: f.about,
+        story: f.story,
         checked: now(),
         ..Default::default()
     }
@@ -806,6 +889,8 @@ struct New {
     #[serde(default)]
     flags: String,
     examples: Vec<String>,
+    /// Cómo se cuenta; sin ella sale la ficha con la explicación y lo oficial
+    story: Option<Story>,
 }
 
 fn check(new: &New) -> Result<(), String> {
@@ -824,6 +909,7 @@ fn check(new: &New) -> Result<(), String> {
     if new.examples.is_empty() {
         return Err("falta al menos un ejemplo en `examples`".into());
     }
+    new.story.as_ref().map_or(Ok(()), Story::check)?;
     // largas y repetidas: una expresión mal escrita se demora para siempre con esto, y trabaría el panel
     let long =
         ["a", "/", " ", "../", "%2e", "A1=", "{\"a\":", "x;"].map(|s| s.repeat(40_000 / s.len()));
@@ -871,6 +957,7 @@ pub fn add(path: &str) -> Result<String, String> {
         id: new.id.clone(),
         name: new.name,
         about: new.about,
+        story: new.story,
         ..Default::default()
     };
     // si la fuente no la conoce, no es un CVE
@@ -880,8 +967,14 @@ pub fn add(path: &str) -> Result<String, String> {
         fill(&mut conn)?;
         insert(&mut conn, &full)?;
         conn.exec_drop(
-            "UPDATE flaws SET name = ?, about_es = ?, about_en = ? WHERE id = ?",
-            (&full.name, &full.about.es, &full.about.en, &full.id),
+            "UPDATE flaws SET name = ?, about_es = ?, about_en = ?, story = COALESCE(?, story) WHERE id = ?",
+            (
+                &full.name,
+                &full.about.es,
+                &full.about.en,
+                full.story.as_ref().map(|s| json!(s).to_string()),
+                &full.id,
+            ),
         )?;
         save(&mut conn, &full)?;
         let sign = Sign {
@@ -978,6 +1071,13 @@ mod tests {
                 "{} sin explicación",
                 f.id
             );
+            if let Err(e) = f
+                .story
+                .as_ref()
+                .map_or(Err("sin escena".into()), Story::check)
+            {
+                panic!("{}: {e}", f.id);
+            }
             for id in named(f) {
                 assert!(ids.contains(id.as_str()) || f.id.starts_with("CVE"), "{id}");
             }
@@ -1006,6 +1106,7 @@ mod tests {
             pattern: pattern.into(),
             flags: String::new(),
             examples: vec![example.into()],
+            story: None,
         };
         assert_eq!(
             check(&new(r"\/mala-ruta\/x\.cgi", "GET /mala-ruta/x.cgi")),

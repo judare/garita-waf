@@ -11,9 +11,11 @@ pub mod lessons;
 pub mod mail;
 pub mod mcp;
 pub mod mfa;
+pub mod pages;
 pub mod places;
 pub mod reputation;
 pub mod server;
+pub mod story;
 pub mod team;
 pub mod users;
 
