@@ -418,6 +418,8 @@ struct SearchVisits {
     /// La gráfica se acerca si todo es reciente
     #[serde(default)]
     fit: bool,
+    /// Cuánto muestra la gráfica: 24, 168 o 720
+    hours: Option<u64>,
     /// Para el archivo: todas
     #[serde(default)]
     all: bool,
@@ -1866,7 +1868,7 @@ impl Admin {
             &input.goal,
             input.quiet,
             if input.all { EXPORT } else { VISITS },
-            input.fit,
+            input.hours.or((!input.fit).then_some(720)),
         );
         said["visits"] = self.with_origin(said["visits"].take());
         said["on"] = json!(on);

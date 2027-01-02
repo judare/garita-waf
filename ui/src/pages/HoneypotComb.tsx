@@ -18,9 +18,12 @@ export const HEX = Array.from({ length: 6 }, (_, i) => `${Math.cos((Math.PI / 3)
 /** Cuántos `+` a lo más: con uno basta, varios dicen que hay de dónde */
 const MORE = 4
 
+const PERIODS = [[24, tr('Hoy', 'Today')], [168, tr('Semana', 'Week')], [720, tr('Mes', 'Month')]] as const
+
 /** Una línea suave por los puntos, sin pasarse de ellos. */
 function curve(ys: number[]) {
   const step = 100 / Math.max(1, ys.length - 1)
+  if (ys.length === 1) return `M0 ${ys[0]}L100 ${ys[0]}`
   return ys.map((y, i) => (i ? `C${(i - 0.5) * step} ${ys[i - 1]} ${(i - 0.5) * step} ${y} ${i * step} ${y}` : `M0 ${y}`)).join('')
 }
 
@@ -30,7 +33,7 @@ function Line({ of, at, onAt }: { of: Metric; at: number | null; onAt: (i: numbe
   const ys = of.bars.map((b) => 96 - (b.value / max) * 90)
   const path = curve(ys)
   const i = at ?? ys.length - 1
-  const left = `${(i / Math.max(1, ys.length - 1)) * 100}%`
+  const left = ys.length > 1 ? `${(i / (ys.length - 1)) * 100}%` : '100%'
   return (
     <div>
       <div
@@ -65,7 +68,7 @@ function Line({ of, at, onAt }: { of: Metric; at: number | null; onAt: (i: numbe
 }
 
 /** Lo que ha atrapado: cada celda es un señuelo prendido, y toma color cuando alguien cae en él. En el borde, dónde agregar los apagados. */
-export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, facts, period }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; chart: Metric; facts: Metric[]; period: string; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
+export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, facts, period, hours, onHours }: Pick<Visits, 'total' | 'visits'> & { decoys: NonNullable<Visits['decoys']>; chart: Metric; facts: Metric[]; period: string; /** Cuántas muestra la gráfica */ hours: number; onHours: (hours: number) => void; /** Abrir un señuelo */ onPick: (id: string) => void; onAdd: () => void }) {
   const cells = useMemo(() => decoys.filter((d) => TECH[d.id] && d.on).sort((a, b) => b.count - a.count).slice(0, INWARD.length), [decoys])
   // caben todos, prendidos y apagados
   const more = canEdit() ? Math.min(MORE, decoys.filter((d) => TECH[d.id] && !d.on).length, INWARD.length - cells.length) : 0
@@ -90,7 +93,14 @@ export function HoneypotComb({ total, decoys, visits, onPick, onAdd, chart, fact
     <section aria-label={tr('Lo que ha atrapado', 'What it has caught')} className={`${CARD} grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]`}>
       <div className="flex min-w-0 flex-col px-7 pb-6 pt-6 max-sm:px-5">
         {/* al señalar una celda o una barra, habla de ella */}
-        <p className="truncate text-[14px] font-medium leading-5 text-ink-2">{label}</p>
+        <div className="flex items-start gap-3">
+          <p className="min-w-0 flex-1 truncate text-[14px] font-medium leading-5 text-ink-2">{label}</p>
+          <div role="group" aria-label={tr('Período', 'Period')} className="-my-1 -mr-2 flex shrink-0">
+            {PERIODS.map(([n, name]) => (
+              <button key={n} type="button" aria-pressed={hours === n} onClick={() => onHours(n)} className={`min-h-7 rounded-full px-2 text-[12.5px] transition-colors ${hours === n ? 'font-semibold text-ink' : 'text-ink-4 hover:text-ink-2'}`}>{name}</button>
+            ))}
+          </div>
+        </div>
         <p className="text-[56px] font-bold leading-[64px] tracking-[-0.045em] tabular-nums max-sm:text-[44px] max-sm:leading-[52px]">{big}</p>
         <p className="truncate text-[13.5px] leading-5 text-ink-3">{below}</p>
         <div className="mt-auto pt-6">

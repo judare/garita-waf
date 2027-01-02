@@ -642,6 +642,8 @@ try {
     const seen = await say("honeypot"), visit = seen.visits.find((v) => v.ip === "81.1.1.2");
     ok("la visita, y quién usó su llave", seen.on && visit?.count === 2 && visit.goals.secrets && visit.used[0]?.ip === "81.1.1.8" && seen.total.used === 1, visit);
     const quiet = await say("honeypot", { quiet: true });
+    const spans = await Promise.all([24, 168, 720].map((hours) => say("honeypot", { hours })));
+    ok("la gráfica por día, semana y mes", spans.map((v) => `${v.days.length}x${v.step / 3_600_000}`).join() === "24x1,28x6,30x24" && spans.every((v) => v.days.reduce((n, d) => n + d[0], 0) === seen.total.visits), spans.map((v) => v.days.length).join());
     ok("el archivo trae las mismas visitas", (await say("honeypot", { all: true })).visits.length === seen.visits.length);
     ok("quien no ataca va aparte, y los días suman lo mismo", (await say("honeypot", { quiet: false })).visits.every((v) => v.hostile) && quiet.visits.every((v) => !v.hostile) && quiet.visits.length === seen.total.quiet && seen.days.length === 30 && seen.days.reduce((n, d) => n + d[0], 0) === seen.total.visits, seen.total);
     await call("/wp-login.php?u=1'+union+select+1,2--", { ip: "81.1.1.2" });

@@ -36,7 +36,8 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
     const id = setTimeout(() => setWord(q.trim()), 300)
     return () => clearTimeout(id)
   }, [q])
-  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, quiet, fit: true }, open === null)
+  const [hours, setHours] = useState(0)
+  const { value: d, error, reload } = useLoad<Visits>('honeypot', { app, q: word, quiet, fit: hours !== 720, hours: hours || undefined }, open === null)
   // al buscar o filtrar, lo de arriba se queda quieto mientras llega
   const last = useRef(d)
   if (d) last.current = d
@@ -69,6 +70,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
     toast(got.more ? tr(`Solo las ${number(got.visits.length)} más recientes: busca para bajar las demás`, `Only the latest ${number(got.visits.length)}: search to download the rest`) : tr(`${number(got.visits.length)} en el archivo`, `${number(got.visits.length)} in the file`))
   }
   const { total } = now
+  const shown = lately(now, hours)
   const seen = now.decoys?.find((x) => x.id === decoy)
   const list = d?.visits ?? []
   return (
@@ -76,7 +78,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
       {title}
       <div className="mt-6">
         {now.decoys ? (
-          <HoneypotComb total={total} decoys={now.decoys} visits={all.current} chart={metricsOf(now)[0]!} facts={metricsOf(now).slice(1)} period={periodOf(now)} onPick={setDecoy} onAdd={() => setAdding(true)} />
+          <HoneypotComb total={total} decoys={now.decoys} visits={all.current} chart={metricsOf(shown)[0]!} facts={metricsOf(shown).slice(1)} period={periodOf(shown)} hours={hoursOf(shown)} onHours={setHours} onPick={setDecoy} onAdd={() => setAdding(true)} />
         ) : (
           <Metrics label={periodOf(now)} list={metricsOf(now)} />
         )}
@@ -119,6 +121,12 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
   )
 }
 
+/** Un servidor sin actualizar no sabe de períodos: de lo que manda, se toma el final. */
+function lately(v: Visits, hours: number): Visits {
+  const { step = DAY, days } = v
+  const keep = Math.ceil((hours * 3_600_000) / step)
+  return hours && keep < days.length ? { ...v, days: days.slice(-keep), from: v.from + (days.length - keep) * step } : v
+}
 const hoursOf = ({ step = DAY, days }: Visits) => Math.round((step * days.length) / 3_600_000)
 const periodOf = (v: Visits) => (hoursOf(v) === 24 ? tr('Últimas 24 horas', 'Last 24 hours') : tr(`Últimos ${hoursOf(v) / 24} días`, `Last ${hoursOf(v) / 24} days`))
 
@@ -318,10 +326,10 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
 const saveSteps = (v: Visit & { requests: Asked[] }) =>
   download(
     `honeypot-${v.ip.replace(/[^\w.]+/g, '_') || v.id}`,
-    [tr('Fecha', 'Date'), 'IP', tr('Método', 'Method'), 'URL', tr('Ataque', 'Attack'), 'CVE', 'CVSS', tr('Falla de', 'Flaw in'), tr('Buscaba', 'After'), tr('Regla', 'Rule'), tr('Comando', 'Command'), 'Body', tr('Respuesta', 'Response'), tr('Lo que se le respondió', 'What it got')],
+    [tr('Fecha', 'Date'), 'IP', tr('Método', 'Method'), 'URL', tr('Ataque', 'Attack'), 'CVE / CWE', 'CVSS', tr('Falla de', 'Flaw in'), tr('Buscaba', 'After'), tr('Regla', 'Rule'), tr('Comando', 'Command'), 'Body', tr('Respuesta', 'Response'), tr('Lo que se le respondió', 'What it got')],
     v.requests.map((r) => {
       const e = explain(r)
-      return [isoDate(r.at), v.ip, r.method, r.url, e?.name ?? (r.kind && attackName(r)), e?.cve?.id, e?.cve?.score, e?.cve?.name, e?.wanted.join(', '), r.rule, r.command, r.body, r.status, replyName(r.reply)]
+      return [isoDate(r.at), v.ip, r.method, r.url, e?.name ?? (r.kind && attackName(r)), (e?.cve ?? e?.tactic)?.id, e?.cve?.score, e?.cve?.name, e?.wanted.join(', '), r.rule, r.command, r.body, r.status, replyName(r.reply)]
     }),
   )
 

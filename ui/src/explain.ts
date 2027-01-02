@@ -2,6 +2,7 @@ import { cveOf, type Cve } from './cves'
 import { EXAMPLES } from './examples'
 import { attackName } from './format'
 import { tr } from './lang'
+import { tacticOf, type Tactic } from './tactics'
 
 /** Qué intentaba una solicitud, dicho para quien no lee código. */
 export type Explained = {
@@ -9,6 +10,8 @@ export type Explained = {
   /** Qué falla aprovecha */
   how: string
   cve: Cve | null
+  /** Sin CVE: la ficha pública de esa debilidad o esa técnica */
+  tactic: Tactic | null
   /** De lo más grave a lo menos */
   wanted: string[]
   /** Lo que venía en hex o base64, ya legible. Es de quien ataca: texto y nada más, nunca se corre */
@@ -76,23 +79,24 @@ function unpack(text: string, deep = 3): string[] {
 /** Lo que pone el camino y no quien ataca. */
 const OURS = /^(?:host|accept|x-amzn|x-forwarded|x-real)/i
 
-/** La falla exacta, si tiene una huella conocida. */
-export const cveIn = (r: Sent) => cveOf(both(textOf(r)), r.rule)
 const textOf = (r: Sent) =>
   [`${r.method} ${r.url}`, ...(r.headers ?? []).filter(([k]) => !OURS.test(k)).map(([k, v]) => `${k}: ${v}`), r.command, r.body, r.sample].filter(Boolean).join('\n').slice(0, MOST)
 const both = (sent: string) => `${sent}\n${unescaped(sent)}`
+
+const PROBES = new Set(['probe', 'tool'])
 
 export function explain(r: Sent): Explained | null {
   const sent = both(textOf(r))
   const cve = cveOf(sent, r.rule)
   const about = EXAMPLES[r.rule]
+  const tactic = cve ? null : tacticOf(r.url, r.rule, PROBES.has(r.kind) || !!about)
   // una solicitud normal de una IP bloqueada no intentaba nada
-  if (!about && !cve && !r.kind) return null
+  if (!about && !cve && !tactic && !r.kind) return null
   const hidden = unpack(sent)
   const all = [sent, ...hidden].join('\n')
   const wanted = SIGNS.filter(([, sign]) => sign.test(all)).map(([said]) => said)
-  if (!about && !cve && !wanted.length && !hidden.length) return null
-  return { name: cve && FAMOUS.includes(cve.name) ? cve.name : attackName(r), how: cve?.about ?? (about ? `${about.what}.` : ''), cve, wanted, hidden }
+  if (!about && !cve && !tactic && !wanted.length && !hidden.length) return null
+  return { name: cve && (r.kind === 'probe' || FAMOUS.includes(cve.name)) ? cve.name : tactic?.name || attackName(r), how: (cve?.about ?? tactic?.about) || (about ? `${about.what}.` : ''), cve, tactic, wanted, hidden }
 }
 
 /** La que más dice de una visita. */
@@ -100,7 +104,7 @@ export function worst<T extends Sent>(list: T[]) {
   let best: { r: T; e: Explained; score: number } | null = null
   for (const r of list) {
     const e = explain(r)
-    const score = e ? e.wanted.length * 2 + (e.hidden.length ? 3 : 0) + (e.cve ? 6 : 0) : 0
+    const score = e ? e.wanted.length * 2 + (e.hidden.length ? 3 : 0) + (e.cve ? 6 : 0) + (e.tactic ? 1 : 0) : 0
     if (e && score > (best?.score ?? 0)) best = { r, e, score }
   }
   return best

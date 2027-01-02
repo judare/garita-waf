@@ -9,21 +9,23 @@ import { AttackSummary, type Trend } from './AttackSummary'
 import { Activity } from './Activity'
 import { BlockSheet } from './BlockSheet'
 import type { Cve } from '../cves'
-import { cveIn, explain } from '../explain'
+import { explain } from '../explain'
 import { CveMark, Explain } from './Explain'
 import { KindIcon } from '../KindIcon'
 import { LOCALE, tr } from '../lang'
 import { IpScore } from '../reputation'
+import type { Tactic } from '../tactics'
 
 /** La falla que probaba cada ataque. Se busca una vez: la tabla se dibuja a cada rato. */
-const FLAWS = new WeakMap<Attack, Cve | null>()
+const FLAWS = new WeakMap<Attack, Cve | Tactic | null>()
 const flawOf = ({ e }: { e?: Attack }) => {
   if (!e) return null
   const known = FLAWS.get(e)
   if (known !== undefined) return known
-  const cve = cveIn({ ...e, url: e.path })
-  FLAWS.set(e, cve)
-  return cve
+  const told = explain({ ...e, url: e.path })
+  const flaw = told?.cve ?? told?.tactic ?? null
+  FLAWS.set(e, flaw)
+  return flaw
 }
 
 /** Los filtros que dicen cuántos hay de cada opción. */
@@ -268,7 +270,7 @@ export function Attacks(p: {
     const list = page ? merge(page.events, page.more) : items
     download(
       tr(`${view === 'all' ? 'ataques' : 'bloqueadas'}-${app}`, `${view === 'all' ? 'attacks' : 'blocked'}-${app}`),
-      [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Tipo', 'Type'), 'CVE', 'CVSS', tr('Resultado', 'Result'), tr('Bloqueada hasta', 'Blocked until'), tr('Intentos desde el bloqueo', 'Attempts since the block'), tr('Método', 'Method'), tr('Ruta o motivo', 'Path or reason'), tr('Regla', 'Rule'), tr('Dónde', 'Where'), tr('Coincidió', 'Matched'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User'), tr('Resuelto', 'Resolved'), tr('Nota', 'Note')],
+      [tr('Fecha', 'Date'), 'IP', tr('País', 'Country'), tr('Ciudad', 'City'), tr('Proveedor', 'Provider'), tr('Red', 'Network'), tr('Tipo', 'Type'), 'CVE / CWE', 'CVSS', tr('Resultado', 'Result'), tr('Bloqueada hasta', 'Blocked until'), tr('Intentos desde el bloqueo', 'Attempts since the block'), tr('Método', 'Method'), tr('Ruta o motivo', 'Path or reason'), tr('Regla', 'Rule'), tr('Dónde', 'Where'), tr('Coincidió', 'Matched'), tr('Navegador', 'Browser'), tr('Cliente', 'Customer'), tr('Usuario', 'User'), tr('Resuelto', 'Resolved'), tr('Nota', 'Note')],
       list.map(({ at, e, b }) => {
         const o = (e ?? b)!
         return [
@@ -544,7 +546,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
   const flaws = items.some(flawOf)
   const all: (Column | false)[] = [
     { id: 'kind', label: tr('Ataque', 'Attack'), max: 'max-w-[190px]', cell: (i) => <span className="font-medium day:text-ink">{attackName(one(i))}</span>, title: (i) => attackName(one(i)) },
-    flaws && { id: 'cve', label: 'CVE', max: '', cell: (i) => { const cve = flawOf(i); return cve && <CveMark cve={cve} /> }, title: (i) => flawOf(i)?.about ?? '' },
+    flaws && { id: 'cve', label: tr('Ficha', 'Reference'), max: '', cell: (i) => { const cve = flawOf(i); return cve && <CveMark cve={cve} /> }, title: (i) => flawOf(i)?.about ?? '' },
     { id: 'result', label: tr('Resultado', 'Result'), max: '', cell: (i) => <Result i={i} /> },
     {
       id: 'when',
@@ -725,7 +727,7 @@ function Detail(p: { /** `null` = no puede, o el agente no los guarda */ cases: 
       }
       onClose={onClose}
     >
-      {told && <div className="mb-4"><Explain titled e={told} kind={o.kind} /></div>}
+      {told && <div className="mb-4"><Explain titled={attackName(o)} e={told} kind={o.kind} /></div>}
       <dl className="border-t border-fill/[.09]">
         <Prop label="IP">{o.ip ? <Beside action={<Decide ip={o.ip} note={tr(`Por ${kindName(o.kind)}`, `For ${kindName(o.kind)}`)} />}><Ip ip={o.ip} nets={o.nets} /></Beside> : tr('No se guarda en este proyecto', 'Not kept on this project')}</Prop>
         <FromProps o={o} internet={<DecideProvider ip={o.ip} o={o} />} />

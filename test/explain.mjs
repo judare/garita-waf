@@ -47,9 +47,33 @@ const CASES = [
   ['CVE-2020-14882', ask('/console/css/%252e%252e%252fconsole.portal')],
   ['CVE-2023-20198', ask('/%2577eb%2575i_%2577sma_Http', { url: '/%2577ebui_wsma_http' })],
   ['CVE-2025-29927', ask('/admin', { headers: [['x-middleware-subrequest', 'middleware:middleware']] })],
+  ['CVE-2026-63030', ask('/?rest_route=/batch/v1', { method: 'POST' })],
+  ['CVE-2026-19598', ask('/wp-admin/admin-ajax.php?action=pods_admin&meta-box-loader=1', { method: 'POST' })],
+  ['CVE-2020-11514', ask('/wp-json/rankmath/v1/updateMeta', { method: 'POST' })],
+  ['CVE-2026-4020', ask('/wp-json/gravitysmtp/v1/tests/mock-data?page=gravitysmtp-settings')],
+  ['CVE-2024-29895', ask('/cacti/cmd_realtime.php?1+1&&id+1+1+1')],
+  ['CVE-2025-30208', ask('/.env?raw??')],
   ['CVE-2015-2051', ask('/HNAP1/', { method: 'POST', headers: [['soapaction', 'http://purenetworks.com/HNAP1/`cd /tmp`']] })],
 ]
 for (const [id, r] of CASES) ok(id, explain(r)?.cve?.id === id, explain(r)?.cve?.id)
+
+// lo que no es la falla de un programa también se nombra, con su ficha
+const NAMED = [
+  ['Robo del código', 'CWE-527', '/.git/refs/heads/main /.git/logs/HEAD /docs/.git/config /.gitignore /%2egit/%63onfig /.svn/wc.db'],
+  ['Robo de claves', 'CWE-538', '/.env /api/.env.production /%252eenv /.aws/credentials /docker-compose.yml /gcp-service-account.json /wp-config.php /.bash_history /config/secrets.yml'],
+  ['Robo de copias', 'CWE-530', '/backup.zip /db.sql.gz /wp-config.php.bak /config.json.bak /www.zip'],
+  ['WordPress sin instalar', 'CWE-306', '/wp-admin/install.php?step=1 /wp-admin/setup-config.php'],
+  ['Entrada de WordPress', 'CWE-307', '/wp-login.php /blog/wp-login.php /xmlrpc.php'],
+  ['Búsqueda de WordPress', 'T1595.002', '//blog/wp-includes/wlwmanifest.xml /wp-content/plugins/pods/readme.txt /wp-content/uploads/'],
+  ['Puerta trasera', 'T1505.003', '/alfa.php /wp-content/plugins/hellopress/wp_filemanager.php /wp-includes/IXR/index.php'],
+  ['Panel de la base', 'CWE-307', '/phpmyadmin/ /phpmyadmin/index.php /adminer-4.8.1.php'],
+  ['Datos internos', 'CWE-497', '/actuator/heapdump /phpinfo.php /storage/logs/laravel.log /.DS_Store'],
+]
+for (const [name, id, urls] of NAMED) for (const url of urls.split(' ')) ok(`${name}: ${url}`, ((e) => e?.name === name && e.tactic?.id === id && !e.cve && e.how)(explain(ask(url, { rule: 'dotfile' }))), JSON.stringify(explain(ask(url, { rule: 'dotfile' }))))
+ok('lo dice aunque la IP ya estuviera bloqueada por otra cosa', explain(ask('/.git/config', { kind: 'reputation', rule: 'reputation' }))?.name === 'Robo del código')
+for (const url of ['/', '/robots.txt', '/api/orders', '/assets/app.js.map', '/login.php', '/config.json']) ok(`página normal de una IP bloqueada: ${url}`, !explain(ask(url, { kind: 'reputation', rule: 'reputation' }))?.tactic)
+const sql = explain(ask("/a?q=1' or 1=1", { kind: 'sqli', rule: 'quote-tautology' }))
+ok('un ataque con nombre propio lo conserva', sql.name === 'Inyección SQL' && sql.tactic.id === 'CWE-89', JSON.stringify(sql))
 
 const cves = readFileSync(`${ui}src/cves.ts`, 'utf8')
 const scores = JSON.parse(readFileSync(`${ui}src/cveScores.json`, 'utf8'))
@@ -64,6 +88,7 @@ for (const r of [ask('/.env'), ask('/../../etc/passwd'), ask('/cgi-bin/luci'), a
 ok('una visita normal no intentaba nada', explain(ask('/api/orders', { kind: '' })) === null)
 const big = performance.now()
 for (const c of ['$1:', 'A'.repeat(3), '${lower:', '.env ', "curl a "]) explain(ask('/', { body: c.repeat(65_536 / c.length) }))
+for (const c of ['/.git', '/wp-includes/', '/backup-', '%25', '/credentials-', 'www.']) explain(ask(c.repeat(65_536 / c.length)))
 ok('un body de 64 KB hecho para trabarlo no lo traba', performance.now() - big < 1500, `${Math.round(performance.now() - big)} ms`)
 console.log(bad ? `${bad} fallas` : 'todo bien')
 process.exit(bad ? 1 : 0)

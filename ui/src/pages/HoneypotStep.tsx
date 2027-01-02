@@ -67,7 +67,7 @@ export function Step({ r, onRule }: { r: Asked; onRule: () => void }) {
             {r.command ? <Mono><span className="text-good">$</span> {r.command}</Mono> : e?.wanted.length ? tr(`Buscaba: ${e.wanted.slice(0, 3).join(' · ')}`, `After: ${e.wanted.slice(0, 3).join(' · ')}`) : replyName(r.reply)}
           </span>
         </span>
-        {e?.cve && <CveMark link cve={e.cve} className="relative leading-5 max-sm:hidden" />}
+        {(e?.cve ?? e?.tactic) && <CveMark link cve={(e!.cve ?? e!.tactic)!} className="relative leading-5 max-sm:hidden" />}
         {r.new && <span className={`${CHIP} soft bg-accent/15 text-accent`}>{tr('Nuevo', 'New')}</span>}
         {r.kind && <span className={`${CHIP} soft bg-bad/15 text-bad max-sm:hidden`}>{e?.name ?? attackName(r)}</span>}
         <span className={`${CHIP} tabular-nums ${good(r.status)}`}>{r.status}</span>

@@ -4366,7 +4366,7 @@ pub mod tests {
         assert_eq!(go(&e, "8.8.5.2", "/"), Verdict::Deny);
         let events = &e.store().events;
         assert_eq!(events.back().unwrap().rule, rules::DECOY);
-        let list = e.honeypot.list("a", "", "", None, 9, false);
+        let list = e.honeypot.list("a", "", "", None, 9, Some(720));
         assert_eq!(list["visits"][0]["used"][0]["ip"], "8.8.5.2");
     }
 

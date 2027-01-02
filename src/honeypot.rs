@@ -701,7 +701,7 @@ impl Honeypot {
     }
 
     /// Las visitas de un proyecto, de la última a la primera, y los totales.
-    /// `fit` = la gráfica se acerca si todo es reciente; si no, 30 días.
+    /// `hours` = cuánto muestra la gráfica: 24, 168 o 720. Sin decirlo, se acerca si todo es reciente.
     pub fn list(
         &self,
         app: &str,
@@ -709,7 +709,7 @@ impl Honeypot {
         goal: &str,
         only: Option<bool>,
         most: usize,
-        fit: bool,
+        hours: Option<u64>,
     ) -> Value {
         let inner = lock(&self.inner);
         let mut mine: Vec<&Visit> = inner.visits.values().filter(|v| v.app == app).collect();
@@ -730,9 +730,11 @@ impl Honeypot {
         });
         // una barra por tramo: visitas, solicitudes, milisegundos y llaves
         let ages = bad.iter().map(|v| now().saturating_sub(v.last));
-        let (step, count) = match fit {
-            true => span(ages.clone().min(), ages.max()),
-            false => (DAY, DAYS),
+        let (step, count) = match hours {
+            None => span(ages.clone().min(), ages.max()),
+            Some(24) => (HOUR, 24),
+            Some(168) => (6 * HOUR, 28),
+            Some(_) => (DAY, DAYS),
         };
         let from = (now() / step).saturating_sub(count - 1) * step;
         let mut days = vec![[0_u64; 4]; count as usize];
@@ -751,7 +753,9 @@ impl Honeypot {
             *goals.entry(g).or_default() += 1;
         }
         let mut decoys: BTreeMap<&str, u32> = BTreeMap::new();
-        for d in mine.iter().flat_map(|v| sought(v).into_keys()) {
+        // los señuelos cuentan lo mismo que la gráfica
+        let shown = mine.iter().filter(|v| v.last >= from);
+        for d in shown.flat_map(|v| sought(v).into_keys()) {
             *decoys.entry(d).or_default() += 1;
         }
         let q = q.trim().to_lowercase();
@@ -1056,7 +1060,7 @@ mod tests {
             .answer(&ask("9.9.1.1", "POST", "/login", &body), &probe(), true)
             .unwrap();
         assert!(said.key);
-        let list = pot.list("a", "8.8.1.1", "", None, 10, false);
+        let list = pot.list("a", "8.8.1.1", "", None, 10, Some(720));
         assert_eq!(list["visits"][0]["used"][0]["ip"], "9.9.1.1");
         // también después de reiniciar
         pot.save(true).unwrap();
@@ -1075,7 +1079,7 @@ mod tests {
         )
         .unwrap();
         pot.save(false).unwrap();
-        let id = pot.list("a", "", "", None, 10, false)["visits"][0]["id"]
+        let id = pot.list("a", "", "", None, 10, Some(720))["visits"][0]["id"]
             .as_str()
             .unwrap()
             .to_string();
@@ -1143,7 +1147,7 @@ mod tests {
             pot.answer(&ask(ip, "GET", uri, ""), &probe(), true)
                 .unwrap()
         };
-        let visit = |ip: &str| pot.list("a", ip, "", None, 10, false)["visits"][0].clone();
+        let visit = |ip: &str| pot.list("a", ip, "", None, 10, Some(720))["visits"][0].clone();
         let env = text(&go("8.8.1.1", "/.env"));
         let token = env.split("/session/").nth(1).unwrap()[..12].to_string();
         assert!(pot.answers(&format!("/session/{token}/1")));
@@ -1160,7 +1164,7 @@ mod tests {
         let path = format!("/session/{token}/{sum}");
         let said = pot.answer(&ask("9.9.1.1", "GET", &path, ""), &probe(), true);
         assert_eq!(said.unwrap().fake.name, "session");
-        let seen = pot.list("a", "8.8.1.1", "", None, 10, false);
+        let seen = pot.list("a", "8.8.1.1", "", None, 10, Some(720));
         assert_eq!(seen["visits"][0]["ai"]["right"], true);
         assert_eq!(seen["total"]["ai"], 1);
         // lo que la delata no sale en el panel
