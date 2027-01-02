@@ -41,6 +41,13 @@ Average = that of attacks stopped and real use left alone.
 - Each sample is a single request from a different IP. Blocks, the limit per minute, bots, reputation and the honeypot are not measured.
 - A detector does not replace updating the app or validating what it receives.
 
+## Known flaws and real scans
+
+`node test/cves.mjs <binary>` sends the request of every flaw in `/cve` to an app that does have the program, the scans caught by honeypots, and the normal use of those programs. Each flaw that gets through says why: it looks the same as normal use, and updating is what fixes it.
+
+- What could belong to the app (`MAYBE` in `src/rules.rs`) only counts if the app says it does not exist.
+- `known-address`, `known-flaw` and `known-header` start by only logging.
+
 ## Run it again
 
 The samples are not in this repo.

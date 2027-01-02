@@ -41,6 +41,13 @@ Promedio = el de ataques detenidos y uso real sin tocar.
 - Cada muestra es una solicitud suelta desde otra IP. No mide los bloqueos, el máximo por minuto, los bots, la reputación ni el honeypot.
 - Un detector no reemplaza actualizar la app ni validar lo que recibe.
 
+## Fallas conocidas y escaneos reales
+
+`node test/cves.mjs <binario>` manda la solicitud de cada falla de `/cve` a una app que sí tiene el programa, los escaneos que cayeron en honeypots y el uso normal de esos programas. Cada falla que pasa lleva escrito por qué: se ve igual que el uso normal, y se arregla actualizando.
+
+- Lo que puede ser de la app (`MAYBE` en `src/rules.rs`) solo cuenta si ella responde que no existe.
+- `known-address`, `known-flaw` y `known-header` empiezan registrando.
+
 ## Repetirlo
 
 Las muestras no van en este repo.

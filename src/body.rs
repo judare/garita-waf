@@ -147,6 +147,25 @@ fn is_file(body: &[u8]) -> bool {
         || start.windows(7).any(|w| w == b"PNG\r\n\x1a\n")
 }
 
+/// ¿Trae el parámetro `filename`? Un campo que se llame `uploadFileName`, o que lo diga entre comillas, no es un archivo: su
+/// contenido se revisa. Hay programas que leen `\"` como una comilla y otros que no: tiene que serlo para los dos.
+fn has_filename(head: &str) -> bool {
+    [true, false].into_iter().all(|escapes| {
+        let (mut quoted, mut skip) = (false, false);
+        let params = head.split(|c: char| {
+            if std::mem::take(&mut skip) {
+                return false;
+            }
+            skip = escapes && quoted && c == '\\';
+            quoted ^= c == '"';
+            !quoted && matches!(c, ';' | '\n')
+        });
+        params
+            .filter_map(|p| p.split_once('='))
+            .any(|(name, _)| matches!(name.trim(), "filename" | "filename*"))
+    })
+}
+
 /// De un formulario con archivos: los campos y los nombres de archivo. El contenido de un archivo no se revisa.
 fn fields(text: &str, boundary: &str) -> String {
     let mut out = String::new();
@@ -162,7 +181,7 @@ fn fields(text: &str, boundary: &str) -> String {
             out.push_str(name.split(['"', '\r', ';']).next().unwrap_or(""));
             out.push('\n');
         }
-        if let Some(at) = lower.find("filename") {
+        if let Some(at) = lower.find("filename").filter(|_| has_filename(&lower)) {
             let name = head[at..].split_once('=').map_or("", |(_, v)| v);
             out.push_str(
                 name.trim()
@@ -302,6 +321,19 @@ mod tests {
             read("multipart/form-data; boundary=\"X\"", "", form.as_bytes()),
             "q\nuno\nf\n../a.txt\n"
         );
+        // nombres que no vuelven archivo a un campo
+        for name in [
+            "uploadFileName",
+            "filename",
+            "a; filename=x",
+            r#"a\"; filename=\"x"#,
+        ] {
+            let form = format!(
+                "--X\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\nel valor\r\n--X--"
+            );
+            let text = read("multipart/form-data; boundary=X", "", form.as_bytes());
+            assert!(text.contains("el valor"), "{name}: {text}");
+        }
         assert_eq!(
             read("text/xml", "", b"1&#39;&#x20;&lt;b&gt; &apos;R&D"),
             "1' &lt;b&gt; 'R&D"

@@ -5,7 +5,7 @@
 - **Escribir el código de un proyecto** (`onRequest` y `onResponse`: abrir cuerpos cifrados, contar intentos, plantillas de error): [`docs/codigo.md`](docs/codigo.md). Un cambio ahí va también en `docs/project-code.md`. Pruébalo con `node test/around.mjs <binario>`.
 - **Crear en una app la ruta que dice de quién es cada sesión** (`[identity]`): [`docs/identidad.md`](docs/identidad.md). Un cambio ahí va también en `docs/identity.md`.
 - Una regla no puede afectar tráfico real: pruébala con casos buenos y malos, e instálala primero en `monitor`.
-- **Medir cuánto detecta** y compararlo con otros: [`docs/medicion.md`](docs/medicion.md). Un cambio ahí va también en `docs/measurement.md`. Las cifras también están en `ui/src/vs/pages.ts` (las páginas `/vs/…` que comparan a Garita con otros). Tras tocar `src/rules.rs`, mídelo: `test/blaze.mjs`.
+- **Medir cuánto detecta** y compararlo con otros: [`docs/medicion.md`](docs/medicion.md). Un cambio ahí va también en `docs/measurement.md`. Las cifras también están en `ui/src/vs/pages.ts` (las páginas `/vs/…` que comparan a Garita con otros). Tras tocar `src/rules.rs`, mídelo (`test/blaze.mjs`) y prueba las fallas conocidas (`test/cves.mjs`).
 - **Cambiar una página del honeypot** (WordPress, phpMyAdmin…): [`honeypot/README.md`](honeypot/README.md).
 - **Cambiar el panel** (textos, páginas, hojas): [`DESIGN.md`](DESIGN.md). Menos texto; lo que haya que explicar, en la "i".
 - **Agregar o corregir un caso en `/brechas`** (incidentes públicos en Colombia): [`docs/brechas.md`](docs/brechas.md). Sin fuente pública no entra.

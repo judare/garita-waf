@@ -48,17 +48,22 @@ const IN_FOREIGN: [&str; 23] = [
     "xml-entity",
 ];
 /// Los que miran el nombre de un encabezado o un token abierto: solo tienen sentido aquí.
-const ONLY_HEADERS: [&str; 5] = [
+const ONLY_HEADERS: [&str; 6] = [
     "jwt-key-id",
     "jwt-none",
     "jwt-remote-key",
+    "known-header",
     "method-override",
     "url-override",
 ];
 /// Lo que alguien puede escribir sin mala intención: empieza solo registrando.
-const DOUBTFUL: [&str; 6] = [
+/// También lo nuevo: se mira unos días qué detiene antes de dejarlo bloquear.
+const DOUBTFUL: [&str; 9] = [
     "html-remote",
     "jwt-remote-key",
+    KNOWN_ADDRESS,
+    "known-flaw",
+    "known-header",
     "local-address",
     "method-override",
     "shell-word",
@@ -66,7 +71,18 @@ const DOUBTFUL: [&str; 6] = [
 ];
 
 /// Rutas que alguna app sí tiene: si el WAF ve la respuesta, espera a que diga que no existen (`Engine::absent`).
-pub const MAYBE: [&str; 4] = ["script-extension", "cms", "appliance", DEPLOY];
+pub const MAYBE: [&str; 7] = [
+    "script-extension",
+    "cms",
+    "appliance",
+    "leaked-backup",
+    "leaked-secret",
+    "server-probe",
+    DEPLOY,
+];
+
+/// Mira la ruta y la consulta juntas: por separado no dicen nada.
+const KNOWN_ADDRESS: &str = "known-address";
 
 /// Archivos que una app rara vez publica: cuenta solo si ella no los tiene, aunque conteste el honeypot.
 pub const DEPLOY: &str = "strict-deploy";
@@ -216,12 +232,60 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Respaldos, llaves y configuraciones olvidadas",
             r"(?i)/(?:id_rsa|id_dsa|id_ed25519|web\.config|docker-compose\.ya?ml|composer\.(?:json|lock)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets?\.(?:env|txt)|appsettings(?:\.\w{1,20})?\.json|local\.settings\.json|application(?:-\w{1,20})?\.(?:ya?ml|properties)|parameters\.yml|database\.yml|settings\.py|terraform\.tf(?:state(?:\.backup)?|vars)|(?:gcp|google|firebase|aws)[_-](?:credentials|service[_-]?account|adminsdk|key|sa)\.json|service[_-]?account\.json|application_default_credentials\.json|sftp-config\.json|app/etc/local\.xml|php\.ini|(?:sasl_|dovecot-|ht)passwd(?:\.(?:db|txt))?|(?:server|master|privkey|key)\.(?:key|pem)|(?:config|settings|database|db)\.(?:php|inc)(?:~|\.\w{1,8})|docker-compose\.\w{1,20}\.ya?ml|[\w-]{1,30}\.env|(?:error|access|debug)\.log|(?:backup|dump|database|db|www|site|public_html|html|web)\.(?:sql|zip|tar(?:\.gz)?|tgz|gz|rar|7z|bak))(?:/|$)|\.(?:sql\.gz|sqlite3?|bak|ppk|p12|pfx|swp)$",
         ),
+        // --- Lo que piden en los honeypots. Cuentan solo si la app dice que no existe (`MAYBE`)
+        rule(
+            "leaked-backup",
+            Probe,
+            true,
+            "Respaldos de la base de datos o del sitio: /mysql.sql, /backup-jan.zip",
+            r"(?ix-u)^/+(?:(?:backups?|bak|old|db|database|dumps?|sql|admin|wp-content)/){0,2}(?:
+            [\w.-]{1,60}\.(?:sql|dump|dmp|rdb|pgsql|psql|sqlite3?|db)(?:\.(?:zip|gz|bz2|xz|tgz|rar|7z|tar(?:\.(?:gz|bz2|xz))?))?
+            |(?:(?:[\w-]{0,20}[_-])?(?:site|web|website|www|db|sql|wp)?backups?(?:[_-][\w-]{1,24}|\d{1,8})?
+              |wwwroot|webroot|htdocs|public_html|(?:db|sql)[_-]?dump|dbadmin|dbase|mysql(?:dump)?|mongo(?:dump|db)?|postgres\w{0,6}|pgsql
+              |sql|users|www|src|source|old|bak|etc|root|var|srv|prod|production|staging|wordpress|wp|\d{4}(?:-\d\d){0,2}
+            )\.(?:zip|gz|bz2|xz|tgz|rar|7z|tar(?:\.(?:gz|bz2|xz))?)
+            )$",
+        ),
+        rule(
+            "leaked-secret",
+            Probe,
+            true,
+            "Llaves y cuentas de la nube: serviceAccountKey.json, id_rsa_old, secrets.txt",
+            r"(?ix-u)/(?:
+            id_(?:rsa|dsa|ecdsa|ed25519)[\w.-]{1,20}
+            |(?:secrets?|tokens?|api[_-]?keys?|passwords?)\.txt[\w.-]{0,20}
+            |secrets?\.(?:toml|js|key)|api[_-]?keys?\.js(?:on)?
+            |client_secrets?\.json[\w.-]{0,20}
+            |credentials\.(?:ya?ml(?:\.enc)?|xml|csv|json[~._-]\w{0,12})
+            |service[_-]?accounts?(?:[_-]?(?:key|credentials))?\.(?:json|ya?ml)
+            |gcloud(?:[\w-]{0,30}\.json|/key\.json)|(?:[\w-]{1,20}-)?sa\.json
+            |(?:gcp|vertex|vertex-ai|google-ai|google-vertex|openai|azure-openai|bedrock|aws-bedrock|cluster|smtp|sendgrid|hubspot)(?:[_-](?:credentials|api-key|key))?\.(?:json|ya?ml)
+            |googleservice-info\.plist
+            |local_settings\.py|settings_\w{1,12}\.py|config/environments/\w{1,20}\.rb
+            |(?:[\w-]{1,30}[.-])?config\.(?:js|ts|json|ya?ml)[._-](?:old|bak|backup|tmp|temp|orig|sample|dist|src|release|stage|prod|dev|copy|save|swp)
+            |s3\.(?:key|secret|properties|ya?ml)
+            |(?:bitbucket|azure)-pipelines\.ya?ml|gitlab-ci\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml|jenkinsfile|samconfig\.toml|serverless\.ya?ml
+            |(?:k8s|helm|ansible)/[\w./-]{1,60}\.ya?ml
+            )$",
+        ),
+        rule(
+            "server-probe",
+            Probe,
+            true,
+            "Consolas de servidores: Kibana, Prometheus, NiFi, SAP, Centreon",
+            r"(?ix-u)^/+(?:
+            kibana/api/|\.kibana|prometheus/api/|grafana/api/|hystrix\.stream$|debug/vars$|configprops$|config_dump$|redfish/v1
+            |officescan/|ipcamdesc\.xml|nmap(?:/folder/|uppercheck)|sap/bc/|kylin/|centreon/|pandora_console/|nifi(?:-api)?/|am_bin/
+            |magicinfo/|scadabr/|jtcgi/|decisioncenter-api/|nidp/app|kubepi/|webapp/js/ui_string|ext-js/app/common/zld_|geoserver/web
+            |language/en-gb/en-gb\.xml|info/refs$
+            )",
+        ),
         rule(
             "admin-panel",
             Probe,
             true,
             "Paneles de bases de datos y hosting",
-            r"(?i)/(?:phpmyadmin|pma|myadmin|mysqladmin|adminer|phppgadmin|pgadmin|cpanel|whm|plesk|webmin|vtigercrm|elfinder|kcfinder|ckfinder|fckeditor)(?:[/._-]|$)",
+            r"(?i)/(?:_?phpmyadmin\d?|pma|myadmin|mysqladmin|adminer|phppgadmin|pgadmin|cpanel|whm|plesk|webmin|vtigercrm|elfinder|kcfinder|ckfinder|fckeditor)(?:[/._-]|$)",
         ),
         rule(
             "framework-debug",
@@ -251,7 +315,7 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Probe,
             true,
             "Rutas de fallas conocidas: WebLogic, SharePoint, Confluence, Hikvision",
-            r#"(?i)/(?:wls-wsat/|_async/asyncresponseservice|invoker/(?:jmx|ejb)invokerservlet|cfide/(?:administrator|adminapi)|_vti_(?:bin|pvt)/|_layouts/1[56]/toolpane\.aspx|sdk/weblanguage|vpns?/portal/scripts|webtools/control/(?:forgotpassword|programexport|xmlrpc)|setup/setup-s/|setup/setupadministrator\.action|setupwizard\.aspx/|apisix/(?:admin|batch-requests)(?:/|$)|plugins/servlet/gadgets/makerequest|securityrealm/user/|descriptorbyname/|api/jsonws/|v2/_catalog$|api/v1/namespaces/|manager/text/|mgmt/shared/|catalog-portal/ui/|api/2\.0/mlflow/|ajax-api/2\.0/|api/kernels$|computermetadata/v1|latest/meta-data|mifs/|telerik\.web\.ui|sitecore/shell|hoverfly|cslu/v1|geoserver/w[fm]s\?|functionrouter$)"#,
+            r#"(?i)/(?:wls-wsat/|_async/asyncresponseservice|invoker/(?:jmx|ejb)invokerservlet|cfide/(?:administrator|adminapi)|_vti_(?:bin|pvt)/|_layouts/1[56]/toolpane\.aspx|sdk/weblanguage|vpns?/portal/scripts|webtools/control/(?:forgotpassword|programexport|xmlrpc)|setup/setup-s/|setup/setupadministrator\.action|setupwizard\.aspx/|apisix/(?:admin|batch-requests)(?:/|$)|plugins/servlet/gadgets/makerequest|securityrealm/user/|descriptorbyname/|api/jsonws/|v2/_catalog$|api/v1/namespaces/|manager/text/|mgmt/shared/|catalog-portal/ui/|api/2\.0/mlflow/|ajax-api/2\.0/|api/kernels$|computermetadata/v1|latest/(?:meta-data|user-data|dynamic/instance-identity)|mifs/|telerik\.web\.ui|sitecore/shell|hoverfly|cslu/v1|geoserver/w[fm]s\?|functionrouter$|ctrlt/deviceupgrade_|ctcwebservice/ctcwebservicebean|\./restapi/|webui_wsma_https?$|minio/bootstrap/v1/verify|template/aui/text-inline\.vm|app/rest/[^\n]+/rpc2$|gwtest/formssso|graphapi/[^\n]*getphpinfo\.php|gravitysmtp/v1/tests/mock-data|cgi-bin/nas_sharing\.cgi)|;\.wadl$"#,
         ),
         rule(
             "ai-tools",
@@ -699,6 +763,80 @@ pub static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             false,
             "Fallas de PHP: ThinkPHP, PEAR, Laravel Ignition",
             r"(?i)[\\/]think[\\/]\w{1,40}[\\/]invokefunction|\bfunction=call_user_func(?:_array)?\b|\+?\bconfig-create\b[ +]{1,3}/|MakeViewVariableOptionalSolution|\[#(?:post_render|pre_render|lazy_builder|access_callback)\]",
+        ),
+        // --- Fallas conocidas de programas que la app sí puede tener. Se prueban en `test/cves.mjs`
+        lean(
+            KNOWN_ADDRESS,
+            Rce,
+            true,
+            "Direcciones de fallas conocidas: Exchange, TeamCity, WordPress, Tomcat",
+            r#"(?ix)
+            /autodiscover/autodiscover\.json[^\n]*/(?:powershell|mapi/|ews/|ecp/|owa/)
+            |/app\?(?:[^\n]*&)?service=page/setupcompleted
+            |\?(?:[^\n]*[&;])?jsp=/?app/rest/
+            |/v1/config/application\?(?:[^\n]*&)?public=true
+            |/admin-ajax\.php\?(?:[^\n]*action=pods_admin[^\n]*meta-box-loader|[^\n]*meta-box-loader[^\n]*action=pods_admin)
+            |/cmd_realtime\.php\?[^\n]*[;|&`]
+            |/config/getuser\?index=
+            |\?--(?:templatespath|configpath|basepath)=
+            |\?unix:[^|\n]{20}[^|\n]*\|https?:
+            |\.jsp(?:/|\x20|::\$data)\??$
+            |\.session\??$
+            |/vropspluginui/rest/services/uploadova
+            |/service/extension/backup/mboximport
+            |/json/setup-restore(?:-local|-progress)?\.action
+            |/goanywhere/lic/accept
+            |/oa_html/syncservlet
+            |/wp-automatic/inc/csv\.php
+            |[?&]auth=ywrtaw46mtek
+            |\?(?:phpinfo=\d|=phpinfo$)
+            |[?&]rest_route=/gravitysmtp/v1/tests/
+            "#,
+        ),
+        lean(
+            "known-flaw",
+            Rce,
+            true,
+            "Cargas de fallas conocidas: Magento, Struts, Craft CMS, XWiki, Livewire",
+            r#"(?ix)
+            this\.gettemplatefilter\(|addafterfiltercallback
+            |"dataisurl"\s{0,5}:
+            |"sessionconfig"\s{0,5}:\s{0,5}\{[^}]*"savepath"
+            |"(?:__)?class"\s{0,5}:\s{0,5}"(?:guzzlehttp|monolog|yii|craft|illuminate|symfony|laravel|phpunit)\\{1,4}\w
+            |\bwp_c\S{1,2}pabilities(?:\]?\[|"\s{0,5}:|=)
+            |"_template"\s{0,5}:\s{0,5}"[^"]*(?:://|\.\./)
+            |params\.resource\.loader\.enabled|\bv\.template\.custom=
+            |\btop\.uploadfilename\b|\buploadfilename"?[\s=:]{1,6}"?[^\n&"]*\.\.[/\\]
+            |\buser\[email\]\[\][^\n]+\buser\[email\]\[\]
+            |<include>[^<\n]+</include>
+            |<(?:j:jelly|g:evaluate)\b
+            |\}\}\}\s{0,5}\{\{(?:async|groovy|python|velocity)\b
+            |"_metadata"\s{0,5}:\s{0,5}\{\s{0,5}"classname"
+            |<(?:\w{1,20}:)?retrievalmethod\s[^>]*uri\s{0,3}=\s{0,3}["']https?:
+            |___s_o_s_t_r_e_a_max___
+            |^need_fuck=
+            |\\?"\s{1,5}-(?:oq|x)\s{0,3}/
+            |\(metadata\s[^\n]*\n?[^\n]*\bqx\{
+            |(?:^|[=&"])%\{\s{0,5}['"(\#@]
+            "#,
+        ),
+        lean(
+            "known-header",
+            Rce,
+            true,
+            "Encabezados de fallas conocidas: Palo Alto, FortiGate, WooCommerce, Exchange",
+            r#"(?ix)(?:^|\n)(?:
+            x-pan-authcheck:\x20off
+            |x-wcpay-platform-checkout-user:
+            |x-silock-transaction:\x20folder_add_by_path
+            |vlsync:\x20[^\n]*\.\.[/\\]
+            |soapaction:\x20[^\n]*purenetworks\.com/hnap1/[^\n]*[`;|$]
+            |authorization:\x20[^\n]*credential=crushadmin/
+            |authorization:\x20bearer\x20[^\n]*'(?:\s|/\*\*/){0,5}(?:or\b|and\b|union\b|;|\|\||/\*)
+            |cookie:\x20[^\n]*(?:x-beresource|x-anonresource-backend|sessid=[^;\n]*\.\./)
+            |forwarded:\x20[^\n]*by="?\[?127\.0\.0\.1
+            |[\w-]{1,40}:\x20php://filter
+            )"#,
         ),
         rule(
             "object-gadget",
@@ -1577,6 +1715,7 @@ fn scan(text: &str, part: Part, allowed: &dyn Fn(&'static Rule) -> bool) -> Opti
         let applies = applies
             && (part == Part::Headers || !ONLY_HEADERS.contains(&rule.id))
             && (part == Part::Path || rule.id != "elastic-api")
+            && rule.id != KNOWN_ADDRESS
             // hay apps de Java que guardan así la sesión en su cookie
             && (part != Part::Headers || rule.id != "serialized");
         if !applies || rule.kind == Kind::File || !allowed(rule) {
@@ -1719,6 +1858,13 @@ pub fn inspect(uri: &str, agent: &str, allowed: &dyn Fn(&'static Rule) -> bool) 
         // un ataque en base64, o con sus letras en HTML, como un trozo de la ruta
         .or_else(|| hidden(&path, Part::Path, allowed, 1))
         .or_else(|| unwrapped(&decode(query, true), Part::Query, allowed))
+        .or_else(|| {
+            let rule = find(KNOWN_ADDRESS).filter(|r| allowed(r))?;
+            let whole = format!("{path}?{}", decode(query, true));
+            let sample = cost::timed(rule.id, || sample(rule, &whole, Part::Query))?;
+            let part = Part::Path;
+            Some(Hit { rule, part, sample })
+        })
 }
 
 /// El texto que ya dejó limpio `body.rs`.
