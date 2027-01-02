@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { AccountDetail, By, Find } from '../api'
 import { ago, country, deviceName, fullDate, kindName, number, plural, remaining } from '../format'
 import { act, Chip, Figure, Flag, Heading, Ip, Mono, Part, Prop, Ranking, Segmented, Sheet, Status, TextButton, useLoad, WhoProps } from '../kit'
-import { customerOf, Decide, DecideAccount } from '../decide'
+import { askAllow, customerOf, Decide, DecideAccount } from '../decide'
 import { useDecided } from '../held'
 import { RouteName } from './TrafficPage'
 import { tr } from '../lang'
@@ -75,7 +75,7 @@ export function AccountSheet({ app, account, onStream, onChange, onClose }: {
         v ? (
           <span className="-ml-2.5 flex flex-wrap gap-1">
             {own ? (
-              <TextButton edits tone="accent" onClick={() => void unblock()}>{tr('Dejar entrar', 'Allow')}</TextButton>
+              <TextButton edits tone="accent" onClick={() => askAllow({ name, account: now, go: unblock })}>{tr('Dejar entrar', 'Allow')}</TextButton>
             ) : (
               <TextButton edits tone="bad" onClick={() => setBlocking(true)}>{now.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}</TextButton>
             )}

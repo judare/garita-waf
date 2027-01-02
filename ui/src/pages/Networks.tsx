@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { stops, type Mode } from '../api'
+import { askAllow } from '../decide'
 import { number, plural } from '../format'
 import { act, Field, Locked, Part, Segmented, Sheet, Status, TextButton, useLoad, MODES } from '../kit'
 import { tr } from '../lang'
@@ -72,7 +73,7 @@ export function Networks({ app, ip, onChange, onClose }: { app: string; ip?: str
                           {n.id === 'vpn-icloud' && <span className="block text-[12.5px] leading-5 text-warn">{tr('Viene en iPhone y Mac: es gente común', 'Built into iPhone and Mac: these are ordinary people')}</span>}
                           {SEARCH.test(n.name) && <span className="block text-[12.5px] leading-5 text-warn">{tr('Su buscador también quedaría por fuera', 'Its search engine would be kept out too')}</span>}
                         </span>
-                        <TextButton edits tone={n.out ? 'accent' : 'bad'} onClick={() => void set(n.id, n.name, !n.out)}>
+                        <TextButton edits tone={n.out ? 'accent' : 'bad'} onClick={() => (n.out ? askAllow({ name: n.name, about: tr('Todos sus clientes vuelven a entrar a este proyecto.', 'All of its customers can get into this project again.'), go: () => set(n.id, n.name, false) }) : void set(n.id, n.name, true))}>
                           {n.out ? tr('Dejar entrar', 'Allow') : tr('Bloquear', 'Block')}
                         </TextButton>
                       </li>

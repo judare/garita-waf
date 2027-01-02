@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, canEdit, type AccountRow, type Block, type By, type Find, type Home, type Project, type Route, type Rules, type Search, type Trusted } from '../api'
 import type { Tab } from '../App'
+import { askAllow } from '../decide'
 import { act, Icon, Mono, useLoad } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
@@ -90,7 +91,7 @@ export function Finder(p: {
           ...(canEdit() && held && known
             ? [
                 blocked
-                  ? { id: 'ip-unblock', icon: icon('manual'), title: <>{tr('Dejar entrar a', 'Allow')} <Mono>{text}</Mono></>, go: () => void act('unblock', { app, ip: text }, tr(`${text} ya puede entrar`, `${text} can get in now`)) }
+                  ? { id: 'ip-unblock', icon: icon('manual'), title: <>{tr('Dejar entrar a', 'Allow')} <Mono>{text}</Mono></>, go: () => askAllow({ name: text, ip: text, go: () => act('unblock', { app, ip: text }, tr(`${text} ya puede entrar`, `${text} can get in now`)) }) }
                   : { id: 'ip-block', icon: icon('manual'), title: <>{tr('Bloquear 7 días', 'Block for 7 days')} <Mono>{text}</Mono></>, go: () => void act('block', { app, ip: text, note, minutes: 10_080 }, tr(`${text} bloqueada 7 días`, `${text} blocked for 7 days`)) },
                 trusted
                   ? { id: 'ip-distrust', icon: icon('identity'), title: <>{tr('Quitar la confianza a', 'Stop trusting')} <Mono>{text}</Mono></>, go: () => void act('distrust', { app, ip: text }, tr(`${text} ya no es de confianza`, `${text} is no longer trusted`)) }

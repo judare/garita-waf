@@ -169,6 +169,7 @@
 
   --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
   --animate-menu: menu 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-ask: ask 0.24s cubic-bezier(0.32, 0.72, 0, 1);
   --animate-sheet: sheet 0.32s cubic-bezier(0.32, 0.72, 0, 1);
   --animate-fresh: fresh 1.6s ease-out;
   --animate-page: page 0.35s cubic-bezier(0.32, 0.72, 0, 1) backwards;
@@ -207,6 +208,13 @@
     from {
       opacity: 0;
       scale: 0.94;
+    }
+  }
+  @keyframes ask {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+      scale: 0.97;
     }
   }
   @keyframes sheet {

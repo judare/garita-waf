@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { api, canEdit, type Fault, type ProjectCode, type Shelf } from '../api'
+import { askAllow } from '../decide'
 import { ago, number, plural } from '../format'
 import { act, copy, Field, List, MainButton, Mono, Part, Row, Status, Switch, TextButton, toast, useLoad } from '../kit'
 import { tr } from '../lang'
@@ -129,7 +130,7 @@ export function MemoryList({ app }: { app: string }) {
                     </ul>
                   </div>
                   {canEdit() && (
-                    <TextButton edits tone="bad" onClick={() => void forget(o.owner)}>
+                    <TextButton edits tone="bad" onClick={() => askAllow({ name: rest.join(' '), ask: tr(`¿Olvidar a ${rest.join(' ')}?`, `Forget ${rest.join(' ')}?`), yes: tr('Olvidar', 'Forget'), about: tr('Se borra lo que tus reglas y tu código guardaron, también sus intentos.', 'What your rules and code kept is deleted, including its attempts.'), go: () => forget(o.owner) })}>
                       {tr('Olvidar', 'Forget')}
                     </TextButton>
                   )}

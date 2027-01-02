@@ -120,8 +120,14 @@ export function AttackSummary({ trend: t, search, onSearch }: { trend: Trend; se
       <div className="flex min-w-0 flex-col px-7 pb-5 pt-6 max-lg:border-t max-lg:border-fill/[.09] max-sm:px-5 lg:border-l lg:border-fill/[.09]">
         <h2 className="text-[14px] font-medium leading-5 text-ink-2">{tr('Qué intentaban', 'What they tried')}</h2>
         {!t.kinds.length && <p className="pt-3 text-[13.5px] text-ink-3">{tr('Nada en este período', 'Nothing in this period')}</p>}
-        <div aria-hidden className="mt-4 flex h-7 gap-0.5 overflow-hidden rounded-[8px] empty:hidden">
-          {t.kinds.map((k, i) => <i key={k.name} className="min-w-[2px]" style={{ flex: k.count / kinds, background: tone(i) }} />)}
+        <div aria-hidden className="mt-4 flex h-7 gap-0.5 empty:hidden">
+          {t.kinds.map((k, i) => {
+            if (!k.count) return null
+            // el aviso no se sale de la tarjeta: al final abre hacia la izquierda
+            const middle = (sum(t.kinds.slice(0, i).map((b) => b.count)) + k.count / 2) / kinds
+            // `before` cubre también el espacio entre dos franjas
+            return <i key={k.name} data-tip={`${kindName(k.name)} · ${number(k.count)} · ${share(k.count)}`} className={`tip min-w-[5px] not-italic transition-[filter] before:absolute before:-inset-x-px before:inset-y-0 first:rounded-l-[8px] last:rounded-r-[8px] hover:brightness-125 ${middle > 0.75 ? 'tip-end' : middle < 0.25 ? 'tip-start' : ''}`} style={{ flex: k.count / kinds, background: tone(i) }} />
+          })}
         </div>
         <ul className="pt-3">
           {(all ? t.kinds : t.kinds.slice(0, TOP)).map((k, i) => {

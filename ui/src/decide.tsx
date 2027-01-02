@@ -4,15 +4,18 @@ import { useAccountState, useIpState, useShared } from './held'
 import { act, IconButton } from './kit'
 import { tr } from './lang'
 import { AccountSheet, BlockAccount, type AccountId } from './pages/AccountSheet'
+import { Allow, type Allowing } from './pages/Allow'
 import { Networks } from './pages/Networks'
 import { App } from './reputation'
 
 /** Lo que una decisión abre: vive aquí y no en la fila, que en Stream se va antes de terminar de escoger. */
-type Asked = { see: AccountId } | { block: AccountId } | { network: string }
+type Asked = { see: AccountId } | { block: AccountId } | { network: string } | { allow: Allowing }
 let show: (a: Asked) => void = () => {}
 /** La lista de proveedores, con el de esta IP. */
 export const askProvider = (network: string) => show({ network })
 export const askBlock = (block: AccountId) => show({ block })
+/** Desbloquear pasa siempre por aquí: pregunta, y solo entonces lo hace. «Deshacer» un bloqueo recién puesto no. */
+export const askAllow = (allow: Allowing) => show({ allow })
 
 export function Decisions({ app, onStream }: { app: string; onStream: (f: Find) => void }) {
   const [open, setOpen] = useState<{ id: number; asked: Asked }[]>([])
@@ -21,6 +24,7 @@ export function Decisions({ app, onStream }: { app: string; onStream: (f: Find) 
     const onClose = () => setOpen((all) => all.filter((o) => o.id !== id))
     if ('see' in asked) return <AccountSheet key={id} app={app} account={asked.see} onStream={onStream} onClose={onClose} />
     if ('block' in asked) return <BlockAccount key={id} app={app} account={asked.block} onDone={() => {}} onClose={onClose} />
+    if ('allow' in asked) return <Allow key={id} app={app} asked={asked.allow} onClose={onClose} />
     return <Networks key={id} app={app} ip={asked.network} onClose={onClose} />
   })
 }
@@ -46,7 +50,7 @@ export function useIp(ip: string, { note = tr('Desde el panel', 'From the panel'
     trusted,
     long,
     wait: busy || !ready,
-    block: () => (blocked ? set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) : set('block', { note, minutes }, tr(`${ip} bloqueada ${long}`, `${ip} blocked for ${long}`), undo('unblock', tr(`${ip} ya puede entrar`, `${ip} can get in now`)))),
+    block: () => (blocked ? askAllow({ name: ip, ip, go: () => set('unblock', {}, tr(`${ip} ya puede entrar`, `${ip} can get in now`)) }) : set('block', { note, minutes }, tr(`${ip} bloqueada ${long}`, `${ip} blocked for ${long}`), undo('unblock', tr(`${ip} ya puede entrar`, `${ip} can get in now`)))),
     trust: () => (trusted ? set('distrust', {}, tr(`${ip} ya no es de confianza`, `${ip} is no longer trusted`)) : set('trust', { note }, tr(`${ip} es de confianza`, `${ip} is trusted`), undo('distrust', tr(`${ip} se revisa de nuevo`, `${ip} is checked again`)))),
   }
 }
@@ -89,7 +93,7 @@ export const userOf = (w?: Who | null): AccountId | null => (w?.userId ? { by: '
 export const customerOf = (w?: Who | null): AccountId | null => (w?.customerId ? { by: 'customer', id: w.customerId, name: w.customerName } : null)
 export const oneOf = (w: Who | null | undefined, by: By) => (by === 'user' ? userOf(w) : customerOf(w))
 
-/** Al lado de un usuario o un cliente: verlo, bloquearlo o confiar en él. Bloquear pregunta por cuánto y si también sus IP; desbloquear es un toque. */
+/** Al lado de un usuario o un cliente: verlo, bloquearlo o confiar en él. Bloquear pregunta por cuánto y si también sus IP; desbloquear, si está seguro. */
 export function DecideAccount({ account: a, blocked: known, see = true }: { account: AccountId | null; /** Si la lista ya lo dice */ blocked?: boolean; /** Donde tocar la fila ya lo abre, no hace falta */ see?: boolean }) {
   return a && (see || canEdit()) ? <DecideOne account={a} known={known} see={see} /> : null
 }
@@ -113,7 +117,7 @@ function DecideOne({ account: a, known, see }: { account: AccountId; known?: boo
         on={blocked}
         disabled={!ready || busy}
         label={blocked ? tr('Dejar entrar', 'Allow') : a.by === 'user' ? tr('Bloquear usuario', 'Block user') : tr('Bloquear cliente', 'Block customer')}
-        onClick={() => (blocked ? void set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`)) : askBlock(a))}
+        onClick={() => (blocked ? askAllow({ name, account: a, go: () => set('unblock-account', tr(`${name} ya puede entrar`, `${name} can get in now`)) }) : askBlock(a))}
       />
       <IconButton
         icon="trust"

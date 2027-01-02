@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { stops, type AccountRow, type Count, type Find, type Mode, type Origin, type Project } from '../api'
 import { ago, country, kindName, number, percent } from '../format'
 import { act, Field, Figure, Flag, Heading, Ip, Ranking, Segmented, Sheet, Status, TextButton, useLoad } from '../kit'
-import { Decide, DecideAccount } from '../decide'
+import { askAllow, Decide, DecideAccount } from '../decide'
 import { useDecided } from '../held'
 import { tr } from '../lang'
 import { AccountSheet, type AccountId } from './AccountSheet'
@@ -143,7 +143,7 @@ function Providers({ app, v, onChange }: { app: string; v: Data; onChange: () =>
                 <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
                 <span className="text-[13px] text-ink-3">{number(count)}</span>
                 <span className="-mr-2.5">
-                  <TextButton edits tone={out ? 'accent' : 'bad'} onClick={() => (out ? void set(name, false) : setAsking(asking === name ? null : name))}>
+                  <TextButton edits tone={out ? 'accent' : 'bad'} onClick={() => (out ? askAllow({ name, about: tr('Todos sus clientes vuelven a entrar a este proyecto.', 'All of its customers can get into this project again.'), go: () => set(name, false) }) : setAsking(asking === name ? null : name))}>
                     {out ? tr('Dejar entrar', 'Allow') : tr('Bloquear', 'Block')}
                   </TextButton>
                 </span>

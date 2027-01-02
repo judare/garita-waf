@@ -12,7 +12,7 @@ export type Impact = {
 }
 
 /** Solo miraba qué hay: nada de esto hace daño por sí solo. */
-const LOOKING = new Set(['probe', 'tool', 'scan', 'bot', 'flood', 'errors', 'reputation', 'tor', 'vpn', 'country', 'network', 'honeypot', 'identity', 'behavior', 'size', 'manual', ''])
+export const LOOKING = new Set(['probe', 'tool', 'scan', 'bot', 'flood', 'errors', 'reputation', 'tor', 'vpn', 'country', 'network', 'honeypot', 'identity', 'behavior', 'size', 'manual', ''])
 
 /**
  * Qué tan grave fue lo que hizo una visita, de 0 a 100:
