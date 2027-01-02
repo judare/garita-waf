@@ -20,7 +20,9 @@ pub mod drain;
 pub mod engine;
 pub mod fields;
 pub mod files;
+pub mod findings;
 pub mod geo;
+pub mod grade;
 pub mod handoff;
 pub mod honeypot;
 pub mod hooks;
@@ -42,6 +44,7 @@ pub mod store;
 pub mod templates;
 pub mod tools;
 pub mod trend;
+pub mod usage;
 pub mod wire;
 
 /// Al azar, en hexadecimal: sirve de llave.

@@ -10,8 +10,9 @@ use crate::{
     config::{Counted, Failure, Mode, Reach},
     decoy,
     engine::Engine,
+    findings::Mark,
     geo::Place,
-    honeypot,
+    grade, honeypot,
     identity::Who,
     ip,
     lists::VPNS,
@@ -25,6 +26,7 @@ use crate::{
         Group, HOUR, Lured, MAX_ACCOUNTS, MINUTE, Member, RouteSettings, Traffic, Turns, kind_name,
         now,
     },
+    usage,
 };
 use http_body_util::{BodyExt, Limited};
 use hyper::{Request, StatusCode, body::Incoming};
@@ -66,7 +68,7 @@ pub struct Admin {
 type Reply = Result<Value, (StatusCode, &'static str)>;
 
 /// Lo que queda en la auditoría.
-const EDITS: [&str; 33] = [
+const EDITS: [&str; 34] = [
     "block",
     "block-account",
     "clear-honeypot",
@@ -86,6 +88,7 @@ const EDITS: [&str; 33] = [
     "set-crowd",
     "set-custom",
     "set-decoy",
+    "set-finding",
     "set-group",
     "set-honeypot",
     "set-lured",
@@ -335,6 +338,23 @@ struct Past {
     ip: String,
     /// Cuándo fue el ataque o el bloqueo
     at: u64,
+}
+#[derive(Deserialize)]
+struct InApp {
+    app: String,
+}
+#[derive(Deserialize)]
+struct SetFinding {
+    app: String,
+    id: String,
+    #[serde(default)]
+    place: String,
+    state: String,
+}
+#[derive(Deserialize)]
+struct OneRoute {
+    app: String,
+    route: String,
 }
 #[derive(Deserialize)]
 struct SetRoute {
@@ -745,6 +765,12 @@ impl Admin {
                 target = format!("{} {}", text("owner"), text("name")).trim().into();
                 let shelf = self.engine.kept.of(app, text("owner"));
                 json!({ "items": shelf })
+            }
+            "set-finding" => {
+                let place = text("place");
+                target = format!("{id} {place}").trim().into();
+                let mark = self.engine.findings.marked(app, id, place);
+                json!({ "state": mark.map_or(json!("open"), |m| json!(m)) })
             }
             "set-rule" => json!({ "mode": mode(id) }),
             "set-amount" => {
@@ -1184,6 +1210,13 @@ impl Admin {
                 Ok(json!({ "gone": tokio::task::block_in_place(clear) }))
             }
             "routes" => Ok(self.routes(&read::<One>(body)?.app)),
+            "findings" => {
+                let input: InApp = read(body)?;
+                self.known(&input.app)?;
+                Ok(self.findings(&input.app))
+            }
+            "set-finding" => self.set_finding(read(body)?),
+            "route-people" => self.route_people(read(body)?),
             "set-route" => self.set_route(read(body)?),
             _ => Err((StatusCode::NOT_FOUND, "No existe")),
         }
@@ -1794,19 +1827,84 @@ impl Admin {
     fn routes(&self, app: &str) -> Value {
         let detail = self.engine.stats().detail(app, now() - 30 * DAY);
         let own = self.engine.store().state.apps.get(app).cloned();
-        let mut special = own.unwrap_or_default().routes;
+        let own = own.unwrap_or_default();
+        let mut special = own.routes.clone();
+        let project = self.known(app).ok();
         let mut list: Vec<_> = detail
             .routes
             .into_iter()
             .map(|(route, r)| {
                 let settings = special.remove(&route);
-                (r.n, json!({ "route": route, "count": r.n, "errors": r.errors, "ms": average(r.ms, r.timed), "last": r.last, "sends": r.format(), "settings": settings }))
+                let mut said = json!({ "route": route, "count": r.n, "errors": r.errors, "ms": average(r.ms, r.timed), "last": r.last, "sends": r.format(), "settings": settings });
+                if let Some(project) = project {
+                    let counted = self.engine.flood_by(project).id();
+                    let known = self.engine.usage.known(app, &route, counted, now());
+                    let rules = self.engine.rules_at(project, &own, &route);
+                    let g = grade::grade(&route, &rules, known.as_ref(), r.n, r.errors);
+                    // con pocas no se sabe nada
+                    said["score"] = (r.n >= grade::FEW).then_some(g.score).into();
+                    said["best"] = g.best.into();
+                    said["sensitive"] = g.sensitive.into();
+                    said["fixes"] = g.fixes.into();
+                    said["lacks"] = g.lacks.into();
+                    said["good"] = json!(g.good);
+                    said["usual"] = self.engine.usage.usual(app, &route, now()).into();
+                    said["learned"] = known.map_or(0, |k| k.n).into();
+                }
+                (r.n, said)
             })
             .collect();
         list.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
         let never = special.into_iter().map(|(route, settings)| json!({ "route": route, "count": 0, "errors": 0, "ms": null, "last": null, "settings": settings }));
         // lo que sabe esta versión: `Access::Open`, y rutas con `{token:24+}`
-        json!({ "open": true, "slots": true, "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
+        json!({ "open": true, "slots": true, "grades": true, "routes": never.chain(list.into_iter().map(|(_, v)| v)).collect::<Vec<_>>() })
+    }
+
+    /// Lo que le falta a la app, no al WAF.
+    fn findings(&self, app: &str) -> Value {
+        let mut said = self.engine.findings.report(app, now());
+        said["proxied"] = (self.known(app).is_ok_and(|a| a.upstream.is_some())).into();
+        said
+    }
+
+    fn set_finding(&self, input: SetFinding) -> Reply {
+        self.known(&input.app)?;
+        let mark = match input.state.as_str() {
+            "open" => None,
+            "solved" => Some(Mark::Solved),
+            "fine" => Some(Mark::Fine),
+            _ => return Err(BAD),
+        };
+        let done = (self.engine.findings).mark(&input.app, &input.id, &input.place, mark, now());
+        if done {
+            Ok(json!({}))
+        } else {
+            Err((StatusCode::NOT_FOUND, "No existe"))
+        }
+    }
+
+    /// Las últimas IP y cuentas que usaron una ruta. Cuántas lleva cada una se sabe de lo que está en memoria (`since`).
+    fn route_people(&self, input: OneRoute) -> Reply {
+        self.known(&input.app)?;
+        let (since, recent) = self.engine.stats().used_by(&input.app, &input.route);
+        let (ips, accounts) = self.engine.usage.people(&input.app, &input.route);
+        let [ips, accounts] = [(ips, 0), (accounts, 1)].map(|(old, i)| {
+            let mut all = recent[i].clone();
+            for p in old {
+                if !all.iter().any(|(q, _)| q.by == p.by && q.id == p.id) {
+                    all.push((p, 0));
+                }
+            }
+            all.sort_by_key(|(p, _)| std::cmp::Reverse(p.last));
+            all.truncate(usage::PEOPLE);
+            let all = all.into_iter().map(|(p, n)| {
+                let mut said = json!(p);
+                said["count"] = n.into();
+                said
+            });
+            all.collect::<Vec<_>>()
+        });
+        Ok(json!({ "since": since, "ips": ips, "accounts": accounts }))
     }
 
     /// Las rutas que la app sí respondió bien en 30 días. De un sitio estático no se sabe: el WAF no ve la respuesta.
@@ -1996,6 +2094,17 @@ impl Admin {
                     || s.max_mb.is_some_and(|n| !(1..=10_000).contains(&n))
                     || !s.groups.iter().all(|id| groups.contains(id))
                     || !s.skip.iter().all(|k| rules::skippable(k))
+                    || !s
+                        .accepts
+                        .iter()
+                        .all(|k| crate::body::KINDS.contains(&k.as_str()))
+                    || !s
+                        .block
+                        .iter()
+                        .all(|k| rules::ROUTE_LIMITS.contains(&k.as_str()))
+                    || s.surge.is_some_and(|n| !(2..=100).contains(&n))
+                    || s.customers.len() > 50
+                    || s.customers.iter().any(|id| id.is_empty() || id.len() > 200)
                 {
                     return Err(BAD);
                 }

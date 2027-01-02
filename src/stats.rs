@@ -7,6 +7,7 @@ use crate::geo::Place;
 use crate::identity::Who;
 use crate::ip;
 use crate::store::{DAY, HOUR, MINUTE, now};
+use crate::usage::{self, Person};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,6 +27,8 @@ const RECENT: u64 = 30 * MINUTE;
 const LIVE: usize = 10_000;
 const MAX_LIVE: usize = 200_000;
 const FAILURES: usize = 200;
+/// Hasta cuántas se miran para decir quién usó una ruta.
+const LOOKED: usize = 20_000;
 /// Rutas e IP distintas que guarda cada tramo: un escáner inventa miles.
 const MAX_ROUTES: usize = 400;
 const MAX_IPS: usize = 1000;
@@ -527,6 +530,39 @@ impl Stats {
             .collect();
         found.reverse();
         found
+    }
+
+    /// Quién ha usado una ruta entre las últimas peticiones: las IP y las cuentas, con cuántas, y desde cuándo se miró.
+    pub fn used_by(&self, app: &str, route: &str) -> (u64, [Vec<(Person, u64)>; 2]) {
+        let (method, _) = route.split_once(' ').unwrap_or((route, ""));
+        let (mut since, mut found) = (now(), [Vec::new(), Vec::new()]);
+        let list = self.live.get(app).into_iter().flatten().rev();
+        for l in list.take(LOOKED) {
+            since = l.at;
+            let same = l.method == method || (method == "GET" && l.method == "HEAD");
+            if !same || l.seen.stopped || route_of(&l.method, &l.url) != route {
+                continue;
+            }
+            let ip = (!l.ip.is_empty()).then(|| Person {
+                id: l.ip.clone(),
+                ..Person::default()
+            });
+            let account = l.who.as_ref().and_then(|w| usage::account(w));
+            for (list, person) in found.iter_mut().zip([ip, account]) {
+                let Some(mut person) = person else { continue };
+                let old = list
+                    .iter_mut()
+                    .find(|(p, _): &&mut (Person, u64)| p.by == person.by && p.id == person.id);
+                if let Some((_, n)) = old {
+                    *n += 1;
+                } else if list.len() < usage::PEOPLE {
+                    person.last = l.at;
+                    person.cc = l.place.as_ref().map_or(String::new(), |p| p.cc.clone());
+                    list.push((person, 1));
+                }
+            }
+        }
+        (since, found)
     }
 
     /// Las barras de un período: `count` pasos de `step` unidades (minutos u horas) hasta ahora.

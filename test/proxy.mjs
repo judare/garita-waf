@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,6 +50,10 @@ const app = http.createServer(async (req, res) => {
     return res.writeHead(+req.url.slice(2, 5)).end();
   }
   if (req.url.startsWith("/pagar")) (running++, most = Math.max(most, running), await new Promise((r) => setTimeout(r, 400)), running--);
+  if (req.url === "/filtra") {
+    const body = gzipSync(JSON.stringify({ nombre: "Ana", password: "gato1234", relleno: "x".repeat(200_000) }));
+    return res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip", "x-powered-by": "Express", "content-length": body.length }).end(body);
+  }
   // quien cortó ya no espera respuesta
   if (req.destroyed) return;
   const parts = [];
@@ -94,7 +99,7 @@ const call = (path, { method = "GET", headers = {}, body, ip = "8.8.8.8", port =
     const req = http.request({ ...(socketPath ? { socketPath } : { port, host: "127.0.0.1" }), path, method, agent, headers: { host, "x-real-ip": ip, "x-forwarded-for": `1.1.1.1, ${ip}`, ...headers } }, (res) => {
       const chunks = [], at = [];
       res.on("data", (d) => (chunks.push(d), at.push(Date.now())));
-      res.on("end", () => { const text = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode, headers: res.headers, text, json: () => JSON.parse(text), at }); });
+      res.on("end", () => { const text = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode, headers: res.headers, text, bytes: Buffer.concat(chunks), json: () => JSON.parse(text), at }); });
       res.on("error", reject);
     });
     req.on("error", reject);
@@ -727,6 +732,56 @@ try {
     ok("no se puede poner a rechazar", (await api("set-rule", { app: "a", id: "fields", mode: "deny" })).status >= 400);
     // una ruta que alguna app sí tiene
     ok("si la app sirve .php, pasa", (await call("/tienda.php", { ip: "83.1.1.5" })).status === 200);
+  }
+
+  {
+    // nota de las rutas, quién las usa, y lo que le falta a la app
+    const say = async (action, data = {}) => (await api(action, { app: "a", ...data })).json();
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const send = (type, ip, body = "{}") => call("/solo", { method: "POST", ip, headers: { "content-type": type }, body });
+    for (let i = 0; i < 12; i++) await send("application/json", `96.7.1.${i % 11}`);
+    await wait(50);
+    let r = (await say("routes")).routes.find((x) => x.route === "POST /solo");
+    ok("con pocas solicitudes no hay nota", r.score === null && r.fixes.every((f) => f.left === 7 && !f.settings), JSON.stringify(r));
+    for (let i = 0; i < 45; i++) await send("application/json", "96.7.1.1");
+    await wait(50);
+    r = (await say("routes")).routes.find((x) => x.route === "POST /solo");
+    ok("y con 50, sí", r.score > 0 && r.best >= r.score && r.learned === 57, JSON.stringify(r));
+    const who = await say("route-people", { route: "POST /solo" });
+    ok("los 10 últimos, con cuántas", who.ips.length === 10 && who.ips[0].id === "96.7.1.1" && who.ips[0].count === 46, JSON.stringify(who));
+    const set = (settings) => api("set-route", { route: "POST /solo", settings });
+    await set({ accepts: ["json"] });
+    ok("solo JSON", (await send("text/plain", "96.7.1.1")).status === 415 && (await send("application/json; charset=utf-8", "96.7.1.1")).status === 200 && (await call("/solo", { ip: "96.7.1.1" })).status === 200);
+    ok("un tipo que no existe", (await set({ accepts: ["nada"] })).status === 400);
+    await send("text/plain", "96.7.3.1");
+    ok("de fábrica solo rechaza", (await send("application/json", "96.7.3.1")).status === 200);
+    await set({ accepts: ["json"], block: ["type"] });
+    ok("o bloquea, si se escoge en la ruta", (await send("text/xml", "96.7.3.2")).status === 415 && (await send("application/json", "96.7.3.2")).status === 403 && (await call("/", { ip: "96.7.3.2", host: "who.co" })).status === 200);
+    await set({ limit: 2, block: ["limit"] });
+    for (let i = 0; i < 3; i++) await send("application/json", "96.7.3.3");
+    ok("igual con su límite", (await call("/x", { ip: "96.7.3.3" })).status === 429);
+    ok("y el umbral del aviso se revisa", (await set({ surge: 1 })).status === 400 && (await set({ surge: 3 })).status === 200);
+    await set(null);
+    const pay = (token) => call("/reservada", { host: "who.co", ip: "96.7.2.1", headers: token && { authorization: `Bearer ${token}` } }).then((x) => x.status);
+    await api("set-route", { app: "who", route: "GET /reservada", settings: { customers: ["c1"] } });
+    ok("solo un cliente", (await pay("ana")) === 200 && (await pay("aparte")) === 403 && (await pay()) === 403, `${await pay("ana")} ${await pay("aparte")} ${await pay()}`);
+    await api("set-route", { app: "who", route: "GET /reservada", settings: null });
+
+    const got = await call("/filtra", { ip: "96.7.1.1" });
+    ok("la respuesta pasa intacta", got.bytes.length === Number(got.headers["content-length"]) && JSON.parse(gunzipSync(got.bytes)).relleno.length === 200_000);
+    // en modo de depuración la primera lectura tarda
+    let f;
+    for (let i = 0; i < 40 && !f?.findings.some((x) => x.id === "secrets"); i++) (await wait(100), (f = await say("findings")));
+    const leak = f.findings.find((x) => x.id === "secrets");
+    ok("ve que devuelve una contraseña", leak?.place === "GET /filtra" && leak.what.join() === "password" && leak.state === "open", JSON.stringify(f));
+    ok("sin guardarla", !JSON.stringify(f).includes("gato1234"));
+    ok("y la versión", f.findings.some((x) => x.id === "version" && x.what[0] === "Express") && f.score < 70, String(f.score));
+    const before = f.score;
+    await api("set-finding", { id: "secrets", place: "GET /filtra", state: "solved" });
+    f = await say("findings");
+    ok("marcada como solucionada, sube la nota", f.score === before + 30 && f.findings.find((x) => x.id === "secrets").state === "solved", JSON.stringify(f.score));
+    ok("queda en la auditoría", (await say("audit")).entries[0].action === "set-finding", JSON.stringify((await say("audit")).entries?.[0]));
+    ok("una que no existe", (await api("set-finding", { id: "secrets", place: "GET /otra", state: "fine" })).status === 404);
   }
 
   const keep = new http.Agent({ keepAlive: true, maxSockets: 50 });

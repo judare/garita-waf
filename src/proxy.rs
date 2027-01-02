@@ -6,6 +6,7 @@ use crate::{
     config::App,
     engine::{Engine, Entered, Request as Check, Screen, Verdict},
     files::Scanner,
+    findings,
     honeypot::{self, Caller},
     identity::{self, Session},
     ip,
@@ -16,7 +17,7 @@ use bytes::{Bytes, BytesMut};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::{
     HeaderMap, Request, Response, StatusCode, Uri,
-    body::{Body, Frame, Incoming},
+    body::{Body, Frame, Incoming, SizeHint},
     header::{self, HeaderName, HeaderValue},
     http::request::Parts,
     upgrade,
@@ -27,7 +28,9 @@ use hyper_util::{
 };
 use std::{
     net::IpAddr,
+    pin::Pin,
     sync::{Arc, Mutex, PoisonError},
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
@@ -299,6 +302,16 @@ impl Proxy {
         // ¿`read` es todo el cuerpo?
         let mut complete = false;
         let screen = self.engine.screen(check).map(Arc::new);
+        if !body.is_end_stream()
+            && let Some((kind, act)) = screen.as_ref().and_then(|s| s.refuses(&parts.headers))
+        {
+            let (verdict, found) = self.engine.wrong_kind(check, kind, act);
+            if verdict != Verdict::Pass {
+                drain(body);
+                return End::waf(found, refuse(verdict, html));
+            }
+            seen = found;
+        }
         // el que dice cuánto mide se decide sin leerlo; el que viene en trozos se cuenta mientras pasa
         let most = screen.as_ref().and_then(|s| s.most());
         let told = body.size_hint().exact();
@@ -492,11 +505,24 @@ impl Proxy {
         {
             seen = found;
         }
-        let res = res.map(|b| b.boxed());
         if res.status() == StatusCode::SWITCHING_PROTOCOLS {
-            return End::raw(seen, res);
+            return End::raw(seen, res.map(|b| b.boxed()));
         }
-        End::app(seen, res)
+        let status = res.status().as_u16();
+        let look = (self.engine).look(check, &seen, status, res.headers());
+        let (head, body) = res.into_parts();
+        let body = match look {
+            Some((route, open)) if !body.is_end_stream() => Tap {
+                body,
+                start: BytesMut::new(),
+                about: Some((self.engine.clone(), app.id.clone(), route, open)),
+                status,
+                headers: head.headers.clone(),
+            }
+            .boxed(),
+            _ => body.boxed(),
+        };
+        End::app(seen, Response::from_parts(head, body))
     }
 
     /// Rechaza: con la página de siempre o, si al proyecto le sirve y a la petición le toca, con el honeypot. A la app no
@@ -558,6 +584,61 @@ impl Proxy {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));
         End::raw(seen, res)
+    }
+}
+
+/// Una respuesta que pasa intacta; al terminar, se mira su comienzo sin hacer esperar a nadie.
+struct Tap {
+    body: Incoming,
+    start: BytesMut,
+    about: Option<(Arc<Engine>, String, String, bool)>,
+    status: u16,
+    headers: HeaderMap,
+}
+
+impl Body for Tap {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        let frame = Pin::new(&mut self.body).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(frame))) = &frame
+            && let Some(data) = frame.data_ref()
+        {
+            let room = findings::READ.saturating_sub(self.start.len());
+            self.start.extend_from_slice(&data[..data.len().min(room)]);
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        let Some((engine, app, route, open)) = self.about.take() else {
+            return;
+        };
+        let (start, status) = (std::mem::take(&mut self.start), self.status);
+        let headers = std::mem::take(&mut self.headers);
+        if start.is_empty() {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(move || {
+                let at = crate::store::now();
+                (engine.findings).read(&app, &route, status, &headers, &start, open, at);
+            });
+        }
     }
 }
 
@@ -885,6 +966,11 @@ pub(crate) fn answer(status: StatusCode, html: bool) -> Out {
             "Es demasiado grande",
             "Lo que enviaste pasa el tamaño permitido.",
         ),
+        415 => (
+            "unsupportedType",
+            "Eso no se recibe aquí",
+            "Esta dirección no acepta ese tipo de contenido.",
+        ),
         429 => (
             "rateLimited",
             "Espera un momento",
@@ -920,6 +1006,7 @@ fn refuse(verdict: Verdict, html: bool) -> Out {
     let status = match verdict {
         Verdict::Off | Verdict::Unsure => StatusCode::SERVICE_UNAVAILABLE,
         Verdict::Big => StatusCode::PAYLOAD_TOO_LARGE,
+        Verdict::Kind => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         Verdict::Slow | Verdict::Wait | Verdict::Busy => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::FORBIDDEN,
     };

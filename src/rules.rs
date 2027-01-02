@@ -1230,7 +1230,7 @@ fn tokens(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn unbase64url(text: &str) -> String {
+pub(crate) fn unbase64url(text: &str) -> String {
     let (mut out, mut bits, mut have) = (vec![], 0u32, 0);
     for b in text.bytes() {
         let six = match b {
@@ -1306,6 +1306,13 @@ pub static ANSWERS: [(&str, u16, &str); 3] = [
 ];
 /// Cuerpos más grandes de tantos MB. Nadie sabe de antemano cuánto sube cada app: empieza solo registrando.
 pub const SIZE: &str = "size";
+/// Un tipo de contenido que la ruta no recibe, y alguien que no puede entrar a ella.
+pub const TYPE: &str = "type";
+pub const ONLY: &str = "only";
+/// Lo que una ruta pone por su cuenta: cada uno rechaza o, si se escoge ahí, bloquea.
+pub const ROUTE_LIMITS: [&str; 4] = ["limit", SIZE, TYPE, ONLY];
+/// Una ruta recibe muchas más solicitudes de lo normal: solo avisa (`usage.rs`).
+pub const SURGE: &str = "surge";
 /// Bloqueo por país. Apagado hasta que el proyecto lo pida.
 pub const COUNTRY: &str = "country";
 /// Un campo que una ruta nunca había recibido (`fields.rs`): solo se registra
@@ -1530,6 +1537,9 @@ pub fn is_policy(kind: &str) -> bool {
         NETWORK,
         REPUTATION,
         SIZE,
+        TYPE,
+        ONLY,
+        SURGE,
         FIELDS,
         IDENTITY,
         ERRORS,

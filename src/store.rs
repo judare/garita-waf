@@ -388,6 +388,18 @@ pub struct RouteSettings {
     /// Lo que puede medir el cuerpo aquí, en MB. Con él vale siempre, esté como esté la regla `rules::SIZE`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_mb: Option<u32>,
+    /// Los únicos tipos de contenido que recibe (`body::KINDS`); vacío = cualquiera
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accepts: Vec<String>,
+    /// Solo entran las cuentas de estos clientes (el `customerId` que da la app); vacío = todos
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub customers: Vec<String>,
+    /// Cuáles de sus propios límites bloquean a quien no los cumple (`rules::ROUTE_LIMITS`); los demás solo rechazan
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub block: Vec<String>,
+    /// Avisa cuando en una hora recibe tantas veces lo normal; sin él, no avisa
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surge: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]

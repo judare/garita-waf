@@ -10,7 +10,9 @@ use crate::{
     crowds::Hand,
     fields::{self, Fields},
     files::{self, Piece},
+    findings::{self, Findings},
     geo::Geo,
+    grade,
     honeypot::{self, Bite, Honeypot},
     hooks::{self, Hooks},
     identity::{Account, Cap, Identities, Limits, Session, Who},
@@ -28,6 +30,7 @@ use crate::{
         Store, Turns, now,
     },
     tools::Scene,
+    usage::{Usage, Use},
 };
 use hyper::HeaderMap;
 use ipnet::IpNet;
@@ -63,6 +66,10 @@ pub struct Engine {
     /// Las rutas que un señuelo podría imitar, y si la app las usa (`uses`)
     served: Mutex<HashMap<(String, String), (u64, bool)>>,
     pub fields: Fields,
+    /// Cómo se usa cada ruta
+    pub usage: Usage,
+    /// Lo que le falta a la app
+    pub findings: Findings,
     pub scripts: Scripts,
     pub hooks: Hooks,
     /// Lo que recuerdan las reglas propias y el código de cada proyecto
@@ -326,11 +333,24 @@ impl Screen {
             let mode = if mode == Mode::Block {
                 mode
             } else {
-                Mode::Deny
+                policy.route.act(rules::SIZE)
             };
             return Some((own, mode.when(stop)));
         }
         (mode != Mode::Off).then_some((policy.max_mb, mode.when(stop)))
+    }
+
+    /// Lo que trae no es de lo que recibe la ruta: qué es, y qué se hace.
+    pub fn refuses(&self, headers: &HeaderMap) -> Option<(String, Mode)> {
+        let only = &self.policy.route.accepts;
+        let kind = crate::body::kind_of(headers);
+        if only.is_empty() || only.iter().any(|k| k == kind) {
+            return None;
+        }
+        let said = headers.get(hyper::header::CONTENT_TYPE);
+        let said = said.and_then(|v| v.to_str().ok()).unwrap_or("");
+        let act = self.policy.route.act(rules::TYPE);
+        Some((clip(said, 80), act.when(self.policy.mode.stops())))
     }
 
     /// Los archivos en base64 de un texto.
@@ -356,20 +376,38 @@ struct Special {
     single: bool,
     parallel: bool,
     max_mb: Option<u32>,
+    accepts: Vec<String>,
+    customers: Vec<String>,
+    block: Vec<String>,
+    surge: Option<u32>,
+}
+
+impl Special {
+    /// Qué se hace con quien no cumple uno de los límites de la ruta (`rules::ROUTE_LIMITS`).
+    fn act(&self, id: &str) -> Mode {
+        match self.block.iter().any(|b| b == id) {
+            true => Mode::Block,
+            false => Mode::Deny,
+        }
+    }
 }
 
 /// De lo general (`* /v1/*`) a lo exacto: lo más específico manda en lo que diga, y lo que no diga lo hereda. Lo que no
 /// se revisa se suma: ponerle un límite a una ruta no le quita la excepción de su grupo.
 fn special(own: &AppSettings, r: &Request) -> Special {
+    special_at(own, r.method, r.uri)
+}
+
+fn special_at(own: &AppSettings, method: &str, uri: &str) -> Special {
     let mut all = Special::default();
     if own.routes.is_empty() {
         return all;
     }
     // las apps no distinguen mayúsculas ni la barra del final: aquí tampoco
-    let route = route_of(r.method, r.uri).to_ascii_lowercase();
+    let route = route_of(method, uri).to_ascii_lowercase();
     let path = route.split_once(' ').map_or("", |(_, p)| p);
     // sin cambiar los identificadores: `{token:24+}` mira el largo de verdad
-    let raw = percent_encoding::percent_decode_str(r.uri.split('?').next().unwrap_or(""))
+    let raw = percent_encoding::percent_decode_str(uri.split('?').next().unwrap_or(""))
         .decode_utf8_lossy()
         .to_ascii_lowercase();
     let matches = |pattern: &str| {
@@ -401,7 +439,7 @@ fn special(own: &AppSettings, r: &Request) -> Special {
             method != "*",
         )
     });
-    let plain = is_plain(r.uri);
+    let plain = is_plain(uri);
     for (pattern, s) in found {
         if let Some(limit) = s.limit {
             all.limit = Some((pattern.clone(), limit));
@@ -414,6 +452,18 @@ fn special(own: &AppSettings, r: &Request) -> Special {
         all.single |= s.single;
         all.parallel |= s.parallel;
         all.max_mb = s.max_mb.or(all.max_mb);
+        for id in &s.block {
+            if !all.block.contains(id) {
+                all.block.push(id.clone());
+            }
+        }
+        all.surge = s.surge.or(all.surge);
+        if !s.accepts.is_empty() {
+            all.accepts = s.accepts.clone();
+        }
+        if !s.customers.is_empty() {
+            all.customers = s.customers.clone();
+        }
         all.mode = s.mode.or(all.mode);
         all.body = s.body.or(all.body);
         all.skip.extend(s.skip.iter().cloned());
@@ -505,6 +555,8 @@ pub enum Verdict {
     Busy,
     /// 413: el cuerpo es más grande de lo que acepta la ruta
     Big,
+    /// 415: la ruta no recibe ese tipo de contenido
+    Kind,
     /// 503: no se pudo saber de quién es, y sin eso no pasa
     Unsure,
 }
@@ -620,6 +672,8 @@ impl Engine {
             honeypot: Honeypot::open(&config.data_dir),
             served: Mutex::default(),
             fields: Fields::open(&config.data_dir),
+            usage: Usage::open(&config.data_dir),
+            findings: Findings::open(&config.data_dir),
             config,
             builtin,
             store: Mutex::new(store),
@@ -1137,6 +1191,18 @@ impl Engine {
             let verdict = if stop { verdict } else { Verdict::Pass };
             (verdict, Seen::plain(tag, stop))
         };
+        // no puede entrar a esta ruta: un 403 o, si la ruta lo pide, también queda bloqueado
+        let shut_out = || {
+            let block = stop
+                && policy.route.act(rules::ONLY) == Mode::Block
+                && !self.is_friend(r, &client)
+                && self.store().block_of(&client, app).is_none();
+            if block {
+                let id = rules::ONLY;
+                self.from(r, client, id, id, "path", "", Mode::Block);
+            }
+            refuse(Verdict::Deny, "closed")
+        };
         let trusted = self.is_trusted(&client, app);
         if trusted {
             self.store().saw(&client, app);
@@ -1145,9 +1211,17 @@ impl Engine {
             Access::Trusted
                 if !trusted && !self.store().in_groups(&client, app, &policy.route.groups) =>
             {
-                return refuse(Verdict::Deny, "closed");
+                return shut_out();
             }
             _ => {}
+        }
+        if !trusted && !policy.route.customers.is_empty() {
+            let own = r.session.account().and_then(|a| a.who.customer_id.as_ref());
+            // si la app no contestó de quién es, decide lo mismo que en lo demás
+            let unsure = r.session == Session::Unknown && !self.strict(r.app);
+            if !unsure && own.is_none_or(|id| !policy.route.customers.contains(id)) {
+                return shut_out();
+            }
         }
         // una cuenta de confianza no abre las rutas que son solo de unos grupos
         if trusted || self.is_friend(r, &client) {
@@ -1285,6 +1359,9 @@ impl Engine {
         if let Some((route, limit)) = &policy.route.limit
             && timed(rules::FLOOD, || tally(format!("{app} {route}"))) > *limit
         {
+            if stop && policy.route.act("limit") == Mode::Block {
+                return self.flooded(r, client, *limit, owner);
+            }
             let sample = format!("Más de {limit} por minuto en {route}");
             let action = if stop {
                 Action::Denied
@@ -2336,6 +2413,139 @@ impl Engine {
         self.caught(r, ip::client_net(r.ip), mode, &screen.policy, hit, false)
     }
 
+    /// Mandó un tipo de contenido que la ruta no recibe.
+    pub fn wrong_kind(&self, r: &Request, sample: String, act: Mode) -> (Verdict, Seen) {
+        let deny = act.stops();
+        let client = ip::client_net(r.ip);
+        self.from(r, client, rules::TYPE, rules::TYPE, "headers", &sample, act);
+        if deny {
+            let mut store = self.store();
+            let hour = store.state.traffic.entry(now() / HOUR).or_default();
+            hour.entry(r.app.id.clone()).or_default().stopped += 1;
+        }
+        let verdict = if deny { Verdict::Kind } else { Verdict::Pass };
+        let seen = Seen {
+            kind: rules::TYPE.into(),
+            rule: rules::TYPE.into(),
+            sample,
+            ..Seen::plain("origin", deny)
+        };
+        (verdict, seen)
+    }
+
+    /// Lo que vale para una ruta, para ponerle nota (`grade.rs`).
+    pub fn rules_at(&self, app: &App, own: &AppSettings, route: &str) -> grade::Rules {
+        let (method, path) = route.split_once(' ').unwrap_or(("GET", route));
+        let special = special_at(own, method, path);
+        let (project, body, _) = self.settings(app);
+        let stop = project.stops();
+        let mode = special.mode.unwrap_or(project);
+        grade::Rules {
+            off: special.off,
+            url: stop && mode.stops(),
+            body: stop && mode.stops() && special.body.unwrap_or(body).stops(),
+            skips: !special.skip.is_empty(),
+            limit: special.limit.is_some(),
+            size: special.max_mb.is_some(),
+            kind: !special.accepts.is_empty(),
+            closed: special.access == Access::Trusted || !special.customers.is_empty(),
+            proxied: app.upstream.is_some(),
+        }
+    }
+
+    /// Lo que la app contestó, para ver qué le falta. `Some` = hay que leer el cuerpo: de qué ruta es, y si quien la pidió
+    /// no se identificó.
+    pub fn look(
+        &self,
+        r: &Request,
+        seen: &Seen,
+        status: u16,
+        answered: &HeaderMap,
+    ) -> Option<(String, bool)> {
+        let asked = r.headers?;
+        let mut route = route_of(r.method, r.uri);
+        // la que no existe la inventó quien pide
+        if status >= 400 && !self.usage.knows(&r.app.id, &route) {
+            route.clear();
+        }
+        let look = findings::Look {
+            app: &r.app.id,
+            route: &route,
+            uri: r.uri,
+            asked,
+            answered,
+            status,
+            odd: seen.tag == "attack" || matches!(r.session, Session::Invalid),
+        };
+        let read = self.findings.look(&look, now());
+        let open = || r.method == "GET" && findings::is_open(r.uri, asked) && !self.trusts(r);
+        read.then(|| (route, open()))
+    }
+
+    /// Cuenta la solicitud y, si la ruta lo pide, avisa cuando ya van muchas más de lo normal.
+    fn surged(&self, r: &Request, route: &str) {
+        let asks = {
+            let store = self.store();
+            let own = store.state.apps.get(&r.app.id);
+            own.is_some_and(|o| o.routes.values().any(|s| s.surge.is_some()))
+        };
+        let times = asks.then(|| self.policy(r).route.surge).flatten();
+        let Some((count, usual)) = self.usage.tick(&r.app.id, route, times, now()) else {
+            return;
+        };
+        let sample = format!("{route}: {count} en una hora; lo normal son {usual}");
+        // no es cosa de quien mandó esta
+        self.store().push(Event {
+            id: 0,
+            at: now(),
+            app: r.app.id.clone(),
+            ip: String::new(),
+            method: clip(r.method, 10),
+            path: clip(r.uri.split('?').next().unwrap_or(""), 200),
+            agent: String::new(),
+            rule: rules::SURGE.into(),
+            kind: rules::SURGE.into(),
+            part: "path".into(),
+            sample,
+            action: Action::Monitored,
+            who: None,
+        });
+    }
+
+    /// Aprende cómo se usa la ruta, de lo que el WAF dejó pasar.
+    fn learn_use(&self, r: &Request, seen: &Seen, status: Option<u16>, cc: &str) {
+        let Some(headers) = r.headers.filter(|_| r.app.upstream.is_some()) else {
+            return;
+        };
+        if r.method == "OPTIONS" {
+            return;
+        }
+        let route = route_of(r.method, r.uri);
+        // quien ya está bloqueado no dice nada de cuánto se usa
+        if seen.tag != "blocked" {
+            self.surged(r, &route);
+        }
+        if seen.stopped {
+            return;
+        }
+        let ip = ip::show(&ip::client_net(r.ip));
+        let counted = self.flood_by(r.app);
+        let owner = owner_of(r, counted).map(|(by, id)| format!("{by:?} {id}"));
+        let who = self.who(r);
+        let what = Use {
+            route: &route,
+            took: matches!(status, Some(200..=399)),
+            attack: seen.tag == "attack",
+            body: crate::body::sent(headers),
+            ip: if r.app.private { "" } else { &ip },
+            who: who.as_deref(),
+            cc,
+            counted: counted.id(),
+            owner: owner.as_deref().unwrap_or(&ip),
+        };
+        self.usage.see(&r.app.id, &what, now());
+    }
+
     /// Un cuerpo de más de `most` MB. Casi siempre es alguien con un video.
     pub fn too_big(&self, r: &Request, most: u32, act: Mode) -> (Verdict, Seen) {
         let deny = act.stops();
@@ -2386,6 +2596,7 @@ impl Engine {
         if r.method != "OPTIONS" {
             timed(rules::BEHAVIOR, || self.behavior().end(&end, now()));
         }
+        self.learn_use(r, &seen, status, place.as_ref().map_or("", |p| &p.cc));
         self.stats().done(Done {
             place,
             app: &r.app.id,

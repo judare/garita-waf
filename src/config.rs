@@ -119,6 +119,16 @@ pub enum Counted {
     Customer,
 }
 
+impl Counted {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Ip => "ip",
+            Self::User => "user",
+            Self::Customer => "customer",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {

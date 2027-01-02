@@ -49,7 +49,7 @@ impl Settings {
             "file" => e.action != Action::Monitored,
             "flood" => e.action == Action::Blocked,
             // cada uno sale una sola vez
-            "fields" => true,
+            "fields" | rules::SURGE => true,
             "custom" | "behavior" => e.action != Action::Monitored,
             // un doble toque lo hace cualquiera
             "identity" => {
@@ -124,6 +124,14 @@ fn key(e: &Event) -> (String, String, String) {
     } else {
         &e.kind
     };
+    // esta no es de una IP: la ruta ya espera unas horas entre una y otra
+    if e.kind == rules::SURGE {
+        return (
+            e.app.clone(),
+            format!("{} {}", e.method, e.path),
+            e.at.to_string(),
+        );
+    }
     (e.app.clone(), e.ip.clone(), kind.clone())
 }
 
@@ -131,6 +139,8 @@ fn name_of(e: &Event) -> String {
     match e.kind.as_str() {
         // el nombre que le puso el equipo dice más que el tipo
         "custom" => format!("Regla propia: {}", e.rule),
+        // dice la ruta y los números: los puso Garita
+        rules::SURGE => e.sample.clone(),
         _ => what(e).into(),
     }
 }
@@ -153,6 +163,7 @@ fn what(e: &Event) -> &'static str {
         "flood" => "Exceso de solicitudes",
         "custom" => "Regla propia",
         "fields" => "Campo que una ruta nunca había recibido",
+        rules::SURGE => "Una ruta recibe más de lo normal",
         "identity" if e.rule == rules::RACE => "Solicitudes a la vez",
         "identity" => "Prueba de tokens",
         "scan" => "Rutas a ciegas",
@@ -237,8 +248,10 @@ impl Line {
             "sqli" | "rce" | "traversal" | "operator" | "mongo" | "redis" | "elastic"
         ) || self.rule == rules::DECOY;
         // una cuenta de verdad atacando, o una llave que alguien se llevó: aunque se detuvo, no es un bot más
-        let odd = matches!(self.kind.as_str(), "fields" | "identity" | "behavior")
-            || self.rule == rules::DECOY
+        let odd = matches!(
+            self.kind.as_str(),
+            "fields" | rules::SURGE | "identity" | "behavior"
+        ) || self.rule == rules::DECOY
             || self.hits.iter().any(|h| h.signed);
         Some(match (passed, serious) {
             (true, true) => Level::Grave,

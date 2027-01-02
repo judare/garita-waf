@@ -221,6 +221,12 @@ async fn serve(path: &str) -> Result<(), String> {
         let fields = (stop || ticks % 12 == 0)
             .then(|| engine.fields.unsaved())
             .flatten();
+        let usage = (stop || ticks % 12 == 0)
+            .then(|| engine.usage.unsaved(store::now()))
+            .flatten();
+        let findings = (stop || ticks % 12 == 0)
+            .then(|| engine.findings.unsaved(store::now()))
+            .flatten();
         let private = |app: &str| engine.config.apps.iter().any(|a| a.id == app && a.private);
         let kept = (stop || ticks % 12 == 0)
             .then(|| engine.kept.unsaved(private))
@@ -236,7 +242,7 @@ async fn serve(path: &str) -> Result<(), String> {
                 if let Some((path, bytes)) = kept {
                     memory::Memory::save(&path, &bytes)?;
                 }
-                if let Some((path, bytes)) = fields {
+                for (path, bytes) in [fields, usage, findings].into_iter().flatten() {
                     store::replace(&path, &bytes)?;
                 }
                 if let Some(mail) = mail {

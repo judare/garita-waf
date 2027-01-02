@@ -30,6 +30,30 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
 }
 
 /// `None` si no es texto que valga la pena revisar.
+/// Los tipos que se le pueden exigir a una ruta (`RouteSettings::accepts`).
+pub const KINDS: [&str; 5] = ["json", "form", "files", "xml", "text"];
+
+/// Qué dice que manda: uno de `KINDS`, `none` si no lo dice u `other`.
+pub fn kind_of(headers: &HeaderMap) -> &'static str {
+    let full = header(headers, "content-type").to_ascii_lowercase();
+    match full.split(';').next().unwrap_or("").trim() {
+        "" => "none",
+        "application/x-www-form-urlencoded" => "form",
+        k if k.starts_with("multipart/") => "files",
+        k if k.ends_with("json") => "json",
+        k if k.ends_with("xml") => "xml",
+        k if k.starts_with("text/") => "text",
+        _ => "other",
+    }
+}
+
+/// Si trae cuerpo: de qué tipo es, y cuánto mide si lo dice.
+pub fn sent(headers: &HeaderMap) -> Option<(&'static str, Option<u64>)> {
+    let size = header(headers, "content-length").trim().parse().ok();
+    let chunked = !header(headers, "transfer-encoding").is_empty();
+    (chunked || size > Some(0)).then(|| (kind_of(headers), size.filter(|_| !chunked)))
+}
+
 pub fn reader(headers: &HeaderMap) -> Option<Reader> {
     let full = header(headers, "content-type");
     let lower = full.to_ascii_lowercase();
