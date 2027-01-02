@@ -87,6 +87,17 @@ export function IpScore({ ip, className = '' }: { ip: string | null | undefined;
   )
 }
 
+/** El puntaje con su nombre, para un encabezado. Nada si no se sabe. */
+export function ScoreChip({ ip }: { ip: string | null | undefined }) {
+  const r = useReputation(ip)
+  if (!r) return null
+  return (
+    <span className={`shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px] tabular-nums ${r.score >= 25 ? 'soft bg-warn/15 text-warn' : 'bg-fill/[.09] text-ink-2'}`}>
+      {tr('Reputación', 'Reputation')} {r.score} · {word(r.score)}
+    </span>
+  )
+}
+
 /** Todo lo que se sabe, para el detalle. */
 export function ReputationAbout({ r }: { r: Reputation }) {
   const facts = [

@@ -22,7 +22,7 @@ import { remember, remembered } from './cache'
 import { COUNTRIES, country, number } from './format'
 import { decided } from './held'
 import { LANG, LOCALE, setLang, tr } from './lang'
-import { IpScore, ReputationAbout, useReputation } from './reputation'
+import { IpScore, ReputationAbout, ScoreChip, useReputation } from './reputation'
 
 /** La marca: el arco de una puerta hecho con bloques de muralla, que al aparecer se arma. De un solo color, el del texto. */
 export const Logo = ({ className }: { className?: string }) => (
@@ -1300,6 +1300,28 @@ export function WhoProps({ who: w, action }: { who?: Who; /** Lo que se puede ha
   )
 }
 
+const NetChips = ({ nets }: { nets: ('tor' | 'vpn')[] }) => (
+  <>
+    {nets.map((n) => (
+      <span key={n} className="shrink-0 rounded-[5px] soft bg-warn/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-warn">
+        {n === 'tor' ? 'Tor' : 'VPN'}
+      </span>
+    ))}
+  </>
+)
+
+/** Una IP de título: su país al lado, y a la derecha si es de Tor o de una VPN y qué fama tiene. */
+export const IpTitle = ({ ip, o }: { ip: string; o: Origin }) => (
+  <span className="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+    <span className="min-w-0 break-all">{ip}</span>
+    {o.place && <span role="img" aria-label={country(o.place.cc)} title={country(o.place.cc)} className="flex"><Flag cc={o.place.cc} className="h-[16px] w-[22px] rounded-[3.5px]" /></span>}
+    <span className="flex flex-wrap items-center gap-1.5 tracking-normal sm:ml-auto">
+      <NetChips nets={o.nets} />
+      <ScoreChip ip={ip} />
+    </span>
+  </span>
+)
+
 /** Una IP y, al lado, su puntaje y si es de una VPN o de Tor. */
 export const Ip = ({ ip, nets, agent }: { ip: string; nets: ('tor' | 'vpn')[]; /** Para marcar lo que no mueve una persona */ agent?: string }) => (
   <span className="inline-flex min-w-0 max-w-full items-center gap-2">
@@ -1307,11 +1329,7 @@ export const Ip = ({ ip, nets, agent }: { ip: string; nets: ('tor' | 'vpn')[]; /
       <Mono>{ip}</Mono>
     </span>
     <IpScore ip={ip} />
-    {nets.map((n) => (
-      <span key={n} className="shrink-0 rounded-[5px] soft bg-warn/15 px-1.5 font-sans text-[11px] font-semibold leading-[18px] text-warn">
-        {n === 'tor' ? 'Tor' : 'VPN'}
-      </span>
-    ))}
+    <NetChips nets={nets} />
     {agent && <RobotMark agent={agent} />}
   </span>
 )

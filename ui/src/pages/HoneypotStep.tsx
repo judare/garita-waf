@@ -139,7 +139,7 @@ export function StepSheet({ list, at, onAt, onRule, onClose }: { list: Asked[]; 
             <span className="min-w-0 flex-1">{replyName(r.reply)}</span>
             <span className="text-[12.5px] text-ink-3">{[r.answer_kind?.split(';')[0], r.wait > 0 && tr(`esperó ${lasted(Math.max(r.wait, 1000))}`, `waited ${lasted(Math.max(r.wait, 1000))}`)].filter(Boolean).join(' · ')}</span>
           </p>
-          {r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : tr('Sin contenido guardado', 'No content kept')}</p>}
+          {r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : r.answer_kind ? tr('Una respuesta sin contenido', 'An answer with no content') : tr('No se guardó: es de antes de que Garita anotara las respuestas (versión 1.21)', 'Not kept: it is from before Garita recorded its answers (version 1.21)')}</p>}
         </Pane>
       </div>
     </Sheet>

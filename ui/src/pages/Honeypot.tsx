@@ -2,7 +2,7 @@ import { useMemo, useEffect, useRef, useState, type MouseEvent, type ReactNode }
 import { api, canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
 import { download, isoDate } from '../csv'
 import { ago, attackName, country, fullDate, kindName, number, plural } from '../format'
-import { act, AgentProps, barDate, Beside, Download, Field, Flag, FromProps, Heading, copy, Hint, Ip, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
+import { act, AgentProps, barDate, Beside, Download, Field, Flag, FromProps, Heading, copy, Hint, Ip, IpTitle, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
 import { aiName, conditionsFrom, goalName, goalsOf, lasted, replyName, type Asked, type Visit, type Visits } from '../honeypot'
 import { askProvider, Decide, DecideProvider, useIp } from '../decide'
 import { KindIcon } from '../KindIcon'
@@ -202,14 +202,6 @@ function Visitor({ v, onOpen, onMenu }: { v: Visit; onOpen: () => void; onMenu: 
   )
 }
 
-/** Lo que hizo, en una frase. */
-function told(v: Visit, /** La tarjeta no lo dice ya */ sought: boolean) {
-  const goals = goalsOf(v).map(goalName).map((g) => g[0]!.toLowerCase() + g.slice(1))
-  const what = goals.length ? tr(`Buscaba ${goals.join(', ')}.`, `It was after ${goals.join(', ')}.`) : tr('No pidió nada en particular.', 'It asked for nothing in particular.')
-  const time = tr(`Hizo ${plural(v.count, 'solicitud', 'solicitudes')} en ${lasted(v.last - v.start)}, y esperó ${lasted(v.wasted)} por respuestas falsas.`, `It made ${plural(v.count, 'request', 'requests')} in ${lasted(v.last - v.start)}, and waited ${lasted(v.wasted)} for fake answers.`)
-  return sought ? `${what} ${time}` : time
-}
-
 /** La reconstrucción de una visita, sola en la pantalla. */
 function Replay({ v, host, onClose }: { v: Full; host: string; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null)
@@ -249,10 +241,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
       wide
       onClose={onClose}
       title={
-        <>
-          <h2 ref={title} className="text-[20px] font-bold tracking-[-0.02em]">{v ? v.ip || tr('IP oculta', 'Hidden IP') : 'Honeypot'}</h2>
-          {v && <p className="pt-1 text-[13.5px] leading-5 text-ink-2">{told(v, !main?.e.wanted.length)}</p>}
-        </>
+        <h2 ref={title} className="text-[20px] font-bold tracking-[-0.02em]">{!v ? 'Honeypot' : v.ip ? <IpTitle ip={v.ip} o={v} /> : tr('IP oculta', 'Hidden IP')}</h2>
       }
     >
       {!v ? (
@@ -283,7 +272,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
           {main && <div className="mb-4"><Explain e={main.e} kind={main.r.kind} safe /></div>}
           {replaying && <Replay v={v} host={host} onClose={() => setReplaying(false)} />}
           <dl className="border-t border-fill/[.09]">
-            {v.ip && <Prop label="IP"><Beside action={<Decide ip={v.ip} note="Honeypot" />}><Ip ip={v.ip} nets={v.nets} /></Beside></Prop>}
+            {v.ip && <Prop label="IP"><Beside action={<Decide ip={v.ip} note="Honeypot" />}><Mono>{v.ip}</Mono></Beside></Prop>}
             <FromProps o={v} internet={<DecideProvider ip={v.ip} o={v} />} />
             <Prop label={tr('Cayó por', 'Caught by')}>{kindName(v.why)}</Prop>
             <Prop label={tr('Entre', 'Between')}>{`${fullDate(v.start)} – ${fullDate(v.last)}`}</Prop>
