@@ -305,7 +305,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
             </div>
             {v.count > v.requests.length && <p className="pt-3 text-[13px] text-ink-3">{tr(`Se guardaron las primeras ${number(v.requests.length)} de ${number(v.count)}.`, `The first ${number(v.requests.length)} of ${number(v.count)} were kept.`)}</p>}
           </div>
-          {step !== null && <StepSheet list={v.requests} at={step} onAt={setStep} onClose={() => setStep(null)} onRule={(r) => setMaking({ name: tr(`Del honeypot: ${r.url.split('?')[0]}`, `From the honeypot: ${r.url.split('?')[0]}`).slice(0, 60), conditions: conditionsFrom(r), from: { visit: v.id, at: r.at } })} />}
+          {step !== null && <StepSheet list={v.requests} at={step} host={host} onAt={setStep} onClose={() => setStep(null)} onRule={(r) => setMaking({ name: tr(`Del honeypot: ${r.url.split('?')[0]}`, `From the honeypot: ${r.url.split('?')[0]}`).slice(0, 60), conditions: conditionsFrom(r), from: { visit: v.id, at: r.at } })} />}
           {making && <NewRule app={app} start={making} onClose={() => setMaking(null)} />}
         </>
       )}

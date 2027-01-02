@@ -46,7 +46,7 @@ type Step = {
   /** Lo que Garita cuenta del engaño, la primera vez que pasa */
   note?: string
 }
-type Page = { html: string; /** De `honeypot/`: se puede llenar. Lo demás puede traer texto del atacante */ ours: boolean }
+export type Page = { html: string; /** De `honeypot/`: se puede llenar. Lo demás puede traer texto del atacante */ ours: boolean }
 type Peek = { s: Step; x: number; y: number }
 
 const LOGINS = ['wordpress', 'phpmyadmin', 'admin', 'router', 'vpn']
@@ -101,6 +101,22 @@ function pageOf(r: Asked, host: string) {
 /** Sin código y sin salir a la red: lo que mandó el atacante puede venir adentro. */
 export const LOCKED = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`
 
+/** Lo que escribió en una página de entrada. */
+const typed = (r: Asked) => ({
+  user: field(r, /^(log|user|username|pma_username|j_username|email)$/),
+  pass: dots(field(r, /^(pwd|pass|password|pma_password|j_password|psd|credential)$/)),
+})
+
+/** Lo que Garita guarda de una respuesta (`ANSWER` en `src/honeypot.rs`): de ahí en adelante falta un pedazo. */
+const KEPT = 4000
+/** La página que se le respondió a una solicitud. `same`: es la guardada, y no la de `honeypot/` puesta en su lugar. */
+export function pageAnswered(r: Asked, host: string): { page: Page; same: boolean; user?: string; pass?: string } | null {
+  const html = !!r.answer && HTML.test(r.answer)
+  if (html && [...r.answer!].length < KEPT) return { page: { html: LOCKED + r.answer, ours: false }, same: true }
+  if (r.status === 200 && (LOGINS.includes(r.reply) || r.reply === 'inside')) return { page: { html: pageOf(r, host), ours: true }, same: false, ...(r.method === 'POST' && r.reply !== 'inside' ? typed(r) : {}) }
+  return html ? { page: { html: LOCKED + r.answer, ours: false }, same: true } : null
+}
+
 /** La visita, en bloques. Las claves seguidas van cada vez más rápido. */
 function stepsOf(v: Full, host: string): Step[] {
   const all = v.requests.filter((r) => LOGINS.includes(r.reply) && r.method === 'POST').length
@@ -118,8 +134,7 @@ function stepsOf(v: Full, host: string): Step[] {
     const s: Step = { r, at: r.at, ms: 0, typing: 0, line: r.command || asked(r), shell: !!r.command, key: taken || r.reply === 'inside' || r.reply === 'session', label: '', attack: explain(r) }
     if (r.command) s.label = tr('Cree que corre comandos', 'It thinks it is running commands')
     else if (login && r.method === 'POST') {
-      s.user = field(r, /^(log|user|username|pma_username|j_username|email)$/)
-      s.pass = dots(field(r, /^(pwd|pass|password|pma_password|j_password|psd|credential)$/))
+      Object.assign(s, typed(r))
       s.label = tr(`Prueba claves: ${++tries} de ${all}`, `Trying passwords: ${tries} of ${all}`)
     } else if (login) s.label = tr(`Encuentra ${low(replyName(r.reply))}`, `Finds ${low(replyName(r.reply))}`)
     else if (r.reply === 'inside') s.label = tr('Cree que entró', 'It thinks it got in')
@@ -468,10 +483,12 @@ export function Site({ page, name, inner, user, pass }: { page: Page; name: stri
   const [near, setNear] = useState(false)
   useEffect(() => {
     const el = box.current!
-    setSize({ w: el.clientWidth, h: el.clientHeight })
+    // en una hoja que apenas se va a abrir todavía mide 0
+    const room = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
+    room.observe(el)
     const watch = new IntersectionObserver(([e]) => setNear(!!e?.isIntersecting))
     watch.observe(el)
-    return () => watch.disconnect()
+    return () => (watch.disconnect(), room.disconnect())
   }, [])
   const { html, css } = useMemo(() => undress(page.html), [page.html])
   const [ready, setReady] = useState(false)

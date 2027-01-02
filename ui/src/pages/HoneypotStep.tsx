@@ -5,6 +5,7 @@ import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../h
 import { copy, Mono, Sheet, TextButton } from '../kit'
 import { tr } from '../lang'
 import { CveMark, Explain } from './Explain'
+import { pageAnswered, Site } from './HoneypotReplay'
 
 export const CHIP = 'inline-block shrink-0 rounded-[5px] px-1.5 text-[11px] font-semibold leading-[18px]'
 const WELL = 'overflow-hidden rounded-[14px] bg-well shadow-[inset_0_0_0_.5px_var(--edge)]'
@@ -84,7 +85,7 @@ export function Step({ r, onOpen }: { r: Asked; onOpen: () => void }) {
 const ARROW = (d: string) => <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 fill-none stroke-current stroke-[1.7]"><path d={d} strokeLinecap="round" strokeLinejoin="round" /></svg>
 
 /** Una solicitud sola: qué intentaba, qué mandó y qué se le contestó. Con las flechas se pasa a la de al lado. */
-export function StepSheet({ list, at, onAt, onRule, onClose }: { list: Asked[]; at: number; onAt: (at: number) => void; onRule: (r: Asked) => void; onClose: () => void }) {
+export function StepSheet({ list, at, host, onAt, onRule, onClose }: { list: Asked[]; at: number; host: string; onAt: (at: number) => void; onRule: (r: Asked) => void; onClose: () => void }) {
   const r = list[at]!
   const { path, query } = queryOf(r.url)
   const e = useMemo(() => explain(r), [r])
@@ -133,16 +134,37 @@ export function StepSheet({ list, at, onAt, onRule, onClose }: { list: Asked[]; 
           {r.body && <Body r={r} />}
           {r.headers.length > 0 && <Fold title={tr('Encabezados', 'Headers')} count={r.headers.length}><Pairs list={r.headers} /></Fold>}
         </Pane>
-        <Pane title={tr('Lo que se le respondió', 'What it got')} right={r.answer ? <TextButton onClick={() => copy(r.answer!)}>{tr('Copiar', 'Copy')}</TextButton> : null}>
-          <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3 text-[13px] leading-5">
-            <span className={`${CHIP} bg-fill/[.09] tabular-nums text-ink-2`}>{r.status}</span>
-            <span className="min-w-0 flex-1">{replyName(r.reply)}</span>
-            <span className="text-[12.5px] text-ink-3">{[r.answer_kind?.split(';')[0], r.wait > 0 && tr(`esperó ${lasted(Math.max(r.wait, 1000))}`, `waited ${lasted(Math.max(r.wait, 1000))}`)].filter(Boolean).join(' · ')}</span>
-          </p>
-          {r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : r.answer_kind ? tr('Una respuesta sin contenido', 'An answer with no content') : tr('No se guardó: es de antes de que Garita anotara las respuestas (versión 1.21)', 'Not kept: it is from before Garita recorded its answers (version 1.21)')}</p>}
-        </Pane>
+        <Answer r={r} host={host} />
       </div>
     </Sheet>
+  )
+}
+
+/** Lo que se le respondió. Una página se ve como la vio; con "Raw", su código. */
+function Answer({ r, host }: { r: Asked; host: string }) {
+  const [raw, setRaw] = useState(false)
+  const page = useMemo(() => pageAnswered(r, host), [r, host])
+  return (
+    <Pane title={tr('Lo que se le respondió', 'What it got')} right={
+    r.answer ? (
+      <span className="flex items-center gap-1">
+        {page && <TextButton onClick={() => setRaw(!raw)}>{raw ? tr('Ver la página', 'See the page') : 'Raw'}</TextButton>}
+        <TextButton onClick={() => copy(r.answer!)}>{tr('Copiar', 'Copy')}</TextButton>
+      </span>
+    ) : null
+      }>
+      <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3 text-[13px] leading-5">
+        <span className={`${CHIP} bg-fill/[.09] tabular-nums text-ink-2`}>{r.status}</span>
+        <span className="min-w-0 flex-1">{replyName(r.reply)}</span>
+        <span className="text-[12.5px] text-ink-3">{[r.answer_kind?.split(';')[0], r.wait > 0 && tr(`esperó ${lasted(Math.max(r.wait, 1000))}`, `waited ${lasted(Math.max(r.wait, 1000))}`)].filter(Boolean).join(' · ')}</span>
+      </p>
+      {page && !raw ? (
+        <>
+          <div className="relative h-[440px] border-t border-fill/[.09] bg-white max-sm:h-[300px]"><Site page={page.page} name={replyName(r.reply)} user={page.user} pass={page.pass} inner={900} /></div>
+          {!page.same && <p className="border-t border-fill/[.09] px-4 py-2.5 text-[12.5px] leading-5 text-ink-3">{tr('Reconstruida: no se guardó la respuesta completa.', 'Rebuilt: the full answer was not kept.')}</p>}
+        </>
+      ) : r.answer ? <pre className={`${PRE} border-t border-fill/[.09]`}>{bodyOf(r.answer).text}</pre> : <p className="border-t border-fill/[.09] px-4 py-3 text-[12.5px] text-ink-3">{r.answer_size ? tr(`Un archivo de ${number(r.answer_size)} bytes`, `A file of ${number(r.answer_size)} bytes`) : r.answer_kind ? tr('Una respuesta sin contenido', 'An answer with no content') : tr('No se guardó: es de antes de que Garita anotara las respuestas (versión 1.21)', 'Not kept: it is from before Garita recorded its answers (version 1.21)')}</p>}
+    </Pane>
   )
 }
 
