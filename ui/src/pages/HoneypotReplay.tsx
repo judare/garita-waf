@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import adminLogin from '../../../honeypot/admin/login.html?raw'
 import adminHome from '../../../honeypot/admin/dashboard.html?raw'
 import grafana from '../../../honeypot/grafana/login.html?raw'
@@ -14,10 +14,12 @@ import routerLogin from '../../../honeypot/router/login.html?raw'
 import routerHome from '../../../honeypot/router/status.html?raw'
 import wpHome from '../../../honeypot/wordpress/dashboard.html?raw'
 import wpLogin from '../../../honeypot/wordpress/login.html?raw'
-import { plural } from '../format'
+import { explain, type Explained } from '../explain'
+import { number, plural } from '../format'
 import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../honeypot'
 import { Flag } from '../kit'
 import { tr } from '../lang'
+import { decimal } from './Explain'
 
 export type Full = Visit & { requests: Asked[] }
 
@@ -39,6 +41,10 @@ type Step = {
   text?: string
   user?: string
   pass?: string
+  /** Qué ataque era, con su ficha */
+  attack?: Explained | null
+  /** Lo que Garita cuenta del engaño, la primera vez que pasa */
+  note?: string
 }
 type Page = { html: string; /** De `honeypot/`: se puede llenar. Lo demás puede traer texto del atacante */ ours: boolean }
 type Peek = { s: Step; x: number; y: number }
@@ -64,6 +70,16 @@ const low = (text: string) => text[0]!.toLowerCase() + text.slice(1)
 const given = (reply: string) => {
   const what = low(replyName(reply))
   return /^(que|that) /.test(what) ? tr(`Se le dice ${what}`, `It is told ${what}`) : tr(`Recibe ${what}`, `Gets ${what}`)
+}
+/** Qué hay detrás de lo que acaba de recibir. Sale una vez por visita. */
+function noteOf(r: Asked) {
+  if (r.reply === 'session') return tr('Hizo una cuenta escondida que una persona no ve: así se delata una IA.', 'It solved a hidden sum no person sees: that is how an AI gives itself away.')
+  if (r.reply === 'inside') return tr('Cree que entró. El panel es de mentira.', 'It thinks it got in. The panel is fake.')
+  if (TAKEN.includes(r.reply)) return tr('Nada de esto es real. Si prueba una de estas llaves aquí, Garita te avisa.', 'None of this is real. If it tries one of these keys here, Garita alerts you.')
+  if (r.command || r.reply === 'shell') return tr('Ese comando nunca corrió: la salida es inventada.', 'That command never ran: the output is made up.')
+  if (LOGINS.includes(r.reply) && r.method === 'POST') return tr('Escribe claves en una página que no lleva a ningún lado.', 'It is typing passwords into a page that leads nowhere.')
+  if (['rows', 'users', 'records', 'dump'].includes(r.reply)) return tr('Esos datos no existen: se los inventó Garita.', 'That data does not exist: Garita made it up.')
+  if (r.wait >= 1000) return tr('Lo hace esperar a propósito: cada segundo aquí es uno menos para otros.', 'It is kept waiting on purpose: every second here is one less for others.')
 }
 const field = (r: Asked, names: RegExp) => bodyOf(r.body ?? '').fields?.find(([name]) => names.test(name))?.[1] ?? ''
 
@@ -92,13 +108,14 @@ function stepsOf(v: Full, host: string): Step[] {
   let same = 0
   let before = ''
   let shown = ''
+  const notes = new Set<string>()
   const steps = v.requests.map((r): Step => {
     const taken = TAKEN.includes(r.reply)
     same = before === r.reply ? same + 1 : 0
     before = r.reply
     const pace = same > 1 && !taken && !r.command ? 0.45 : 1
     const login = LOGINS.includes(r.reply)
-    const s: Step = { r, at: r.at, ms: 0, typing: 0, line: r.command || asked(r), shell: !!r.command, key: taken || r.reply === 'inside' || r.reply === 'session', label: '' }
+    const s: Step = { r, at: r.at, ms: 0, typing: 0, line: r.command || asked(r), shell: !!r.command, key: taken || r.reply === 'inside' || r.reply === 'session', label: '', attack: explain(r) }
     if (r.command) s.label = tr('Cree que corre comandos', 'It thinks it is running commands')
     else if (login && r.method === 'POST') {
       s.user = field(r, /^(log|user|username|pma_username|j_username|email)$/)
@@ -114,8 +131,10 @@ function stepsOf(v: Full, host: string): Step[] {
     else s.text = r.answer?.trim() ?? ''
     s.first = !!s.page && s.page.html !== shown
     if (s.page) shown = s.page.html
+    const note = noteOf(r)
+    if (note && !notes.has(note)) s.note = (notes.add(note), note)
     s.typing = Math.min(1500, 200 + s.line.length * 26) * pace
-    s.ms = s.typing + (s.first ? 2600 : s.text ? 1300 + Math.min(LINES, s.text.split('\n').length) * 70 : 1200) * pace
+    s.ms = s.typing + (s.first ? 2600 : s.text ? 1300 + Math.min(LINES, s.text.split('\n').length) * 70 : 1200) * pace + (s.note ? 1100 : 0)
     return s
   })
   const took = v.requests.findLast((r) => TAKEN.includes(r.reply))
@@ -136,7 +155,7 @@ const short = (ms: number) => `${Math.floor(ms / 60_000)}:${two(Math.floor(ms / 
 const SPEEDS = [1, 2, 4]
 
 /** La visita, como la grabación de una terminal: cada petición se escribe abajo y queda apilada. Nada de lo que mandó se ejecuta. */
-export function HoneypotReplay({ v, host, onClose }: { v: Full; host: string; onClose?: () => void }) {
+export function HoneypotReplay({ v, host, onDetail, onClose }: { v: Full; host: string; /** Abre una petición en su hoja */ onDetail: (i: number) => void; onClose?: () => void }) {
   const steps = useMemo(() => stepsOf(v, host), [v, host])
   const starts = useMemo(() => steps.reduce<number[]>((list, s) => [...list, list.at(-1)! + s.ms], [0]), [steps])
   const total = starts.at(-1)!
@@ -185,6 +204,10 @@ export function HoneypotReplay({ v, host, onClose }: { v: Full; host: string; on
     const to = index + (by < 0 && typing ? -1 : by)
     seek(to < 0 ? 0 : to >= steps.length ? total : starts[to]! + steps[to]!.typing)
   }
+  // siempre la misma: si cambiara, se repintarían todas las filas en cada cuadro
+  const open = useRef(onDetail)
+  open.current = onDetail
+  const detail = useCallback((i: number) => (setPlaying(false), open.current(i)), [])
   const toggle = () => {
     if (ended) seek(0)
     setPlaying(!playing)
@@ -205,11 +228,11 @@ export function HoneypotReplay({ v, host, onClose }: { v: Full; host: string; on
       tabIndex={-1}
       onKeyDown={onKeyDown}
       aria-label={tr('Reconstrucción de la visita', 'Replay of the visit')}
-      className="night relative flex h-[min(calc(100dvh-48px),760px)] flex-col overflow-hidden rounded-[16px] bg-[#0f1016] bg-[radial-gradient(90%_70%_at_85%_0%,#27245a66,transparent),radial-gradient(70%_60%_at_0%_100%,#0f3d4a66,transparent)] text-white outline-none"
+      className="night relative flex h-[min(calc(100dvh-48px),760px)] flex-col overflow-hidden rounded-[16px] bg-[#0b0c10] shadow-[inset_0_0_0_.5px_#ffffff2e] text-white outline-none"
     >
-      <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[.08] px-5 text-[13.5px] max-sm:px-4">
+      <header className="flex h-[52px] shrink-0 items-center gap-3 bg-white/[.05] px-5 font-mono text-[13px] max-sm:px-4">
         <Flag cc={v.place?.cc ?? ''} className="h-[14px] w-[20px] rounded-[3px]" />
-        <h2 className="min-w-0 flex-1 truncate font-semibold">{v.ip || tr('IP oculta', 'Hidden IP')}</h2>
+        <h2 className="min-w-0 flex-1 truncate font-semibold">{v.ip || tr('IP oculta', 'Hidden IP')}<span className="font-normal text-white/40 max-sm:hidden"> → {host}</span></h2>
         <p className="shrink-0 text-white/50"><span className="font-semibold tabular-nums text-white">{clock((waited / waits) * v.wasted)}</span> {tr('perdidos', 'wasted')}</p>
         {onClose && <Tap label={tr('Cerrar', 'Close')} onClick={onClose}><path d="m7 7 10 10M17 7 7 17" /></Tap>}
       </header>
@@ -226,27 +249,27 @@ export function HoneypotReplay({ v, host, onClose }: { v: Full; host: string; on
           }}
           className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain font-mono text-[13.5px] leading-[21px] [scrollbar-color:#ffffff33_transparent] [scrollbar-width:thin] max-sm:text-[12px] max-sm:leading-[18px]"
         >
-          <ol className="flex min-h-full flex-col justify-end">
-            {done.map((s, i) => <Block key={i} s={s} t={i === index && !ended ? t - s.typing : Infinity} now={i === index} onPeek={setPeek} />)}
+          <ol>
+            {done.map((s, i) => <Block key={i} s={s} t={i === index && !ended ? t - s.typing : Infinity} onPeek={setPeek} i={i} onDetail={s.r && detail} />)}
+            {/* donde escribe: lo mismo que queda arriba, pero a medias */}
+            <li className={ROW}>
+              <span aria-hidden className="max-sm:hidden" />
+              {ended ? (
+                <Ending v={v} steps={steps} onAgain={toggle} />
+              ) : (
+                <p className="break-all">
+                  <Prompt shell={typing && step.shell} />
+                  {typing && <Line s={step} upTo={Math.ceil((t / step.typing) * step.line.length)} />}
+                  <i aria-hidden className="ml-px inline-block h-[1.2em] w-[.6em] animate-pulse bg-white/75 align-[-.24em]" />
+                </p>
+              )}
+            </li>
           </ol>
         </div>
         {away && (
           <button type="button" onClick={() => setAway(false)} className="absolute bottom-3 left-1/2 -translate-x-1/2 animate-page rounded-full bg-[#2c2e3b] px-3.5 py-1.5 text-[13px] font-medium shadow-lg transition-colors hover:bg-[#3a3d4d]">
             {tr('Ir a lo último', 'Jump to latest')} ↓
           </button>
-        )}
-      </div>
-
-      {/* donde escribe: al enviar, pasa a la pila */}
-      <div className="min-h-[54px] shrink-0 border-t border-white/[.08] bg-white/[.03] px-5 py-4 font-mono text-[13.5px] leading-[21px] max-sm:px-4 max-sm:text-[12px]">
-        {ended ? (
-          <p className="text-white/40">{tr('Fin de la visita', 'End of the visit')}</p>
-        ) : (
-          <p className="line-clamp-3 break-all">
-            <Prompt shell={step?.shell} />
-            {typing && <Line s={step} upTo={Math.ceil((t / step.typing) * step.line.length)} />}
-            <i aria-hidden className="ml-px inline-block h-[1.15em] w-[2px] animate-pulse bg-accent align-[-.22em]" />
-          </p>
         )}
       </div>
 
@@ -287,33 +310,79 @@ function Line({ s, upTo = Infinity }: { s: Step; upTo?: number }) {
   return <><span className="text-[#c4a7ff]">{line.slice(0, cut)}</span>{line.slice(cut)}</>
 }
 
-/** Una petición con su respuesta. `t`: cuánto hace que la mandó, para que la respuesta vaya saliendo. */
-const Block = memo(function Block({ s, t, now, onPeek }: { s: Step; t: number; now: boolean; onPeek: (p: Peek | null) => void }) {
+/** Qué ataque era, con su ficha en rojo. */
+const Flaw = ({ s: { attack } }: { s: Step }) => {
+  const flaw = (attack?.cve ?? attack?.tactic)!
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2.5">
+      <span className="text-white/50">{attack!.name}</span>
+      <span className="rounded-[5px] bg-bad/20 px-1.5 text-[11.5px] font-semibold leading-[20px] text-bad">{flaw.id}{flaw.score !== null && ` · ${decimal(flaw.score)}`}</span>
+    </span>
+  )
+}
+
+/** Con qué se fue: el final de la grabación. */
+function Ending({ v, steps, onAgain }: { v: Full; steps: Step[]; onAgain: () => void }) {
+  const attacks = new Set(steps.flatMap((s) => (s.attack?.cve ?? s.attack?.tactic)?.id ?? [])).size
+  const facts: [string, string][] = [
+    [lasted(v.wasted), tr('perdidos', 'wasted')],
+    [number(v.count), v.count === 1 ? tr('petición', 'request') : tr('peticiones', 'requests')],
+    ...(attacks ? [[number(attacks), attacks === 1 ? tr('tipo de ataque', 'kind of attack') : tr('tipos de ataque', 'kinds of attack')] as [string, string]] : []),
+    ['0', tr('datos reales', 'real data')],
+  ]
+  return (
+    <div className="animate-page py-2">
+      <p className="text-white/40">{tr('Conexión cerrada', 'Connection closed')}</p>
+      <p className="pt-3 font-sans text-[24px] font-bold leading-8 tracking-[-0.02em] max-sm:text-[20px] max-sm:leading-7">
+        {v.keys > 0 ? tr(`Se fue con ${plural(v.keys, 'llave falsa', 'llaves falsas')}`, `It left with ${plural(v.keys, 'fake key', 'fake keys')}`) : tr('Se fue con las manos vacías', 'It left empty-handed')}
+      </p>
+      <dl className="flex flex-wrap gap-x-10 gap-y-3 pt-4 font-sans max-sm:grid max-sm:grid-cols-2">
+        {facts.map(([n, what]) => <div key={what} className="flex flex-col-reverse"><dt className="text-[12.5px] leading-5 text-white/50">{what}</dt><dd className={`text-[22px] font-semibold leading-7 tabular-nums ${n === '0' ? 'text-good' : ''}`}>{n}</dd></div>)}
+      </dl>
+      <button type="button" onClick={onAgain} className="mt-5 h-8 rounded-full bg-white/10 px-3.5 font-sans text-[13px] font-medium transition-colors hover:bg-white/20">{tr('Ver otra vez', 'Watch again')}</button>
+    </div>
+  )
+}
+
+const ROW = 'relative sm:grid sm:grid-cols-[72px_minmax(0,1fr)] gap-x-4 border-t border-white/[.09] px-5 py-4 first:border-t-0 max-sm:px-4'
+
+/** Una petición con su respuesta, como texto de una terminal. `t`: cuánto hace que la mandó, para que la respuesta vaya saliendo. */
+const Block = memo(function Block({ s, i, t, onPeek, onDetail }: { s: Step; i: number; t: number; onPeek: (p: Peek | null) => void; onDetail?: (i: number) => void }) {
   const lines = s.text ? s.text.split('\n') : []
   const body = s.user === undefined && !s.shell ? s.r?.body?.slice(0, 300) : ''
+  const time = new Date(s.at).toTimeString().slice(0, 8)
+  const flaw = s.attack?.cve ?? s.attack?.tactic
   return (
-    <li className={`relative shrink-0 border-t border-white/[.07] px-5 py-3.5 first:border-t-0 max-sm:px-4 ${s.key ? 'bg-bad/[.08]' : ''} ${now ? 'animate-page' : ''}`}>
-      {s.key && <i aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-bad" />}
-      <p className="flex gap-3 font-sans text-[12px] leading-[18px] text-white/40">
-        <span className="shrink-0 tabular-nums">{new Date(s.at).toTimeString().slice(0, 8)}{!!s.r?.wait && <> · {tr(`esperó ${lasted(s.r.wait)}`, `waited ${lasted(s.r.wait)}`)}</>}</span>
-        <span className={`min-w-0 flex-1 truncate text-right ${s.key ? 'font-medium text-bad' : ''}`}>{s.label}</span>
-      </p>
-      <p className="break-all pt-0.5 font-semibold"><Prompt shell={s.shell} /><Line s={s} /></p>
-      {body && <p className="break-all text-white/55">{body}</p>}
-      {s.user !== undefined && (
-        <p className="flex flex-wrap gap-x-5 text-white/55">
-          <span className="break-all">{tr('usuario', 'user')} <span className="text-white">{s.user || '—'}</span></span>
-          <span>{tr('clave', 'password')} <span className="text-white">{s.pass || '—'}</span></span>
-        </p>
-      )}
-      {lines.length > 0 && (
-        <div className="pt-1 text-white/65">
-          {lines.slice(0, Math.min(LINES, 1 + Math.floor(Math.max(0, t) / 50))).map((line, i) => <Output key={i} line={line} hot={s.key} />)}
-          {lines.length > LINES && t > LINES * 50 && <p className="text-white/35">{tr(`… ${plural(lines.length - LINES, 'línea', 'líneas')} más`, `… ${plural(lines.length - LINES, 'more line', 'more lines')}`)}</p>}
+    <li className={`group/row ${ROW} ${onDetail ? 'transition-colors hover:bg-white/[.05]' : ''}`}>
+      {/* el botón cubre la fila por debajo: así "Ver la página" no queda dentro de otro */}
+      {onDetail && <button type="button" aria-haspopup="dialog" aria-label={tr(`Ver detalle de ${s.line.slice(0, 120)}`, `See details of ${s.line.slice(0, 120)}`)} onClick={() => onDetail(i)} className="absolute inset-0 -outline-offset-2" />}
+      <span className="pointer-events-none relative tabular-nums text-white/30 max-sm:hidden">{time}</span>
+      <div className="pointer-events-none relative min-w-0">
+        <div className="flex items-start gap-4">
+          <p className="min-w-0 flex-1 break-all"><Prompt shell={s.shell} /><Line s={s} /></p>
+          {onDetail && (
+            <span className="flex shrink-0 items-center gap-3 max-sm:hidden">
+              {flaw && <Flaw s={s} />}
+              <span className="text-white/30 transition-colors group-hover/row:text-white">{tr('detalle', 'details')} ›</span>
+            </span>
+          )}
         </div>
-      )}
-      {s.shell && !lines.length && <p className="pt-1 text-white/35">{tr('Sin salida', 'No output')}</p>}
-      {s.page && <See s={s} onPeek={onPeek} />}
+        {body && <p className="line-clamp-3 break-all text-white/45">{body}</p>}
+        {s.user !== undefined && <p className="break-all text-white/45">{tr('usuario', 'user')}=<span className="text-white">{s.user || '—'}</span> {tr('clave', 'password')}=<span className="text-white">{s.pass || '—'}</span></p>}
+        <p className={s.key ? 'text-bad' : 'text-white/45'}>
+          <span aria-hidden className="select-none pr-2">←</span>{s.r && `${s.r.status} `}{s.label}
+          {!!s.r?.wait && <span className="text-white/30"> ({tr(`esperó ${lasted(s.r.wait)}`, `waited ${lasted(s.r.wait)}`)})</span>}
+        </p>
+        {flaw && <p className="pt-1 sm:hidden"><Flaw s={s} /></p>}
+        {lines.length > 0 && (
+          <div className="text-white/65">
+            {lines.slice(0, Math.min(LINES, 1 + Math.floor(Math.max(0, t) / 50))).map((line, i) => <Output key={i} line={line} hot={s.key} />)}
+            {lines.length > LINES && t > LINES * 50 && <p className="text-white/35">{tr(`… ${plural(lines.length - LINES, 'línea', 'líneas')} más`, `… ${plural(lines.length - LINES, 'more line', 'more lines')}`)}</p>}
+          </div>
+        )}
+        {s.note && t > 700 && <p className="animate-page pt-1 text-good/80"><span aria-hidden className="select-none"># </span>{s.note}</p>}
+        {s.page && <div className="pointer-events-auto w-fit pb-1"><See s={s} onPeek={onPeek} /></div>}
+      </div>
     </li>
   )
 })

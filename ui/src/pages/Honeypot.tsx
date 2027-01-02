@@ -203,7 +203,7 @@ function Visitor({ v, onOpen, onMenu }: { v: Visit; onOpen: () => void; onMenu: 
 }
 
 /** La reconstrucción de una visita, sola en la pantalla. */
-function Replay({ v, host, onClose }: { v: Full; host: string; onClose: () => void }) {
+function Replay({ v, host, onDetail, onClose }: { v: Full; host: string; onDetail: (i: number) => void; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     box.current!.showModal()
@@ -218,7 +218,7 @@ function Replay({ v, host, onClose }: { v: Full; host: string; onClose: () => vo
       onClick={(e) => (e.stopPropagation(), e.target === e.currentTarget && e.currentTarget.close())}
       className="night m-auto w-[min(1120px,calc(100vw-24px))] max-w-none overflow-visible bg-transparent p-0 text-ink outline-none backdrop:bg-black/70 backdrop:backdrop-blur-xl"
     >
-      <HoneypotReplay v={v} host={host} onClose={() => box.current?.close()} />
+      <HoneypotReplay v={v} host={host} onDetail={onDetail} onClose={() => box.current?.close()} />
     </dialog>
   )
 }
@@ -270,7 +270,7 @@ function VisitSheet({ app, host, id, find, onClose }: { app: string; host: strin
             </button>
           )}
           {main && <div className="mb-4"><Explain e={main.e} kind={main.r.kind} safe /></div>}
-          {replaying && <Replay v={v} host={host} onClose={() => setReplaying(false)} />}
+          {replaying && <Replay v={v} host={host} onDetail={setStep} onClose={() => setReplaying(false)} />}
           <dl className="border-t border-fill/[.09]">
             {v.ip && <Prop label="IP"><Beside action={<Decide ip={v.ip} note="Honeypot" />}><Mono>{v.ip}</Mono></Beside></Prop>}
             <FromProps o={v} internet={<DecideProvider ip={v.ip} o={v} />} />

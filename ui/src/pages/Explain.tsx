@@ -24,7 +24,7 @@ export function CveMark({ cve, link, quiet, className = '' }: { cve: Cve | Tacti
   )
   return link ? <a href={pageOf(cve)} {...LINK} title={title} className={`${look} ${quiet ? 'text-ink-3 transition-colors hover:text-ink' : 'text-accent hover:underline'}`}>{inside}{OUT}</a> : <span title={title} className={`${look} text-ink-3`}>{inside}</span>
 }
-const decimal = (n: number) => n.toLocaleString(LOCALE, { minimumFractionDigits: 1 })
+export const decimal = (n: number) => n.toLocaleString(LOCALE, { minimumFractionDigits: 1 })
 
 const USED = tr('Se usa en ataques reales.', 'It is used in real attacks.')
 const MORE = <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5 fill-none stroke-current stroke-[1.6]"><path d="m6 4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
