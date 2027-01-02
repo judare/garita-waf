@@ -1,14 +1,15 @@
-//! Las cuentas del cloud, sus agentes y sus sesiones, en `users.json`. De las contraseñas queda el hash; de las llaves,
+//! Las cuentas del cloud, sus servidores y sus sesiones: en la base de datos, o en `users.json` si no hay (`db.rs`). De las contraseñas queda el hash; de las llaves,
 //! los códigos y las sesiones, su sha256.
 
 use super::{
     chat::Chat,
+    db::{Home, Kind::*, Pictures, Table},
     mfa::Mfa,
     server::BAD,
     team::{Invite, Member, Mine, Role},
 };
 use crate::{
-    store::{DAY, HOUR, MINUTE, now, replace},
+    store::{DAY, HOUR, MINUTE, now},
     wire::sha256,
 };
 use argon2::{
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
@@ -82,6 +83,7 @@ struct Code {
     tries: u8,
 }
 
+/// Un servidor de una cuenta. En la base, `workspaces`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Agent {
     pub id: String,
@@ -124,11 +126,119 @@ fn yes() -> bool {
 struct Icon {
     agent: String,
     app: String,
-    /// Su archivo es `icon-<id>`. Nadie lo adivina: se pide sin sesión, porque un `<img>` no la manda
+    /// La imagen se busca con esto (`db::Pictures`). Nadie lo adivina: se pide sin sesión, porque un `<img>` no la manda
     id: String,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// Un campo nuevo de arriba lleva aquí su columna.
+const TABLES: &[Table] = &[
+    Table {
+        name: "users",
+        from: "users",
+        keys: 1,
+        order: "`at`, `id`",
+        columns: &[
+            ("id", "id", Short(64)),
+            ("email", "email", Short(320)),
+            ("password", "hash", Short(255)),
+            ("verified", "verified", Bool),
+            ("at", "at", Number),
+            ("code", "code", Json),
+            ("mfa", "mfa", Json),
+            ("mfa_new", "mfa_new", Json),
+            ("chats", "chats", Json),
+        ],
+    },
+    Table {
+        name: "workspaces",
+        from: "agents",
+        keys: 1,
+        order: "`at`, `id`",
+        columns: &[
+            ("id", "id", Short(64)),
+            ("user_id", "user", Short(64)),
+            ("name", "name", Short(255)),
+            ("key_hash", "key", Short(64)),
+            ("at", "at", Number),
+            ("seen", "seen", Number),
+            ("watch", "watch", Bool),
+            ("told", "told", Bool),
+        ],
+    },
+    Table {
+        name: "mcp_keys",
+        from: "keys",
+        keys: 1,
+        order: "`at`, `id`",
+        columns: &[
+            ("id", "id", Short(64)),
+            ("user_id", "user", Short(64)),
+            ("name", "name", Short(255)),
+            ("key_hash", "key", Short(64)),
+            ("can_write", "write", Bool),
+            ("at", "at", Number),
+            ("used", "used", Number),
+        ],
+    },
+    Table {
+        name: "members",
+        from: "members",
+        keys: 3,
+        order: "`at`, `user_id`",
+        columns: &[
+            ("workspace_id", "agent", Short(64)),
+            ("project", "app", Short(190)),
+            ("user_id", "user", Short(64)),
+            ("role", "role", Short(16)),
+            ("invited_by", "by", Short(320)),
+            ("at", "at", Number),
+        ],
+    },
+    Table {
+        name: "invites",
+        from: "invites",
+        keys: 1,
+        order: "`at`, `id`",
+        columns: &[
+            ("id", "id", Short(64)),
+            ("workspace_id", "agent", Short(64)),
+            ("project", "app", Short(190)),
+            ("email", "email", Short(320)),
+            ("role", "role", Short(16)),
+            ("invited_by", "by", Short(320)),
+            ("at", "at", Number),
+            ("until", "until", Number),
+            ("key_hash", "key", Short(64)),
+        ],
+    },
+    Table {
+        name: "icons",
+        from: "icons",
+        keys: 2,
+        order: "`workspace_id`, `project`",
+        columns: &[
+            ("workspace_id", "agent", Short(64)),
+            ("project", "app", Short(190)),
+            ("picture_id", "id", Short(64)),
+        ],
+    },
+    Table {
+        name: "sessions",
+        from: "sessions",
+        keys: 1,
+        order: "`at`",
+        columns: &[
+            ("token_hash", "", Short(64)),
+            ("user_id", "user", Short(64)),
+            ("until", "until", Number),
+            ("at", "at", Number),
+            ("ip", "ip", Short(64)),
+            ("browser", "agent", Text),
+        ],
+    },
+];
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Data {
     users: Vec<User>,
@@ -142,7 +252,8 @@ struct Data {
 }
 
 pub struct Users {
-    path: PathBuf,
+    home: Home,
+    pictures: Pictures,
     data: Mutex<Data>,
     /// (qué, de quién) → cuándo lo intentó
     tries: Mutex<HashMap<(&'static str, String), Vec<u64>>>,
@@ -196,17 +307,14 @@ const NOT_INVITED: (StatusCode, &str) =
 const WRONG_CODE: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "Ese código no sirve o ya venció");
 
 impl Users {
-    pub fn open(dir: &Path) -> Result<Self, String> {
+    pub fn open(dir: &Path, db: Option<&mysql::Opts>) -> Result<Self, String> {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = dir.join("users.json");
-        let data = match fs::read(&path) {
-            // ilegible: seguir borraría las cuentas
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("users.json: {e}"))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
-            Err(e) => return Err(format!("users.json: {e}")),
-        };
+        // primero las fotos: `tidy` bota las que no nombra nadie
+        let pictures = Pictures::open(dir, db)?;
+        let (home, data) = Home::open(dir, "users.json", db, TABLES)?;
         let users = Self {
-            path,
+            home,
+            pictures,
             data: Mutex::new(data),
             tries: Mutex::default(),
         };
@@ -214,20 +322,13 @@ impl Users {
         Ok(users)
     }
 
-    fn icon_path(&self, id: &str) -> PathBuf {
-        self.path.with_file_name(format!("icon-{id}"))
-    }
-
     /// Las fotos que ya no usa nadie.
     fn tidy(&self) {
         // con el candado puesto: una recién subida no se confunde con una vieja
         let data = self.data();
-        let files = self.path.parent().and_then(|dir| fs::read_dir(dir).ok());
-        for file in files.into_iter().flatten().flatten() {
-            let name = file.file_name();
-            let id = name.to_str().and_then(|n| n.strip_prefix("icon-"));
-            if id.is_some_and(|id| data.icons.iter().all(|i| i.id != id)) {
-                let _ = fs::remove_file(file.path());
+        for id in self.pictures.ids().unwrap_or_default() {
+            if data.icons.iter().all(|i| i.id != id) {
+                let _ = self.pictures.remove(&id);
             }
         }
     }
@@ -237,7 +338,7 @@ impl Users {
         self.change(|d| {
             let id = crate::random::<16>();
             if let Some(image) = image {
-                replace(&self.icon_path(&id), image).map_err(|_| BAD)?;
+                self.pictures.put(&id, image).map_err(|_| BAD)?;
             }
             d.icons.retain(|i| i.agent != agent || i.app != app);
             if image.is_some() {
@@ -260,28 +361,28 @@ impl Users {
     /// Solo una que esté en la lista: con eso, lo que llega nunca es otra ruta del disco.
     pub fn read_icon(&self, id: &str) -> Option<Vec<u8>> {
         self.data().icons.iter().find(|i| i.id == id)?;
-        fs::read(self.icon_path(id)).ok()
+        self.pictures.get(id)
     }
 
     fn data(&self) -> MutexGuard<'_, Data> {
         self.data.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Cambia algo y lo escribe antes de responder.
+    /// Cambia algo y lo escribe antes de responder. Si no se pudo escribir, no cambió.
     fn change<T>(&self, change: impl FnOnce(&mut Data) -> Said<T>) -> Said<T> {
         let mut data = self.data();
-        let done = change(&mut data);
-        let saved = serde_json::to_vec(&*data).map_err(std::io::Error::other);
-        match saved.and_then(|bytes| replace(&self.path, &bytes)) {
-            Ok(()) => done,
-            Err(e) => {
-                eprintln!("{{\"level\":\"error\",\"msg\":\"no se guardaron las cuentas: {e}\"}}");
-                Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "No se pudo guardar. Intenta otra vez",
-                ))
-            }
+        let mut next = data.clone();
+        let done = change(&mut next);
+        if let Err(e) = self.home.save(&next) {
+            let line = serde_json::json!({ "level": "error", "msg": format!("no se guardaron las cuentas: {e}") });
+            eprintln!("{line}");
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "No se pudo guardar. Intenta otra vez",
+            ));
         }
+        *data = next;
+        done
     }
 
     /// Se anota antes de comparar: muchos a la vez no prueban más de los permitidos.
@@ -1099,14 +1200,38 @@ fn named(name: &str) -> Said<String> {
     }
 }
 
+/// Uno de cada cosa, para probar las tablas (`db.rs`).
+#[cfg(test)]
+pub(super) fn sample() -> (&'static [Table], serde_json::Value) {
+    let data = serde_json::json!({
+        "users": [{ "id": "u1", "email": "a@x.co", "hash": "h", "verified": true, "at": 1, "code": { "hash": "c", "until": 2, "tries": 1 }, "mfa": null, "mfa_new": null, "chats": [] }],
+        "agents": [{ "id": "a1", "user": "u1", "name": "N", "key": "k", "at": 1 }],
+        "keys": [{ "id": "k1", "user": "u1", "name": "N", "key": "k", "write": true, "at": 1 }],
+        "members": [{ "agent": "a1", "app": "tienda", "user": "u2", "role": "edit", "by": "a@x.co", "at": 1 }],
+        "invites": [{ "id": "i1", "agent": "a1", "app": "tienda", "email": "b@x.co", "role": "view", "by": "a@x.co", "at": 1, "until": 2, "key": "k" }],
+        "icons": [{ "agent": "a1", "app": "tienda", "id": "f1" }],
+        "sessions": { "t": { "user": "u1", "until": 2, "at": 1, "ip": "192.0.2.1", "agent": "x" } },
+    });
+    // pasa por los tipos: así trae también los campos que tienen valor de fábrica
+    let data: Data = serde_json::from_value(data).unwrap();
+    (TABLES, serde_json::to_value(data).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn file(u: &Users) -> &Path {
+        match &u.home {
+            Home::File(path) => path,
+            Home::Db(_) => unreachable!(),
+        }
+    }
+
     fn users(name: &str) -> Users {
         let dir = std::env::temp_dir().join(format!("garita-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        Users::open(&dir).unwrap()
+        Users::open(&dir, None).unwrap()
     }
 
     #[test]
@@ -1140,9 +1265,9 @@ mod tests {
         );
         assert!(u.signup("ana@x.co", "clave-larga-2").unwrap().is_none());
         // se guarda, y ni la contraseña ni el token quedan escritos
-        let text = fs::read_to_string(&u.path).unwrap();
+        let text = fs::read_to_string(file(&u)).unwrap();
         assert!(!text.contains("clave-larga") && !text.contains(&token));
-        let again = Users::open(u.path.parent().unwrap()).unwrap();
+        let again = Users::open(file(&u).parent().unwrap(), None).unwrap();
         assert!(again.who(&token).is_some());
     }
 
@@ -1257,7 +1382,7 @@ mod tests {
 
         let (_, old) = invite(&ana, "beto@x.co", Role::View).unwrap();
         let (_, key) = invite(&ana, "beto@x.co", Role::Edit).unwrap();
-        assert!(!fs::read_to_string(&u.path).unwrap().contains(&key));
+        assert!(!fs::read_to_string(file(&u)).unwrap().contains(&key));
         assert!(u.join(&beto, &old).is_err() && u.join(&caro, &key).is_err());
         assert!(u.reach(&beto.id).is_empty());
         u.join(&beto, &key).unwrap();
@@ -1319,7 +1444,7 @@ mod tests {
         let ana = u.who(&token.unwrap()).unwrap().id;
         assert!(u.add_key(&ana, " ", false).is_err() && u.add_key("nadie", "x", true).is_err());
         let (id, key) = u.add_key(&ana, "Claude", false).unwrap();
-        assert!(key.starts_with("gm_") && !fs::read_to_string(&u.path).unwrap().contains(&key));
+        assert!(key.starts_with("gm_") && !fs::read_to_string(file(&u)).unwrap().contains(&key));
         let (user, found) = u.key_of(&key).unwrap();
         assert!(user.id == ana && !found.write && u.keys(&ana)[0].used > 0);
         // ni es una sesión, ni la de un agente

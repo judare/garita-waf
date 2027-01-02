@@ -26,6 +26,8 @@ import { TrustedIps } from './pages/TrustedIps'
 import { App as App_ } from './reputation'
 import { Decisions } from './decide'
 import type { Suggestion } from './honeypot'
+import { useCatalog } from './flaws'
+import { FlawSheet } from './pages/FlawSheet'
 import { tr } from './lang'
 import { go as goTo, here, onMove, to } from './path'
 
@@ -169,6 +171,7 @@ function Panel({ onExit }: { onExit: () => void }) {
     document.title = project ? `${project.name} · Garita` : 'Garita'
   }, [at.tab, project])
 
+  const ready = useCatalog()
   const place = agent && project ? `${agent.id}/${project.id}` : ''
   const askSuggestions = useCallback(async () => {
     const [agent, app] = place.split('/')
@@ -300,8 +303,9 @@ function Panel({ onExit }: { onExit: () => void }) {
         {at.tab === 'trafico' && <TrafficPage project={project} onFind={(f) => toStream(f)} />}
         {at.tab === 'stream' && <Stream app={id} accounts={!!project.identity} find={find} wanted={filters.stream} onWanted={setWanted} onRoute={(route) => toRoute(route)} />}
         {at.tab === 'rutas' && <Routes project={project} first={route} onFirst={() => setRoute(null)} find={find} onStream={(f) => toStream(f)} />}
-        {at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} onHoneypot={toHoneypot} accounts={!!project.identity} />}
-        {at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} onStream={toStream} reload={load} />}
+        {!ready && (at.tab === 'ataques' || at.tab === 'honeypot') && <Status loading error={null} empty={null} />}
+        {ready && at.tab === 'ataques' && <Attacks app={id} search={filters.ataques} setSearch={setSearch} nameOf={nameOf} onHoneypot={toHoneypot} accounts={!!project.identity} />}
+        {ready && at.tab === 'honeypot' && <Honeypot project={project} first={visitor} onFirst={() => setVisitor(null)} find={find} onStream={toStream} reload={load} />}
         {at.tab === 'confianza' && <div className="lively"><TrustedIps app={id} accounts={!!project.identity} find={find} onStream={toStream} onRoute={(route) => toRoute(route)} /></div>}
         {at.tab === 'auditoria' && <AuditPage app={id} find={filters.auditoria} setFind={setAudit} />}
         {at.tab === 'configuracion' && <SettingsPage part={at.part} agent={agent} project={project} home={home} reload={load} onLeave={() => (go('', 'resumen'), void load())} />}
@@ -325,6 +329,7 @@ function Panel({ onExit }: { onExit: () => void }) {
       )}
       {account && <AccountSheet app={id} account={account} onStream={toStream} onClose={() => setAccount(null)} />}
       <Decisions key={`${agent.id}/${id}`} app={id} onStream={toStream} />
+      <FlawSheet />
       {updating && <UpdateSheet agent={agent} home={home} reload={load} onClose={() => setUpdating(false)} />}
     </div>
     </App_>

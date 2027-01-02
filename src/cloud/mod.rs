@@ -2,7 +2,9 @@
 //! el servidor del agente: aquí pasa (`hub.rs`), pero no se guarda. Si el cloud se cae, los agentes protegen igual.
 
 pub mod areas;
+pub mod catalog;
 pub mod chat;
+pub mod db;
 pub mod files;
 pub mod hub;
 pub mod lessons;
@@ -169,6 +171,7 @@ pub struct Cloud {
     pub chats: chat::Chats,
     pub reputation: Arc<reputation::Reputation>,
     pub lessons: lessons::Lessons,
+    pub catalog: Arc<catalog::Catalog>,
     pub places: places::Places,
     pub areas: areas::Areas,
     pub geo: Geo,
@@ -195,8 +198,13 @@ impl Cloud {
                 Some(Arc::new(mailer))
             }
         };
+        let db = db::find()?;
+        if let Some(db) = &db {
+            db::ready(db)?;
+        }
+        let db = db.as_ref();
         Ok(Self {
-            users: Users::open(&config.data_dir)?,
+            users: Users::open(&config.data_dir, db)?,
             hub: Hub::default(),
             chats: chat::Chats::new(&config.chats),
             mailer,
@@ -204,8 +212,9 @@ impl Cloud {
                 &config.data_dir,
                 &config.reputation,
             )),
-            lessons: lessons::Lessons::open(&config.data_dir)?,
-            places: places::Places::open(&config.data_dir)?,
+            lessons: lessons::Lessons::open(&config.data_dir, db)?,
+            catalog: Arc::new(catalog::Catalog::open(db)),
+            places: places::Places::open(&config.data_dir, db)?,
             areas: areas::Areas::open(&config.data_dir, &config.location),
             geo: Geo::new(config.geo_db.clone(), &config.data_dir),
             latest: Arc::default(),
@@ -293,6 +302,7 @@ impl Cloud {
         self.look();
         self.reputation.tick();
         self.lessons.tick();
+        self.catalog.tick();
         self.geo.refresh();
         self.locate();
         let (mut here, mut gone, mut back) = (vec![], vec![], vec![]);

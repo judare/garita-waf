@@ -1,4 +1,5 @@
-import { cveOf, type Cve } from './cves'
+import type { Cve } from './catalog'
+import { cveOf } from './cves'
 import { EXAMPLES } from './examples'
 import { attackName } from './format'
 import { tr } from './lang'

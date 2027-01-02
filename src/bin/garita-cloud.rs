@@ -4,7 +4,7 @@ use hyper::{Request, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{convert::Infallible, process::ExitCode, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
-use waf::cloud::{Cloud, Config, server::Server};
+use waf::cloud::{Cloud, Config, catalog, server::Server};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -12,8 +12,14 @@ async fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         ["check", path] => Config::load(path).map(|_| println!("OK")),
+        // lo mismo que al arrancar, sin atender a nadie: para probar la mudanza con una copia
+        ["move", path] => Config::load(path)
+            .and_then(Cloud::new)
+            .map(|_| println!("OK")),
+        ["flaw", path] => catalog::add(path).map(|said| println!("{said}")),
+        ["flaws", path] => catalog::reseed(path).map(|said| println!("{said}")),
         [path] => serve(path).await,
-        _ => Err("uso: garita-cloud <garita.toml> | garita-cloud check <garita.toml>".into()),
+        _ => Err("uso: garita-cloud <garita.toml> | garita-cloud check <garita.toml> | garita-cloud flaw <huella.json>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

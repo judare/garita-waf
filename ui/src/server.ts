@@ -147,6 +147,7 @@ const EN: Record<string, string> = {
   'Escribe cada ruta así: /api/v1/admin/export, o /viejo/* para una carpeta': 'Write each route like this: /api/v1/admin/export, or /old/* for a folder',
   'Son máximo 100 rutas': '100 routes at most',
   'Una de esas rutas la usa tu app: dejaría por fuera a tu gente': 'Your app uses one of those routes: it would keep out your own people',
+  'Garita no tiene esa ficha': 'Garita does not have that page',
   'Esa visita ya no está guardada': 'That visit is no longer kept',
   'Solo lo ve quien revisa las reglas': 'Only rule reviewers can see it',
   'Solo lo decide quien administra el proyecto': 'Only a project admin can decide that',

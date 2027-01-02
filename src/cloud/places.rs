@@ -1,7 +1,10 @@
 //! Redes que la base de ubicación pone en otro país: cambiaron de dueño hace poco, o son de un proveedor de varios.
 //! Quien revisa (`reviewers` en `garita.toml`) dice de dónde son, y le llega a cada servidor conectado (`geo.rs`).
 
-use super::server::BAD;
+use super::{
+    db::{Home, Kind::*, Table},
+    server::BAD,
+};
 use crate::{
     geo::{Fixed, PLACES, is_small},
     ip,
@@ -16,7 +19,22 @@ use std::{
 
 const MOST: usize = 2000;
 
+const TABLES: &[Table] = &[Table {
+    name: "places",
+    from: "",
+    keys: 1,
+    order: "`net`",
+    columns: &[
+        ("net", "net", Short(64)),
+        ("country", "cc", Short(2)),
+        ("lat", "lat", Real),
+        ("lon", "lon", Real),
+    ],
+}];
+
 pub struct Places {
+    home: Home,
+    /// Con base, este archivo es una copia: la lee `geo.rs`
     path: PathBuf,
     all: Mutex<Vec<Fixed>>,
 }
@@ -34,14 +52,24 @@ pub struct Input {
 }
 
 impl Places {
-    /// Un archivo dañado es un error: escribir encima borraría lo corregido.
-    pub fn open(data: &Path) -> Result<Self, String> {
+    pub fn open(data: &Path, db: Option<&mysql::Opts>) -> Result<Self, String> {
         let path = data.join(PLACES);
-        let all = Fixed::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self {
+        let (home, all) = Home::open::<Vec<Fixed>>(data, PLACES, db, TABLES)?;
+        let all = Self {
+            home,
             path,
             all: Mutex::new(all),
-        })
+        };
+        all.copy(&all.lock())?;
+        Ok(all)
+    }
+
+    fn copy(&self, all: &[Fixed]) -> Result<(), String> {
+        if matches!(self.home, Home::File(_)) {
+            return Ok(());
+        }
+        let text = serde_json::to_vec(all).unwrap_or_default();
+        replace(&self.path, &text).map_err(|e| format!("{}: {e}", self.path.display()))
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Fixed>> {
@@ -74,15 +102,26 @@ impl Places {
             }
             next.push(made);
         }
-        let text = serde_json::to_vec(&next).unwrap_or_default();
-        replace(&self.path, &text).map_err(|e| {
+        let saved = self.home.save(&next).and_then(|()| self.copy(&next));
+        saved.map_err(|e| {
             eprintln!(
                 "{}",
-                serde_json::json!({ "level": "error", "msg": format!("{}: {e}", self.path.display()) })
+                serde_json::json!({ "level": "error", "msg": format!("redes: {e}") })
             );
-            (StatusCode::INTERNAL_SERVER_ERROR, "No se pudo guardar. Intenta otra vez")
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "No se pudo guardar. Intenta otra vez",
+            )
         })?;
         *all = next;
         Ok(())
     }
+}
+
+#[cfg(test)]
+pub(super) fn sample() -> (&'static [Table], serde_json::Value) {
+    let net = ip::parse_net("203.0.113.0/24").unwrap();
+    let (cc, lat, lon) = ("CO".into(), 4.5, -74.25);
+    let all = vec![Fixed { net, cc, lat, lon }];
+    (TABLES, serde_json::to_value(all).unwrap())
 }

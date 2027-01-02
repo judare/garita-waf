@@ -145,6 +145,8 @@ export const percent = (part: number, all: number) =>
 
 const FULL = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' })
 export const fullDate = (at: number) => FULL.format(at)
+const LONG_DAY = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' })
+export const fullDay = (at: number) => LONG_DAY.format(at)
 
 /** Qué tan grave es lo que bloquea una regla. */
 export const SEVERITIES = [['low', tr('Leve', 'Low')], ['medium', tr('Media', 'Medium')], ['high', tr('Alta', 'High')], ['critical', tr('Crítica', 'Critical')]] as const

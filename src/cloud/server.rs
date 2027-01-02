@@ -486,6 +486,17 @@ impl Server {
             let said = self.lessons(action, read(&body)?, &user, client.to_string());
             return Ok(answer(said.await));
         }
+        if matches!(action, "catalog" | "flaw") {
+            users.gate("panel", &user.id, ASKS, MINUTE)?;
+            let input: About = read(&body)?;
+            return Ok(answer(match action {
+                "catalog" => Ok(self.cloud.catalog.list()),
+                _ => {
+                    let one = self.cloud.catalog.one(&input.id);
+                    one.ok_or((StatusCode::NOT_FOUND, "Garita no tiene esa ficha"))
+                }
+            }));
+        }
         if matches!(action, "places" | "set-place") {
             users.gate("panel", &user.id, ASKS, MINUTE)?;
             return Ok(answer(self.places(action, read(&body)?, &user).await));

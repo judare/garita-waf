@@ -14,6 +14,7 @@ import routerLogin from '../../../honeypot/router/login.html?raw'
 import routerHome from '../../../honeypot/router/status.html?raw'
 import wpHome from '../../../honeypot/wordpress/dashboard.html?raw'
 import wpLogin from '../../../honeypot/wordpress/login.html?raw'
+import { openFlaw } from '../flaws'
 import { explain, type Explained } from '../explain'
 import { number, plural } from '../format'
 import { bodyOf, lasted, queryOf, replyName, type Asked, type Visit } from '../honeypot'
@@ -331,7 +332,7 @@ const Flaw = ({ s: { attack } }: { s: Step }) => {
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2.5">
       <span className="text-white/50">{attack!.name}</span>
-      <span className="rounded-[5px] bg-bad/20 px-1.5 text-[11.5px] font-semibold leading-[20px] text-bad">{flaw.id}{flaw.score !== null && ` · ${decimal(flaw.score)}`}</span>
+      <button type="button" aria-haspopup="dialog" onClick={() => openFlaw(flaw.id)} className="rounded-[5px] bg-bad/20 px-1.5 text-[11.5px] font-semibold leading-[20px] text-bad transition-colors hover:bg-bad/35">{flaw.id}{flaw.score !== null && ` · ${decimal(flaw.score)}`}</button>
     </span>
   )
 }

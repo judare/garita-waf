@@ -3,11 +3,14 @@
 //! escribe con eso una regla y la publica, y a los administradores de cada proyecto les sale como sugerencia. Nada llega a
 //! un agente sin que uno de ellos la acepte.
 
-use super::server::BAD;
+use super::{
+    db::{Home, Kind::*, Table},
+    server::BAD,
+};
 use crate::{
     config::Mode,
     honeypot::signature,
-    store::{DAY, now, replace},
+    store::{DAY, now},
     wire::{Lesson, sha256},
 };
 use hyper::StatusCode;
@@ -15,8 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -75,8 +77,52 @@ struct Data {
     choices: HashMap<String, Choice>,
 }
 
+const TABLES: &[Table] = &[
+    Table {
+        name: "lessons",
+        from: "heard",
+        keys: 1,
+        order: "`first`",
+        columns: &[
+            ("id", "", Short(190)),
+            ("lesson", "lesson", Json),
+            ("count", "count", Number),
+            ("first", "first", Number),
+            ("last", "last", Number),
+            ("accounts", "by", Json),
+            ("codes", "codes", Json),
+            ("dropped", "dropped", Bool),
+        ],
+    },
+    Table {
+        name: "suggestions",
+        from: "suggestions",
+        keys: 1,
+        order: "`at`, `id`",
+        columns: &[
+            ("id", "id", Short(64)),
+            ("name", "name", Short(255)),
+            ("about_es", "about", Text),
+            ("about_en", "about_en", Text),
+            ("code", "code", Text),
+            ("at", "at", Number),
+        ],
+    },
+    Table {
+        name: "choices",
+        from: "choices",
+        keys: 1,
+        order: "`at`",
+        columns: &[
+            ("place", "", Short(400)),
+            ("accepted", "accepted", Bool),
+            ("at", "at", Number),
+        ],
+    },
+];
+
 pub struct Lessons {
-    path: PathBuf,
+    home: Home,
     data: Mutex<Data>,
     changed: AtomicBool,
 }
@@ -95,18 +141,10 @@ pub struct Input {
 }
 
 impl Lessons {
-    /// Un archivo dañado es un error: con él se perdería lo que cada quien ya decidió.
-    pub fn open(data: &Path) -> Result<Self, String> {
-        let path = data.join("lessons.json");
-        let data = match fs::read(&path) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
+    pub fn open(data: &Path, db: Option<&mysql::Opts>) -> Result<Self, String> {
+        let (home, data) = Home::open(data, "lessons.json", db, TABLES)?;
         Ok(Self {
-            path,
+            home,
             data: Mutex::new(data),
             changed: AtomicBool::new(false),
         })
@@ -170,11 +208,11 @@ impl Lessons {
         }
     }
 
-    fn save(&self) -> std::io::Result<()> {
+    fn save(&self) -> Result<(), String> {
         let mut data = self.data();
         data.heard
             .retain(|_, h| now().saturating_sub(h.last) < KEEP);
-        replace(&self.path, &serde_json::to_vec(&*data)?)
+        self.home.save(&*data)
     }
 
     /// Lo que decide una persona se guarda ya.
@@ -302,8 +340,20 @@ fn key(agent: &str, app: &str, id: &str) -> String {
 }
 
 #[cfg(test)]
+pub(super) fn sample() -> (&'static [Table], Value) {
+    let data = json!({
+        "heard": { "x": { "count": 1 } },
+        "suggestions": [{ "id": "s", "name": "N", "about": "a", "about_en": "a", "code": "c", "at": 1 }],
+        "choices": { "a/b/s": { "accepted": true, "at": 1 } },
+    });
+    let data: Data = serde_json::from_value(data).unwrap();
+    (TABLES, json!(data))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn lesson(path: &str, code: &str) -> Lesson {
         Lesson {
@@ -318,7 +368,7 @@ mod tests {
     fn de_lo_que_cuentan_a_la_sugerencia() {
         let dir = std::env::temp_dir().join(format!("lessons-{}", crate::random::<4>()));
         fs::create_dir_all(&dir).unwrap();
-        let l = Lessons::open(&dir).unwrap();
+        let l = Lessons::open(&dir, None).unwrap();
         l.hear("ana", lesson("/nuevo.php", ""));
         l.hear("ana", lesson("/nuevo.php", "return block('x')"));
         l.hear("beto", lesson("/nuevo.php", ""));
@@ -357,7 +407,7 @@ mod tests {
         };
         l.choose(&of("a"), true).unwrap();
         // cada proyecto decide lo suyo, y se acuerda al reiniciar
-        let l = Lessons::open(&dir).unwrap();
+        let l = Lessons::open(&dir, None).unwrap();
         assert!(l.waiting("s1", "a").is_empty() && l.waiting("s1", "b").len() == 1);
         assert_eq!(l.review()["suggestions"][0]["accepted"], 1);
         l.withdraw(&id).unwrap();

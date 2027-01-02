@@ -72,7 +72,7 @@ export function Step({ r, onOpen }: { r: Asked; onOpen: () => void }) {
         {r.kind && (
           <span className="flex shrink-0 flex-col items-end max-sm:hidden">
             <span className="text-ink-2">{e?.name ?? attackName(r)}</span>
-            {flaw && <CveMark link quiet cve={flaw} className="relative leading-5" />}
+            {flaw && <CveMark alone cve={flaw} className="relative leading-5" />}
           </span>
         )}
         <span className="w-7 shrink-0 text-right tabular-nums text-ink-4">{r.status}</span>

@@ -1,13 +1,14 @@
-// El cloud con agentes de verdad: `node test/cloud.mjs <waf> <garita-cloud>`. Usa puertos propios, carpetas temporales y un Resend de mentira.
+// El cloud con agentes de verdad: `node test/cloud.mjs <waf> <garita-cloud> [carpeta de mysql]` (con la carpeta, guardando en una base). Usa puertos propios, carpetas temporales y un Resend de mentira.
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mysql } from "./mysql.mjs";
 
 process.title = "garita-test";
-const [WAF, CLOUD] = process.argv.slice(2);
+const [WAF, CLOUD, MYSQL] = process.argv.slice(2);
 const dir = mkdtempSync(join(tmpdir(), "garita-"));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (check, ms = 10_000) => {
@@ -44,6 +45,8 @@ const app = await listen(5812, (req, res) => { req.resume(); res.writeHead(200).
 
 const URL_ = "http://127.0.0.1:5810/garita";
 writeFileSync(join(dir, "resend.key"), "re_prueba\n");
+const db = MYSQL && (await mysql(MYSQL));
+if (db) writeFileSync(join(dir, "db.url"), db.url);
 writeFileSync(join(dir, "garita.toml"), `listen="127.0.0.1:5810"\ndata_dir="${dir}/cloud"\nurl="${URL_}"\nagents_per_user=2\nreviewers=["Beto@x.co"]\nchats="http://127.0.0.1:5811/"\nreleases="http://127.0.0.1:5811/releases/latest"\n[reputation]\nabuseipdb="http://127.0.0.1:5811/abuse"\nipsum="http://127.0.0.1:5811/ipsum"\n[location]\ncloudflare="http://127.0.0.1:5811/networks"\napple="http://127.0.0.1:5811/nothing"\nstarlink=""\n[mail]\nfrom="G <g@x.co>"\nurl="http://127.0.0.1:5811/"\n`);
 const running = new Set();
 const run = (bin, args, env) => {
@@ -89,6 +92,10 @@ const totp = (secret, step = 0) => {
   const hash = createHmac("sha1", key).update(at).digest();
   return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 };
+/** Todo lo que guarda: su carpeta y su base. */
+const kept = () => (db ? db.dump() : "") + readdirSync(join(dir, "cloud"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).map((f) => readFileSync(f, "utf8")).join();
+/** Con base, la carpeta solo tiene una copia de las redes corregidas. */
+const CLEAN = db ? "places.json" : "users.json";
 /** Lo que hay en su carpeta, sin las listas públicas. */
 const inCloud = () => readdirSync(join(dir, "cloud")).filter((f) => !["reputation", "location"].includes(f)).join();
 let failed = 0;
@@ -127,7 +134,7 @@ try {
   const uno = server("uno", 5820), dos = server("dos", 5830);
   await until(() => uno.visit("/").then((r) => r.status === 200, () => false));
   let { id, key } = await api("add-agent", { name: "Servidor uno" }, me);
-  ok("la llave", /^gk_[0-9a-f]{48}$/.test(key) && !readFileSync(join(dir, "cloud/users.json"), "utf8").includes(key));
+  ok("la llave", /^gk_[0-9a-f]{48}$/.test(key) && !kept().includes(key));
   const mine = { ...me, agent: id };
   const list = async (who = me) => (await api("agents", {}, who)).agents;
   r = (await list())[0];
@@ -200,10 +207,10 @@ try {
   ok("la foto la ven todos los del proyecto", r.photo && r.got.status === 200 && r.got.headers["content-type"] === "image/png" && /immutable/.test(r.got.headers["cache-control"]), r);
   const old = r.icon;
   await api("set-icon", { ...team, image: png }, me);
-  ok("al cambiarla, la anterior se borra", (await photo(me)).icon !== old && (await call(`${URL_}/${old}`)).status === 404 && readdirSync(join(dir, "cloud")).filter((f) => f.startsWith("icon-")).length === 1);
+  ok("al cambiarla, la anterior se borra", (await photo(me)).icon !== old && (await call(`${URL_}/${old}`)).status === 404 && (db ? +db.ask("SELECT COUNT(*) FROM pictures") : readdirSync(join(dir, "cloud")).filter((f) => f.startsWith("icon-")).length) === 1);
   ok("no sirve para leer otros archivos", (await Promise.all(["../users.json", "..%2fusers.json", "", "x"].map((p) => call(`${URL_}/icons/${p}`)))).every((x) => x.status === 404));
   await api("set-icon", { ...team, image: null }, me);
-  ok("al quitarla vuelve la de siempre", !(await photo(me)).photo && inCloud() === "users.json");
+  ok("al quitarla vuelve la de siempre", !(await photo(me)).photo && inCloud() === CLEAN);
   ok("ni se sube el permiso", (await api("team-role", { ...team, id: person.id, role: "admin" }, guest)).status === 403);
   await api("team-role", { ...team, id: person.id, role: "edit" }, me);
   ok("con permiso de cambiar, bloquea aquí y no en todos", (await api(...edits[0], guest)).status === 200 && (await api("block", { app: "tienda", ip: "7.8.8.9", minutes: 5, all: true }, guest)).status === 403 && (await inviteTo("caro@x.co", "view", other)).status === 403);
@@ -232,8 +239,7 @@ try {
   await stop(tls);
 
   // nada de lo que protegen queda en el cloud
-  const kept = () => readdirSync(join(dir, "cloud"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).map((f) => readFileSync(f, "utf8")).join();
-  ok("el cloud no guarda nada de los proyectos", !/Tienda|7\.1\.1|7\.2\.2|cerrado|script/.test(kept()) && inCloud() === "users.json");
+  ok("el cloud no guarda nada de los proyectos", !/Tienda|7\.1\.1|7\.2\.2|cerrado|script/.test(kept()) && inCloud() === CLEAN);
 
   // reputación
   const fame = (ips, who = mine) => api("reputation", { app: "tienda", ips }, who);
@@ -329,7 +335,7 @@ try {
     ok("en el otro servidor se descarta, y no vuelve", (await api("suggestions", hers, other)).suggestions.length === 1 && (await api("dismiss-suggestion", { ...hers, id: one.id }, other)).status === 200 && !(await api("suggestions", hers, other)).suggestions.length);
     r = (await api("lessons", {}, other)).suggestions[0];
     ok("quien revisa ve cuántos", r.accepted === 1 && r.dismissed === 1, r);
-    ok("el cloud no guarda de quién era", !/7\.8\.8|ana@|a\.co/.test(readFileSync(join(dir, "cloud/lessons.json"), "utf8")));
+    ok("el cloud no guarda de quién era", !/7\.8\.8|ana@|a\.co/.test((db ? db.dump("lessons", "suggestions", "choices") : readFileSync(join(dir, "cloud/lessons.json"), "utf8"))));
     await setRule("deny");
     const ill = await until(async () => { const v = await uno.visit("/", "6.6.6.1"); return v.status === 200 && v; });
     ok("a quien se rechaza por su fama también le contesta el honeypot", ill?.text.includes("/admin/login") && /Disallow: \/backup/.test((await uno.visit("/robots.txt", "6.6.6.1")).text) && (await api("honeypot", { app: "tienda" }, mine)).visits.some((v) => v.ip === "6.6.6.1" && v.why === "reputation" && v.hostile), ill);
@@ -438,6 +444,7 @@ try {
   ok("y no toca a los demás", (await list(other))[0].online);
 } finally {
   running.forEach((c) => c.kill("SIGKILL"));
+  db?.stop();
   for (const s of [resend, app]) (s.closeAllConnections(), s.close());
 }
 console.log(failed ? `${failed} fallas` : "todo bien");

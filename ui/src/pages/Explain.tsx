@@ -1,28 +1,27 @@
-import { cveUrl, gravity, type Cve } from '../cves'
+import { gravity, type Cve } from '../catalog'
+import { openFlaw } from '../flaws'
 import type { Explained } from '../explain'
-import type { Tactic } from '../tactics'
 import { copy, TextButton } from '../kit'
 import { KindIcon } from '../KindIcon'
 import { LOCALE, tr } from '../lang'
 
-const OUT = <svg viewBox="0 0 12 12" aria-hidden className="h-2.5 w-2.5 fill-none stroke-current stroke-[1.5]" strokeLinecap="round" strokeLinejoin="round"><path d="M4 2.500H2.500v7h7V8M6.500 2.500h3v3M9.500 2.500 5.500 6.500" /></svg>
-const LINK = { target: '_blank', rel: 'noopener noreferrer' }
-
-/** A dónde lleva: la ficha de NVD, o la de MITRE si no tiene CVE */
-const pageOf = (c: Cve | Tactic) => ('url' in c ? c.url : cveUrl(c.id))
-
-/** En una fila: el número y qué tan grave es. Con `link`, lleva a la ficha oficial. */
-export function CveMark({ cve, link, quiet, className = '' }: { cve: Cve | Tactic; link?: boolean; /** En una lista larga: gris hasta que se señala */ quiet?: boolean; className?: string }) {
-  const look = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] font-medium ${className}`
+/** El número de la falla y qué tan grave es. Al tocarlo se abre su ficha. */
+export function CveMark({ cve, alone, className = '' }: { cve: Cve; /** La calificación va en otra parte */ alone?: boolean; className?: string }) {
   const title = `${cve.name || cve.id}${cve.score === null ? '' : ` · ${gravity(cve.score).said} ${decimal(cve.score)}`}`
-  const inside = (
-    <>
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      title={title}
+      // la fila donde está también se abre
+      onClick={(e) => (e.stopPropagation(), openFlaw(cve.id))}
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[5px] text-[12px] font-medium text-ink-3 decoration-fill/40 underline-offset-[3px] transition-colors hover:text-ink hover:underline ${className}`}
+    >
       {cve.score !== null && <i aria-hidden className={`h-1.5 w-1.5 rounded-full ${gravity(cve.score).dot}`} />}
       {cve.id}
-      {!link && cve.score !== null && <b className={`font-semibold ${gravity(cve.score).tone}`}>{decimal(cve.score)}</b>}
-    </>
+      {!alone && cve.score !== null && <b className={`font-semibold ${gravity(cve.score).tone}`}>{decimal(cve.score)}</b>}
+    </button>
   )
-  return link ? <a href={pageOf(cve)} {...LINK} title={title} className={`${look} ${quiet ? 'text-ink-3 transition-colors hover:text-ink' : 'text-accent hover:underline'}`}>{inside}{OUT}</a> : <span title={title} className={`${look} text-ink-3`}>{inside}</span>
 }
 export const decimal = (n: number) => n.toLocaleString(LOCALE, { minimumFractionDigits: 1 })
 
@@ -50,9 +49,7 @@ export function Explain({ e, kind, safe, titled }: { e: Explained; kind: string;
     <span className={`shrink-0 text-[13px] font-semibold ${gravity(cve.score).tone}`} title={tr('Calificación CVSS, de 0 a 10', 'CVSS score, from 0 to 10')}>{gravity(cve.score).said} {decimal(cve.score)}</span>
   )
   const more = (wanted.length > 0 && !!how) || wanted.length > FEW + 1 || hidden.length > 0 || !!tactic
-  const link = page && (
-    <a href={pageOf(page)} {...LINK} title={tr('Ver la ficha oficial', 'See the official page')} className="inline-flex min-h-7 items-center gap-1.5 text-[12.5px] max-sm:order-last max-sm:basis-full text-ink-3 transition-colors hover:text-ink">{page.id}{OUT}</a>
-  )
+  const link = page && <CveMark alone cve={page} className="min-h-7 max-sm:order-last max-sm:basis-full" />
   return (
     <section aria-label={tr('Qué intentaba', 'What it tried to do')} className="rounded-[14px] bg-fill/[.05] px-4 pb-2.5 pt-3.5 text-[13.5px] leading-5">
       <div className="flex flex-wrap items-center gap-x-2">

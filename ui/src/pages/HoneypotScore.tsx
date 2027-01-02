@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, lookingAt } from '../api'
 import { remember, remembered } from '../cache'
+import { book } from '../catalog'
 import { number, plural } from '../format'
 import type { Asked, Visit } from '../honeypot'
 import { impactOf, type Impact } from '../impact'
@@ -59,7 +60,7 @@ const KEPT = 5000
 
 /** El impacto de cada visita. La lista no trae qué CVE probó: se pide cada visita una vez y se recuerda en este navegador. */
 export function useImpacts(app: string, visits: Visit[]) {
-  const kept = `${lookingAt()}impact1${app}`
+  const kept = `${lookingAt()}impact2${book.version}${app}`
   const known = useRef<{ kept: string; map: Known } | null>(null)
   const gone = useRef(new Set<string>())
   const [, paint] = useState(0)
