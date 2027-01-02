@@ -190,20 +190,31 @@ mod tests {
     #[test]
     fn cada_tiempo_es_de_una_sola_regla() {
         let costs = Costs::default();
+        let mut passed = 0.0;
         for _ in 0..200 {
-            let _meter = costs.start("a", true);
+            let start = Instant::now();
+            let meter = costs.start("a", true);
+            let measured = meter.on.is_some();
             timed("afuera", || {
                 std::thread::sleep(Duration::from_micros(100));
                 timed("adentro", || std::thread::sleep(Duration::from_micros(400)));
             });
             timed("nada", || ());
+            drop(meter);
+            if measured {
+                passed += start.elapsed().as_nanos() as f64;
+            }
         }
         let said = costs.of("a");
         let ns = |key: &str| said["ns"][key].as_f64().unwrap();
-        assert!(said["requests"].as_u64().unwrap() > 0);
+        let requests = said["requests"].as_u64().unwrap();
+        assert!(requests > 0);
         assert!(ns("adentro") >= 390_000.0);
-        assert!(ns("afuera") >= 90_000.0 && ns("afuera") < ns("adentro"));
-        assert!(ns("nada") < 5_000.0);
+        assert!(ns("afuera") >= 90_000.0);
+        // contra el reloj y no entre sí, que con el computador ocupado un sueño corto dura más que uno largo:
+        // si algo se contara dos veces, la suma pasaría de lo que de verdad transcurrió
+        let all = ns("adentro") + ns("afuera") + ns("nada") + ns(COMMON);
+        assert!(all <= passed / requests as f64 + 1.0);
         // sin medidor no se anota nada, y lo de otro proyecto no se mezcla
         timed("suelta", || ());
         assert!(costs.of("a")["ns"]["suelta"].is_null());
