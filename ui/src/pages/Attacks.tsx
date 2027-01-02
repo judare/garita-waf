@@ -514,13 +514,13 @@ function Happened({ i: { e, b } }: { i: Item }) {
 }
 
 /** Vienen de lo último a lo primero: cada día queda junto. */
-function byDay(items: Item[]): [string, Item[]][] {
-  const days = new Map<string, Item[]>()
+export function byDay<T>(items: T[], at: (i: T) => number): [string, T[]][] {
+  const days = new Map<string, T[]>()
   const name = (at: number) => new Date(at).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })
   const today = new Date()
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
   for (const i of items) {
-    const day = name(i.at)
+    const day = name(at(i))
     const list = days.get(day)
     if (list) list.push(i)
     else days.set(day, [i])
@@ -640,7 +640,7 @@ function Table({ items, more, elsewhere, onOpen, onMenu, picked, onPick }: { pic
             ))}
           </tr>
         </thead>
-        {byDay(items).map(([day, list]) => (
+        {byDay(items, (i) => i.at).map(([day, list]) => (
           <tbody key={day}>
             <tr>
               <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-fill/[.09] pb-2 pt-5 text-[13px] font-semibold day:border-0 day:text-[14px]">

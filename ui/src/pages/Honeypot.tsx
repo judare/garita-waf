@@ -1,11 +1,10 @@
-import { useMemo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useMemo, useEffect, useRef, useState } from 'react'
 import { api, canEdit, type Find, type Project, type Rules as RuleData, type Search } from '../api'
 import { download, isoDate } from '../csv'
-import { ago, attackName, country, fullDate, kindName, number, plural } from '../format'
-import { act, AgentProps, barDate, Beside, Download, Field, Flag, FromProps, Heading, copy, Hint, Ip, IpTitle, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
+import { attackName, country, fullDate, kindName, number, plural } from '../format'
+import { act, AgentProps, barDate, Beside, Download, Field, FromProps, Heading, copy, Hint, IpTitle, type MenuItem, menuPoint, Metrics, type Metric, Mono, PageTitle, PointMenu, Prop, Segmented, Sheet, Status, TextButton, Title, toast, useLoad } from '../kit'
 import { aiName, conditionsFrom, goalName, goalsOf, lasted, replyName, type Asked, type Visit, type Visits } from '../honeypot'
 import { askProvider, Decide, DecideProvider, useIp } from '../decide'
-import { KindIcon } from '../KindIcon'
 import { tr } from '../lang'
 import { lensed } from '../landing/glass'
 import night from '../landing/sky-night.webp'
@@ -14,8 +13,9 @@ import { Explain } from './Explain'
 import { HoneypotComb } from './HoneypotComb'
 import { AddDecoy, DecoySheet } from './HoneypotDecoy'
 import { HoneypotReplay, type Full } from './HoneypotReplay'
+import { HoneypotTable } from './HoneypotTable'
 import { HoneypotSheet } from './HoneypotSheet'
-import { CHIP, Commands, Step, StepSheet } from './HoneypotStep'
+import { Commands, Step, StepSheet } from './HoneypotStep'
 import { RuleEditor, type Start } from './RuleEditor'
 
 const DAY = 86_400_000
@@ -106,9 +106,7 @@ export function Honeypot({ project: p, first, onFirst, find, onStream, reload: r
           <Field type="search" className="flex-1" placeholder={tr('Buscar IP, navegador, usuario probado, comando o archivo', 'Search IP, browser, username tried, command or file')} value={q} onChange={(e) => setQ(e.target.value)} />
           <Download disabled={!list.length} onClick={save} />
         </label>
-        <div className="mt-3">
-          {list.map((v) => <Visitor key={v.id} v={v} onOpen={() => setOpen(v.id)} onMenu={(e) => setMenu({ ...menuPoint(e as never), v })} />)}
-        </div>
+        {list.length > 0 && <HoneypotTable list={list} more={!!d?.more} onOpen={(v) => setOpen(v.id)} onMenu={(v, e) => setMenu({ ...menuPoint(e as never), v })} />}
         {!list.length && <Status loading={!d} error={error} empty={word ? tr('Nada coincide', 'No matches') : quiet ? tr('Ninguna', 'None') : tr('Nadie ha atacado todavía', 'No one has attacked yet')} />}
         {d?.more && <p className="pt-4 text-[13px] text-ink-3">{tr('Son las 200 más recientes: busca para ver otras.', 'These are the latest 200: search to see others.')}</p>}
       </section>
@@ -164,42 +162,6 @@ function VisitMenu({ x, y, v, find, onStream, onOpen, onClose }: { x: number; y:
     }
   }
   return <PointMenu at={{ x, y }} label={v.ip || 'Honeypot'} items={items} onClose={onClose} />
-}
-
-/** Una visita en dos líneas: quién, y qué hizo. */
-function Visitor({ v, onOpen, onMenu }: { v: Visit; onOpen: () => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
-  const goals = goalsOf(v).map(goalName)
-  const chip = (tone: string, text: ReactNode) => <span className={`${CHIP} ${tone}`}>{text}</span>
-  return (
-    <div onContextMenu={onMenu} className="-mx-3 flex items-center rounded-[10px] pr-3 transition-colors hover:bg-fill/[.04]">
-    <button type="button" onClick={onOpen} className="flex min-h-[60px] min-w-0 flex-1 items-center gap-4 rounded-[10px] py-2 pl-3 pr-2 text-left">
-      <KindIcon kind={v.why} className="-mr-1 h-[19px] w-[19px] shrink-0 text-ink-3" />
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[14px] leading-5">
-          {v.ip ? <Ip ip={v.ip} nets={v.nets} agent={v.agent} /> : <span className="text-ink-3">{tr('IP oculta', 'Hidden IP')}</span>}
-          {v.used.length > 0 && chip('soft bg-bad/15 text-bad', tr('Usaron su llave', 'Its key was used'))}
-          {v.ai?.right && chip('soft bg-warn/15 text-warn', aiName(v))}
-          {v.new > 0 && chip('soft bg-accent/15 text-accent', tr('Algo nuevo', 'Something new'))}
-        </span>
-        <span className="block truncate text-[13px] leading-5 text-ink-3" title={goals.join(', ')}>
-          {v.hostile && <span className="text-ink-2">{goals.length ? goals.join(', ') : tr('Solo miraba', 'Just looking')} · </span>}
-          {tr('cayó por ', 'caught by ')}{kindName(v.why).toLowerCase()}
-        </span>
-      </span>
-      {v.place && (
-        <span className="hidden shrink-0 items-center gap-2 text-[13px] text-ink-3 sm:flex">
-          <Flag cc={v.place.cc} className="h-[12px] w-[16px] rounded-[2.5px]" />
-          {country(v.place.cc)}
-        </span>
-      )}
-      <span title={fullDate(v.last)} className="w-[104px] shrink-0 text-right text-[12.5px] leading-5 text-ink-3">
-        <span className="block text-ink-2">{plural(v.count, tr('solicitud', 'request'), tr('solicitudes', 'requests'))}</span>
-        {ago(v.last)}
-      </span>
-    </button>
-    <Decide ip={v.ip} note="Honeypot" />
-    </div>
-  )
 }
 
 /** La reconstrucción de una visita, sola en la pantalla. */
